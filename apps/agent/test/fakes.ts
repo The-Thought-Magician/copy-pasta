@@ -10,6 +10,13 @@ export class FakeRedis extends EventEmitter {
   subscribeResult: Promise<unknown> | undefined
   publishResults: Promise<number>[] = []
   quitResult: Promise<unknown> = Promise.resolve('OK')
+  pings = 0
+  pingResults: Promise<unknown>[] = []
+
+  ping(): Promise<unknown> {
+    this.pings += 1
+    return this.pingResults.shift() ?? Promise.resolve('PONG')
+  }
 
   subscribe(channel: string): Promise<unknown> {
     this.subscribed.push(channel)

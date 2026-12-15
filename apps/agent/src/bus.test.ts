@@ -6,8 +6,8 @@ import {
   toHex,
 } from '@copy-pasta/protocol'
 import { describe, expect, it } from 'vitest'
-import { FakeRedis } from '../test/fakes.ts'
-import { createBus } from './bus.ts'
+import { FakeRedis, FakeTimers } from '../test/fakes.ts'
+import { createBus, retryDelay } from './bus.ts'
 import { makeLogger } from './log.ts'
 
 const conn = new Uint8Array(16).fill(7)
@@ -18,7 +18,9 @@ function setup() {
   const lines: string[] = []
   const received: unknown[] = []
   let drops = 0
+  const timers = new FakeTimers()
   const bus = createBus({
+    timers,
     createRedis: (role) => (role === 'sub' ? sub : pub),
     log: makeLogger((line) => lines.push(line)),
     onMessage: (message) => received.push(message),
@@ -26,7 +28,7 @@ function setup() {
       drops += 1
     },
   })
-  return { sub, pub, lines, received, bus, drops: () => drops }
+  return { sub, pub, lines, received, bus, timers, drops: () => drops }
 }
 
 const tick = () => new Promise((resolve) => setImmediate(resolve))
@@ -200,5 +202,127 @@ describe('bus stop', () => {
     await bus.stop()
     sub.emit('close')
     expect(drops()).toBe(0)
+  })
+})
+
+const never = () => new Promise<never>(() => undefined)
+
+describe('bus health', () => {
+  it('pings both connections every 20 seconds', async () => {
+    const { sub, pub, bus, timers } = setup()
+    bus.start()
+    timers.advance(19_999)
+    expect([sub.pings, pub.pings]).toEqual([0, 0])
+    timers.advance(1)
+    await tick()
+    expect([sub.pings, pub.pings]).toEqual([1, 1])
+    timers.advance(20_000)
+    await tick()
+    expect([sub.pings, pub.pings]).toEqual([2, 2])
+    expect(sub.disconnects).toEqual([])
+    expect(pub.disconnects).toEqual([])
+  })
+
+  it('replaces a subscriber that does not answer within 5 seconds', async () => {
+    const { sub, pub, bus, timers, lines } = setup()
+    bus.start()
+    sub.pingResults.push(never())
+    timers.advance(20_000)
+    await tick()
+    timers.advance(4_999)
+    await tick()
+    expect(sub.disconnects).toEqual([])
+    timers.advance(1)
+    await tick()
+    expect(sub.disconnects).toEqual([true])
+    expect(pub.disconnects).toEqual([])
+    expect(lines).toContain('bus.dead role=sub')
+  })
+
+  it('replaces a publisher that does not answer', async () => {
+    const { pub, bus, timers, lines } = setup()
+    bus.start()
+    pub.pingResults.push(never())
+    timers.advance(20_000)
+    await tick()
+    timers.advance(5_000)
+    await tick()
+    expect(pub.disconnects).toEqual([true])
+    expect(lines).toContain('bus.dead role=pub')
+  })
+
+  it('replaces a connection whose ping fails', async () => {
+    const { sub, bus, timers } = setup()
+    bus.start()
+    sub.pingResults.push(Promise.reject(new Error('Connection is closed.')))
+    timers.advance(20_000)
+    await tick()
+    expect(sub.disconnects).toEqual([true])
+  })
+
+  it('does not replace a connection that answers late but in time', async () => {
+    const { sub, bus, timers } = setup()
+    bus.start()
+    let answer: (value: string) => void = () => undefined
+    sub.pingResults.push(new Promise((resolve) => (answer = resolve)))
+    timers.advance(20_000)
+    await tick()
+    timers.advance(4_000)
+    answer('PONG')
+    await tick()
+    timers.advance(2_000)
+    await tick()
+    expect(sub.disconnects).toEqual([])
+  })
+
+  it('reconnects both at once when a tick arrives far later than planned', async () => {
+    const { sub, pub, bus, timers, lines } = setup()
+    bus.start()
+    timers.time += 3 * 60 * 60_000
+    timers.advance(20_000)
+    await tick()
+    expect(sub.disconnects).toEqual([true])
+    expect(pub.disconnects).toEqual([true])
+    expect(lines).toContain('bus.woke')
+    expect([sub.pings, pub.pings]).toEqual([0, 0])
+  })
+
+  it('keeps checking after a reconnect', async () => {
+    const { sub, bus, timers } = setup()
+    bus.start()
+    timers.time += 60_000
+    timers.advance(20_000)
+    await tick()
+    timers.advance(20_000)
+    await tick()
+    expect(sub.pings).toBe(1)
+  })
+
+  it('stops checking when the bus stops', async () => {
+    const { sub, bus, timers } = setup()
+    bus.start()
+    await bus.stop()
+    timers.advance(60_000)
+    await tick()
+    expect(sub.pings).toBe(0)
+    expect(timers.pending).toBe(0)
+  })
+
+  it('does not disconnect a connection that answered after the bus stopped', async () => {
+    const { sub, bus, timers } = setup()
+    bus.start()
+    sub.pingResults.push(never())
+    timers.advance(20_000)
+    await tick()
+    await bus.stop()
+    timers.advance(10_000)
+    await tick()
+    expect(sub.disconnects).toEqual([])
+  })
+})
+
+describe('retryDelay', () => {
+  it('backs off and stays capped, so reconnecting never gives up', () => {
+    expect([1, 2, 3, 10, 100, 100_000].map(retryDelay)).toEqual([200, 400, 600, 2000, 5000, 5000])
   })
 })
