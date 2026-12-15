@@ -14,11 +14,14 @@ export class FakeRedis {
   static instances: FakeRedis[] = []
   listeners: Listener[] = []
   errorListeners: ((error: Error) => void)[] = []
+  closeListeners: (() => void)[] = []
+  pings = 0
+  failPing = false
   subscribed = new Set<string>()
   readonly hub = FakeRedis.hub
   readonly url: string
-  readonly options: { lazyConnect?: boolean }
-  constructor(url: string, options: { lazyConnect?: boolean } = {}) {
+  readonly options: { lazyConnect?: boolean; socketTimeout?: number; commandTimeout?: number }
+  constructor(url: string, options: FakeRedis['options'] = {}) {
     this.url = url
     this.options = options
     FakeRedis.instances.push(this)
@@ -27,7 +30,19 @@ export class FakeRedis {
   on(event: string, listener: never): this {
     if (event === 'messageBuffer') this.listeners.push(listener)
     if (event === 'error') this.errorListeners.push(listener)
+    if (event === 'close') this.closeListeners.push(listener)
     return this
+  }
+
+  async ping(): Promise<string> {
+    this.pings += 1
+    if (this.failPing) throw new Error('Socket timeout')
+    return 'PONG'
+  }
+
+  // What ioredis does when the link goes away.
+  drop(): void {
+    for (const listener of this.closeListeners) listener()
   }
 
   async publish(channel: string, message: Buffer): Promise<number> {

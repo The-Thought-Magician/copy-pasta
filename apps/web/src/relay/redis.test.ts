@@ -1,9 +1,10 @@
 // @vitest-environment node
-import { beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { FakeRedis } from '../../test/fake-redis.ts'
 import { createRedisBus } from './redis.ts'
 
 beforeEach(() => FakeRedis.reset())
+afterEach(() => vi.useRealTimers())
 
 describe('createRedisBus', () => {
   it('opens one publisher and one subscriber, both lazy', () => {
@@ -51,5 +52,44 @@ describe('createRedisBus', () => {
     await bus.unsubscribe('a')
     const sub = FakeRedis.instances[1]
     expect(() => sub?.listeners[0]?.(Buffer.from('a'), Buffer.from([1]))).not.toThrow()
+  })
+
+  it('gives up on a silent link within seconds, so a frozen instance does not hang a publish', () => {
+    createRedisBus('redis://x', FakeRedis)
+    for (const redis of FakeRedis.instances) {
+      expect(redis.options).toMatchObject({ socketTimeout: 5000, commandTimeout: 5000 })
+    }
+  })
+
+  it('pings the subscriber, and only the subscriber, so a quiet link is not mistaken for a dead one', () => {
+    vi.useFakeTimers()
+    createRedisBus('redis://x', FakeRedis)
+    const [pub, sub] = FakeRedis.instances
+    vi.advanceTimersByTime(3999)
+    expect(sub?.pings).toBe(0)
+    vi.advanceTimersByTime(1)
+    expect(sub?.pings).toBe(1)
+    vi.advanceTimersByTime(8000)
+    expect(sub?.pings).toBe(3)
+    expect(pub?.pings).toBe(0)
+  })
+
+  it('does not let a failed ping crash the function', async () => {
+    vi.useFakeTimers()
+    createRedisBus('redis://x', FakeRedis)
+    const sub = FakeRedis.instances[1]
+    if (sub) sub.failPing = true
+    await vi.advanceTimersByTimeAsync(4000)
+    expect(sub?.pings).toBe(1)
+  })
+
+  it('tells the relay when the subscriber link drops, but not the publisher', () => {
+    const bus = createRedisBus('redis://x', FakeRedis)
+    const lost = vi.fn()
+    bus.onLost(lost)
+    FakeRedis.instances[0]?.drop()
+    expect(lost).not.toHaveBeenCalled()
+    FakeRedis.instances[1]?.drop()
+    expect(lost).toHaveBeenCalledOnce()
   })
 })
