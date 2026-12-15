@@ -62,3 +62,20 @@ export class FakeTimers {
     this.time = target
   }
 }
+
+import type { Run, RunOptions, RunResult } from '../src/run.ts'
+
+export type RunCall = { file: string; args: readonly string[]; options: RunOptions }
+
+export class FakeRun {
+  calls: RunCall[] = []
+  results: (RunResult | Error)[] = []
+  fallback: RunResult = { code: 0, stdout: '', stderr: '' }
+
+  run: Run = async (file, args, options = {}) => {
+    this.calls.push({ file, args, options })
+    const next = this.results.shift() ?? this.fallback
+    if (next instanceof Error) throw next
+    return next
+  }
+}
