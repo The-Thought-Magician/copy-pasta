@@ -37,7 +37,7 @@ import type { Windows } from './window.ts'
 
 export const HANDSHAKE_MS = 15_000
 const MAX_QUEUED_FRAMES = 256
-const MAX_QUEUED_BYTES = 2 * 1024 * 1024
+const MAX_QUEUED_BYTES = 5 * 1024 * 1024
 const MAX_UNLOCK_FAILURES = 5
 export function fitsMessage(text: string): boolean {
   return (
