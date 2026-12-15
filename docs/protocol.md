@@ -45,8 +45,11 @@ The relay sends WebSocket pings every 25 seconds, and these never reach Redis.
 
 | Close code | Meaning                                          | Phone does                                        |
 | ---------- | ------------------------------------------------ | ------------------------------------------------- |
+| `1009`     | frame over the size limit                        | reconnects with backoff                           |
+| `1011`     | the relay lost Redis                             | reconnects with backoff                           |
 | `1012`     | the function is about to reach its time limit    | reconnects at once                                |
-| `4400`     | bad or oversized frame                           | reconnects with backoff                           |
+| `1013`     | this client is too slow or sends too fast        | reconnects with backoff                           |
+| `4400`     | frame that is not binary                         | reconnects with backoff                           |
 | `4404`     | no agent is listening (`PUBLISH` reached nobody) | shows the laptop as offline, retries with backoff |
 | `4410`     | the agent closed the session                     | reconnects with backoff                           |
 
