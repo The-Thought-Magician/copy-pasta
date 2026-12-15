@@ -1,0 +1,59 @@
+import { spawn } from 'node:child_process'
+
+export type RunOptions = {
+  input?: string
+  cwd?: string
+  env?: NodeJS.ProcessEnv
+  timeoutMs?: number
+}
+export type RunResult = { code: number; stdout: string; stderr: string }
+export type Run = (
+  file: string,
+  args: readonly string[],
+  options?: RunOptions,
+) => Promise<RunResult>
+
+const MAX_OUTPUT = 1024 * 1024
+const DEFAULT_TIMEOUT = 30_000
+
+function collector(): { push(chunk: Buffer): void; text(): string } {
+  const chunks: Buffer[] = []
+  let size = 0
+  return {
+    push(chunk) {
+      const room = MAX_OUTPUT - size
+      if (room <= 0) return
+      const part = chunk.subarray(0, room)
+      chunks.push(part)
+      size += part.length
+    },
+    text: () => Buffer.concat(chunks).toString('utf8'),
+  }
+}
+
+export const run: Run = (file, args, options = {}) =>
+  new Promise((resolve, reject) => {
+    const child = spawn(file, args, {
+      cwd: options.cwd,
+      env: options.env ?? process.env,
+      stdio: ['pipe', 'pipe', 'pipe'],
+    })
+    const out = collector()
+    const err = collector()
+    const timer = setTimeout(() => {
+      child.kill('SIGKILL')
+      reject(new Error('process timed out'))
+    }, options.timeoutMs ?? DEFAULT_TIMEOUT)
+    child.stdout.on('data', out.push)
+    child.stderr.on('data', err.push)
+    child.stdin.on('error', () => undefined)
+    child.on('error', (error) => {
+      clearTimeout(timer)
+      reject(error)
+    })
+    child.on('close', (code) => {
+      clearTimeout(timer)
+      resolve({ code: code ?? -1, stdout: out.text(), stderr: err.text() })
+    })
+    child.stdin.end(options.input)
+  })
