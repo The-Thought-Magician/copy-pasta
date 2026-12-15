@@ -19,7 +19,10 @@ export function ConfirmDialog({ title, confirmLabel, onConfirm, onCancel, childr
       if (event.key === 'Escape') onCancel()
     }
     document.addEventListener('keydown', onKey)
-    return (
+    return () => document.removeEventListener('keydown', onKey)
+  }, [onCancel])
+
+  return (
     <div className="overlay">
       <button
         type="button"
