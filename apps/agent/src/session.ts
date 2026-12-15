@@ -31,7 +31,7 @@ import type { Device, DeviceStore } from './store.ts'
 import { createTermControl } from './termctl.ts'
 import type { Terminals } from './terminals.ts'
 import type { Timers } from './timers.ts'
-import { createTransfers, type SendJob } from './transfers.ts'
+import { createTransfers, type Held, type SendJob } from './transfers.ts'
 import type { Verifier } from './webauthn.ts'
 import type { Windows } from './window.ts'
 
@@ -59,6 +59,7 @@ export type Live = {
   unlockedAt(): number
   sendText(text: string, secret: boolean): Promise<void>
   sendFile(path: string): Promise<SendJob>
+  adopt(held: Held): Promise<boolean>
 }
 
 export type SessionCtx = {
@@ -79,6 +80,8 @@ export type SessionCtx = {
   log: Logger
   publish(conn: Uint8Array, message: ToConn): Promise<void>
   ready(live: Live): void
+  unlocked(live: Live): void
+  keep(deviceId: string, held: Held[]): void
   ended(key: string): void
 }
 
@@ -158,6 +161,7 @@ export function createSession(ctx: SessionCtx, conn: Uint8Array, target: Target)
     ctx.ready(live.handle)
     log('session.ready', who)
     await live.handle.announce()
+    if (live.handle.isUnlocked()) ctx.unlocked(live.handle)
   }
 
   function becomeReady(device: Device, channel: Channel, transcript: Uint8Array) {
@@ -245,6 +249,7 @@ export function createSession(ctx: SessionCtx, conn: Uint8Array, target: Target)
       unlockedAt = timers.now()
       log('unlock.ok', who)
       await announce()
+      ctx.unlocked(handle)
     }
 
     async function route(
@@ -329,6 +334,13 @@ export function createSession(ctx: SessionCtx, conn: Uint8Array, target: Target)
       }
     }
 
+    function holdTransfers(): void {
+      transfers
+        .end()
+        .then((held) => ctx.keep(current.id, held))
+        .catch((error: unknown) => log('session.cleanup_failed', { code: errorCode(error) }))
+    }
+
     const handle: Live = {
       key,
       device,
@@ -336,12 +348,18 @@ export function createSession(ctx: SessionCtx, conn: Uint8Array, target: Target)
       announce,
       windowEnded() {
         control.detachAll()
+        holdTransfers()
         announce()
       },
       isUnlocked: () => ctx.windows.isOpen(current.id),
       unlockedAt: () => unlockedAt,
       sendText: (text, secret) => post({ t: 'clip.value', text, secret }),
       sendFile: (path) => transfers.send(path),
+      async adopt(held) {
+        if (closed) return false
+        await transfers.adopt(held)
+        return true
+      },
     }
 
     return {
@@ -352,9 +370,7 @@ export function createSession(ctx: SessionCtx, conn: Uint8Array, target: Target)
       },
       cleanup() {
         control.detachAll()
-        transfers
-          .end()
-          .catch((error: unknown) => log('session.cleanup_failed', { code: errorCode(error) }))
+        holdTransfers()
       },
     }
   }

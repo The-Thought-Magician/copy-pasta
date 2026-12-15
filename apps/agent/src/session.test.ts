@@ -589,6 +589,7 @@ describe('files', () => {
       rig.timers.advance(10 * MIN - 1)
       const back = phone.another()
       expect(await back.handshake()).toMatchObject({ unlocked: true })
+      await back.nextOfKind('file.offer')
       back.close()
       await vi.waitFor(() => expect(states).toEqual(['waiting', 'sending', 'waiting']))
       rig.timers.advance(9 * MIN)
@@ -622,6 +623,75 @@ describe('files', () => {
       expect(await phone.nextOfKind('state')).toMatchObject({ unlocked: true })
       expect(await phone.nextOfKind('file.offer')).toEqual(offer)
       expect(states).toEqual(['waiting', 'sending'])
+    })
+
+    it('keeps a transfer that was about to be offered to a session that closed first', async () => {
+      let release: () => void = () => undefined
+      const gate = new Promise<void>((resolve) => (release = resolve))
+      const rig = await makeRig({
+        wrapOpenSource: (open) => async (path) => {
+          const opened = await open(path)
+          return {
+            ...opened,
+            unchanged: async () => {
+              await gate
+              return opened.unchanged()
+            },
+          }
+        },
+      })
+      const phone = await rig.addDevice()
+      await phone.ready()
+      const path = join(rig.dir, 'late.txt')
+      const { writeFile } = await import('node:fs/promises')
+      await writeFile(path, 'late file')
+      const job = await rig.agent.sendFile(path)
+      const states: string[] = []
+      job.watch((state) => states.push(state))
+      const offer = await phone.nextOfKind('file.offer')
+      phone.close()
+      await vi.waitFor(() => expect(states).toEqual(['waiting']))
+      const back = phone.another()
+      await back.handshake()
+      back.close()
+      release()
+      const third = phone.another()
+      await third.handshake()
+      expect(await third.nextOfKind('file.offer')).toEqual(offer)
+      expect(await Promise.race([job.done, Promise.resolve('pending')])).toBe('pending')
+    })
+
+    it('keeps the other held transfers of the device when one is cancelled', async () => {
+      const { rig, phone, job, states, path } = await started()
+      const second = await rig.agent.sendFile(path)
+      phone.close()
+      await vi.waitFor(() => expect(states).toEqual(['waiting']))
+      await job.cancel()
+      expect(await job.done).toEqual({ ok: false, reason: 'cancelled' })
+      expect(await Promise.race([second.done, Promise.resolve('pending')])).toBe('pending')
+      rig.timers.advance(10 * MIN)
+      expect(await second.done).toEqual({ ok: false, reason: 'phone did not return' })
+    })
+
+    it('fails a held transfer it cannot check, and says why in the log', async () => {
+      const rig = await makeRig({
+        wrapOpenSource: (open) => async (path) => ({
+          ...(await open(path)),
+          unchanged: async () => {
+            throw Object.assign(new Error('disk gone'), { code: 'EIO' })
+          },
+        }),
+      })
+      const phone = await rig.addDevice()
+      await phone.ready()
+      const path = join(rig.dir, 'x.txt')
+      const { writeFile } = await import('node:fs/promises')
+      await writeFile(path, 'abc')
+      const job = await rig.agent.sendFile(path)
+      phone.close()
+      await phone.another().handshake()
+      expect(await job.done).toEqual({ ok: false, reason: 'error' })
+      expect(rig.lines).toContain('file.resume_failed code=EIO')
     })
 
     it('fails every held transfer when the agent stops', async () => {

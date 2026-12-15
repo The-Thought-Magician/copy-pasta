@@ -119,6 +119,13 @@ export async function listenControl(
           const job = await agent.sendFile(request.path)
           watch(() => void job.cancel())
           out(`sending ${job.name} to ${job.device}`)
+          job.watch((state) =>
+            out(
+              state === 'waiting'
+                ? 'the phone disconnected; waiting up to 10 minutes for it to come back and unlock'
+                : 'the phone is back; sending again',
+            ),
+          )
           const result = await job.done
           return result.ok
             ? { ok: true, text: `sent ${job.name} to ${job.device}` }

@@ -4,6 +4,7 @@ import {
   type FileMessage,
   type FileOffer,
   FileSender,
+  type FileSource,
 } from '@copy-pasta/protocol'
 import type { Inbox, Incoming } from './inbox.ts'
 import { errorCode, type Logger } from './log.ts'
@@ -13,13 +14,21 @@ const MAX_TRANSFERS = 3
 
 export type SendResult = { ok: true } | { ok: false; reason: string }
 
-export type SendJob = { name: string; done: Promise<SendResult>; cancel(): Promise<void> }
+export type SendState = 'waiting' | 'sending'
+
+export type SendJob = {
+  name: string
+  done: Promise<SendResult>
+  cancel(): Promise<void>
+  watch(listener: (state: SendState) => void): void
+}
 
 export type Transfers = {
   handle(message: FileMessage): Promise<void>
   send(path: string): Promise<SendJob>
+  adopt(held: Held): Promise<void>
   active(): number
-  end(): Promise<void>
+  end(): Promise<Held[]>
 }
 
 type TransferDeps = {
@@ -33,9 +42,16 @@ type InJob = { kind: 'in'; incoming: Incoming }
 type OutJob = {
   kind: 'out'
   sender: FileSender
+  source: FileSource
   close(): Promise<void>
+  unchanged(): Promise<boolean>
   settle(result: SendResult): void
+  listeners: ((state: SendState) => void)[]
+  cancel(): Promise<void>
+  fail(reason: string): Promise<void>
 }
+
+export type Held = Pick<OutJob, 'cancel' | 'fail' | 'unchanged'>
 
 export function createTransfers({ inbox, openSource: open, post, log }: TransferDeps): Transfers {
   const jobs = new Map<string, InJob | OutJob>()
@@ -83,6 +99,13 @@ export function createTransfers({ inbox, openSource: open, post, log }: Transfer
     }
   }
 
+  async function cancelOut(job: OutJob): Promise<void> {
+    await postAll(job.sender.cancel('cancelled'))
+    if (jobs.get(job.source.id) === job) {
+      await finishOut(job.source.id, job, { ok: false, reason: 'cancelled' })
+    }
+  }
+
   async function offer(message: FileOffer): Promise<void> {
     if (jobs.size >= MAX_TRANSFERS || jobs.has(message.id)) {
       await cancelWith(message.id, 'busy')
@@ -119,34 +142,54 @@ export function createTransfers({ inbox, openSource: open, post, log }: Transfer
     },
     async send(path) {
       if (jobs.size >= MAX_TRANSFERS) throw new Error('too many transfers in progress')
-      const { source, close } = await open(path)
-      const sender = new FileSender(source)
+      const { source, close, unchanged } = await open(path)
       const { promise, resolve } = Promise.withResolvers<SendResult>()
-      const job: OutJob = { kind: 'out', sender, close, settle: resolve }
+      const job: OutJob = {
+        kind: 'out',
+        sender: new FileSender(source),
+        source,
+        close,
+        unchanged,
+        settle: resolve,
+        listeners: [],
+        cancel: () => cancelOut(job),
+        async fail(reason) {
+          resolve({ ok: false, reason })
+          await close()
+        },
+      }
       jobs.set(source.id, job)
-      await post(sender.offer())
+      await post(job.sender.offer())
       return {
         name: source.name,
         done: promise,
-        async cancel() {
-          await postAll(sender.cancel('cancelled'))
-          if (jobs.get(source.id) === job) {
-            await finishOut(source.id, job, { ok: false, reason: 'cancelled' })
-          }
-        },
+        cancel: () => job.cancel(),
+        watch: (listener) => job.listeners.push(listener),
       }
+    },
+    async adopt(held) {
+      const job = held as OutJob
+      if (jobs.size >= MAX_TRANSFERS) return job.fail('busy')
+      job.sender = new FileSender(job.source)
+      job.cancel = () => cancelOut(job)
+      jobs.set(job.source.id, job)
+      for (const listener of job.listeners) listener('sending')
+      await post(job.sender.offer())
     },
     async end() {
       const ending = [...jobs.values()]
       jobs.clear()
+      const held: OutJob[] = []
       for (const job of ending) {
-        if (job.kind === 'in') await job.incoming.release()
-        else {
+        if (job.kind === 'in') {
+          await job.incoming.release()
+        } else {
           job.sender.cancel('closed')
-          job.settle({ ok: false, reason: 'disconnected' })
-          await job.close()
+          for (const listener of job.listeners) listener('waiting')
+          held.push(job)
         }
       }
+      return held
     },
   }
 }

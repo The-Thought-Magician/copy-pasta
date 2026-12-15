@@ -70,6 +70,7 @@ export async function makeRig(
     maxConnections?: number
     wrapInbox?: (inbox: Inbox) => Inbox
     wrapVerifier?: (verifier: Verifier) => Verifier
+    wrapOpenSource?: (open: typeof openSource) => typeof openSource
   } = {},
 ) {
   const dir = await scratchDir()
@@ -98,7 +99,7 @@ export async function makeRig(
     clipboard,
     power,
     inbox,
-    openSource,
+    openSource: (options.wrapOpenSource ?? ((plain: typeof openSource) => plain))(openSource),
     verifier: (options.wrapVerifier ?? ((plain: Verifier) => plain))(webauthn),
     timers,
     log,

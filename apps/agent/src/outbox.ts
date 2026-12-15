@@ -6,7 +6,7 @@ import { type FileSource, MAX_FILE_SIZE, randomId } from '@copy-pasta/protocol'
 
 export async function openSource(
   path: string,
-): Promise<{ source: FileSource; close(): Promise<void> }> {
+): Promise<{ source: FileSource; close(): Promise<void>; unchanged(): Promise<boolean> }> {
   const info = await stat(path)
   if (!info.isFile()) throw new Error('not a regular file')
   if (info.size > MAX_FILE_SIZE) throw new Error('file is larger than 100 MiB')
@@ -26,5 +26,14 @@ export async function openSource(
       },
     },
     close: () => handle.close(),
+    async unchanged() {
+      const now = await stat(path).catch(() => undefined)
+      return (
+        now !== undefined &&
+        now.ino === info.ino &&
+        now.size === info.size &&
+        now.mtimeMs === info.mtimeMs
+      )
+    },
   }
 }

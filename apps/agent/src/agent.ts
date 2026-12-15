@@ -1,7 +1,7 @@
 import { type Identity, type ToAgent, type ToConn, toHex } from '@copy-pasta/protocol'
 import type { Clipboard } from './clipboard.ts'
 import type { Inbox } from './inbox.ts'
-import type { Logger } from './log.ts'
+import { errorCode, type Logger } from './log.ts'
 import type { openSource } from './outbox.ts'
 import { createPairing, type PairIo, type PairJob } from './pairing.ts'
 import type { Power } from './power.ts'
@@ -9,11 +9,12 @@ import { createSession, fitsMessage, type Live, type Session, type SessionCtx } 
 import type { DeviceStore } from './store.ts'
 import type { Terminals } from './terminals.ts'
 import type { Timers } from './timers.ts'
-import type { SendJob } from './transfers.ts'
+import type { Held, SendJob } from './transfers.ts'
 import type { Verifier } from './webauthn.ts'
 import { createWindows } from './window.ts'
 
 const REMEMBERED_CLOSES = 1024
+const HOLD_MS = 10 * 60_000
 
 export type AgentDeps = {
   identity: Identity
@@ -61,6 +62,38 @@ export function createAgent(deps: AgentDeps): Agent {
   const live = new Map<string, Live>()
   const byDevice = new Map<string, Live>()
   const closedBefore = new Set<string>()
+  const waiting = new Map<string, { held: Held; cancelTimer: () => void }[]>()
+
+  async function giveUp(deviceId: string, held: Held, reason: string): Promise<void> {
+    const rest = (waiting.get(deviceId) ?? []).filter((entry) => {
+      if (entry.held !== held) return true
+      entry.cancelTimer()
+      return false
+    })
+    if (rest.length > 0) waiting.set(deviceId, rest)
+    else waiting.delete(deviceId)
+    await held.fail(reason)
+  }
+
+  async function resume(session: Live): Promise<void> {
+    const entries = waiting.get(session.device.id) ?? []
+    waiting.delete(session.device.id)
+    for (const { held, cancelTimer } of entries) {
+      cancelTimer()
+      try {
+        if (!(await held.unchanged())) await held.fail('file changed')
+        else if (!(await session.adopt(held))) ctx.keep(session.device.id, [held])
+      } catch (error) {
+        log('file.resume_failed', { code: errorCode(error) })
+        await held.fail('error').catch(() => undefined)
+      }
+    }
+  }
+
+  function failAll(deviceId: string, reason: string): Promise<unknown> {
+    const entries = waiting.get(deviceId) ?? []
+    return Promise.all(entries.map((entry) => giveUp(deviceId, entry.held, reason)))
+  }
 
   const windows = createWindows({ timers, onEnd: (id) => byDevice.get(id)?.windowEnded() })
   const pairing = createPairing({
@@ -78,6 +111,22 @@ export function createAgent(deps: AgentDeps): Agent {
     ...deps,
     windows,
     pairing,
+    keep(deviceId, held) {
+      for (const job of held) {
+        if (!devices.get(deviceId)) {
+          void job.fail('revoked')
+          continue
+        }
+        const cancelTimer = timers.after(HOLD_MS, () => {
+          void giveUp(deviceId, job, 'phone did not return')
+        })
+        job.cancel = () => giveUp(deviceId, job, 'cancelled')
+        waiting.set(deviceId, [...(waiting.get(deviceId) ?? []), { held: job, cancelTimer }])
+      }
+    },
+    unlocked(session) {
+      void resume(session)
+    },
     ready(session) {
       const older = byDevice.get(session.device.id)
       live.set(session.key, session)
@@ -158,6 +207,7 @@ export function createAgent(deps: AgentDeps): Agent {
     },
     stop() {
       for (const session of [...sessions.values()]) session.end('stopping')
+      for (const id of [...waiting.keys()]) void failAll(id, 'stopping')
     },
     terminalsChanged() {
       for (const session of byDevice.values()) session.announce()
@@ -166,6 +216,7 @@ export function createAgent(deps: AgentDeps): Agent {
       const removed = await devices.remove(id)
       byDevice.get(id)?.end('revoked')
       windows.lock(id)
+      await failAll(id, 'revoked')
       return removed
     },
     devices: () =>
