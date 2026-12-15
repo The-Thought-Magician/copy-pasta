@@ -19,7 +19,12 @@ describe('sending', () => {
     const { conn, user } = setup()
     await user.type(screen.getByLabelText('Text to send'), 'hello there')
     await user.click(screen.getByRole('button', { name: 'Send to laptop' }))
-    expect(conn.last.message).toEqual({ t: 'clip.set', re: 'r1', text: 'hello there', secret: false })
+    expect(conn.last.message).toEqual({
+      t: 'clip.set',
+      re: 'r1',
+      text: 'hello there',
+      secret: false,
+    })
     await act(async () => conn.last.resolve({ t: 'ok', re: 'r1' }))
     expect(await screen.findByRole('status')).toHaveTextContent('Sent to the laptop.')
     expect(screen.getByLabelText('Text to send')).toHaveValue('hello there')
@@ -92,7 +97,9 @@ describe('receiving', () => {
     const { conn, clipboard, user } = setup()
     await user.click(screen.getByRole('button', { name: 'Get from laptop' }))
     expect(conn.last.message).toEqual({ t: 'clip.get', re: 'r1' })
-    await act(async () => conn.last.resolve({ t: 'clip.value', re: 'r1', text: 'from the laptop', secret: false }))
+    await act(async () =>
+      conn.last.resolve({ t: 'clip.value', re: 'r1', text: 'from the laptop', secret: false }),
+    )
     expect(await screen.findByText('from the laptop')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Copy' }))
     expect(clipboard.writeText).toHaveBeenCalledWith('from the laptop')
@@ -103,15 +110,21 @@ describe('receiving', () => {
     const { conn, clipboard, user } = setup()
     clipboard.writeText.mockRejectedValueOnce(new Error('denied'))
     await user.click(screen.getByRole('button', { name: 'Get from laptop' }))
-    await act(async () => conn.last.resolve({ t: 'clip.value', re: 'r1', text: 'abc', secret: false }))
+    await act(async () =>
+      conn.last.resolve({ t: 'clip.value', re: 'r1', text: 'abc', secret: false }),
+    )
     await user.click(await screen.findByRole('button', { name: 'Copy' }))
-    expect(await screen.findByRole('alert')).toHaveTextContent('Could not copy. Select the text and copy it by hand.')
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Could not copy. Select the text and copy it by hand.',
+    )
   })
 
   it('shows a request error', async () => {
     const { conn, user } = setup()
     await user.click(screen.getByRole('button', { name: 'Get from laptop' }))
-    await act(async () => conn.last.reject(new RequestError('empty', 'The laptop clipboard is empty.')))
+    await act(async () =>
+      conn.last.reject(new RequestError('empty', 'The laptop clipboard is empty.')),
+    )
     expect(await screen.findByRole('alert')).toHaveTextContent('The laptop clipboard is empty.')
   })
 
@@ -125,7 +138,9 @@ describe('receiving', () => {
   it('keeps a password masked until Show, and drops it after 60 seconds', async () => {
     const { conn, scheduler, user } = setup()
     await user.click(screen.getByRole('button', { name: 'Get from laptop' }))
-    await act(async () => conn.last.resolve({ t: 'clip.value', re: 'r1', text: 'tr0ub4dor', secret: true }))
+    await act(async () =>
+      conn.last.resolve({ t: 'clip.value', re: 'r1', text: 'tr0ub4dor', secret: true }),
+    )
     expect(await screen.findByText('••••••••')).toBeInTheDocument()
     expect(screen.queryByText('tr0ub4dor')).toBeNull()
     await user.click(screen.getByRole('button', { name: 'Show' }))
@@ -136,13 +151,17 @@ describe('receiving', () => {
     expect(scheduler.pending.map((job) => job.ms)).toEqual([60_000])
     await act(async () => scheduler.fire())
     expect(screen.queryByRole('button', { name: 'Show' })).toBeNull()
-    expect(screen.getByRole('status')).toHaveTextContent('The password was cleared from this screen.')
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'The password was cleared from this screen.',
+    )
   })
 
   it('can copy a masked password without showing it', async () => {
     const { conn, clipboard, user } = setup()
     await user.click(screen.getByRole('button', { name: 'Get from laptop' }))
-    await act(async () => conn.last.resolve({ t: 'clip.value', re: 'r1', text: 'pw', secret: true }))
+    await act(async () =>
+      conn.last.resolve({ t: 'clip.value', re: 'r1', text: 'pw', secret: true }),
+    )
     await user.click(await screen.findByRole('button', { name: 'Copy' }))
     expect(clipboard.writeText).toHaveBeenCalledWith('pw')
   })
@@ -151,7 +170,9 @@ describe('receiving', () => {
     const { conn, scheduler, user } = setup()
     for (const text of ['one', 'two']) {
       await user.click(screen.getByRole('button', { name: 'Get from laptop' }))
-      await act(async () => conn.last.resolve({ t: 'clip.value', re: `r${conn.waiting.length}`, text, secret: true }))
+      await act(async () =>
+        conn.last.resolve({ t: 'clip.value', re: `r${conn.waiting.length}`, text, secret: true }),
+      )
       await screen.findByRole('button', { name: 'Show' })
     }
     expect(scheduler.pending).toHaveLength(1)
@@ -160,10 +181,14 @@ describe('receiving', () => {
   it('drops the timer when a plain text arrives after a password', async () => {
     const { conn, scheduler, user } = setup()
     await user.click(screen.getByRole('button', { name: 'Get from laptop' }))
-    await act(async () => conn.last.resolve({ t: 'clip.value', re: 'r1', text: 'pw', secret: true }))
+    await act(async () =>
+      conn.last.resolve({ t: 'clip.value', re: 'r1', text: 'pw', secret: true }),
+    )
     await screen.findByRole('button', { name: 'Show' })
     await user.click(screen.getByRole('button', { name: 'Get from laptop' }))
-    await act(async () => conn.last.resolve({ t: 'clip.value', re: 'r2', text: 'plain', secret: false }))
+    await act(async () =>
+      conn.last.resolve({ t: 'clip.value', re: 'r2', text: 'plain', secret: false }),
+    )
     await screen.findByText('plain')
     expect(scheduler.pending).toEqual([])
   })
@@ -182,14 +207,20 @@ describe('receiving', () => {
   it('masks a pushed password too', async () => {
     const { conn, scheduler } = setup()
     act(() => conn.emit({ t: 'clip.value', text: 'secret!', secret: true }))
-    expect(await screen.findByText('•••••••')).toBeInTheDocument()
+    expect(await screen.findByText('••••••••')).toBeInTheDocument()
     expect(scheduler.pending.map((job) => job.ms)).toEqual([60_000])
   })
 
   it('cancels its timer when it goes away', async () => {
     const conn = new FakeConnection()
     const scheduler = new FakeScheduler()
-    const view = render(<ClipboardTab conn={conn} clipboard={{ writeText: async () => {} }} schedule={scheduler.schedule} />)
+    const view = render(
+      <ClipboardTab
+        conn={conn}
+        clipboard={{ writeText: async () => {} }}
+        schedule={scheduler.schedule}
+      />,
+    )
     act(() => conn.emit({ t: 'clip.value', text: 'x', secret: true }))
     view.unmount()
     expect(scheduler.pending).toEqual([])
