@@ -1,0 +1,523 @@
+import { chmod, stat, writeFile } from 'node:fs/promises'
+import { createServer } from 'node:net'
+import { join } from 'node:path'
+import { describe, expect, it, vi } from 'vitest'
+import { scratchDir } from '../test/scratch.ts'
+import { type ControlAgent, callControl, listenControl } from './control.ts'
+import type { PairIo, PairResult } from './pairing.ts'
+import type { SendResult } from './transfers.ts'
+
+type Calls = string[]
+
+function fakeAgent(overrides: Partial<ControlAgent> = {}): { agent: ControlAgent; calls: Calls } {
+  const calls: Calls = []
+  const agent: ControlAgent = {
+    status: () => ({ sessions: 2, unlocked: 1, terminals: 3 }),
+    devices: () => [
+      { id: 'd1', name: 'Pixel', addedAt: 1_700_000_000_000, connected: true, unlocked: true },
+      {
+        id: 'd2',
+        name: 'Old phone',
+        addedAt: 1_600_000_000_000,
+        connected: false,
+        unlocked: false,
+      },
+    ],
+    revoke: async (id) => {
+      calls.push(`revoke ${id}`)
+      return id === 'd1'
+    },
+    sendText: async (text, secret) => {
+      calls.push(`text ${text} ${secret}`)
+      return 'Pixel'
+    },
+    sendFile: async (path) => {
+      calls.push(`file ${path}`)
+      return {
+        name: 'f.txt',
+        device: 'Pixel',
+        done: Promise.resolve<SendResult>({ ok: true }),
+        cancel: async () => undefined,
+      }
+    },
+    pair: async () => ({
+      result: Promise.resolve<PairResult>({ ok: false, reason: 'x' }),
+      cancel() {},
+    }),
+    ...overrides,
+  }
+  return { agent, calls }
+}
+
+async function serve(agent: ControlAgent) {
+  const dir = await scratchDir()
+  const path = join(dir, 'c')
+  const lines: string[] = []
+  const server = await listenControl(path, {
+    agent,
+    qr: (text) => `QR[${text}]`,
+    log: (event, fields) => lines.push(`${event} ${JSON.stringify(fields ?? {})}`),
+  })
+  return { dir, path, lines, server }
+}
+
+const quiet = { out: () => undefined, ask: async () => false }
+
+describe('control socket', () => {
+  it('is private to the owner', async () => {
+    const { path, server } = await serve(fakeAgent().agent)
+    expect((await stat(path)).mode & 0o777).toBe(0o600)
+    await server.close()
+  })
+
+  it('answers status', async () => {
+    const { path, server } = await serve(fakeAgent().agent)
+    const out: string[] = []
+    const result = await callControl(path, { cmd: 'status' }, { ...quiet, out: (t) => out.push(t) })
+    expect(result).toEqual({ ok: true })
+    expect(out.join('\n')).toBe('phones connected: 2\nunlocked: 1\nterminals: 3')
+    await server.close()
+  })
+
+  it('lists devices', async () => {
+    const { path, server } = await serve(fakeAgent().agent)
+    const out: string[] = []
+    await callControl(path, { cmd: 'devices' }, { ...quiet, out: (t) => out.push(t) })
+    expect(out).toEqual(['d1  Pixel  2023-11-14  unlocked', 'd2  Old phone  2020-09-13  offline'])
+    await server.close()
+  })
+
+  it('says so when there are no devices', async () => {
+    const { path, server } = await serve(fakeAgent({ devices: () => [] }).agent)
+    const out: string[] = []
+    await callControl(path, { cmd: 'devices' }, { ...quiet, out: (t) => out.push(t) })
+    expect(out).toEqual(['no devices are paired'])
+    await server.close()
+  })
+
+  it('shows a connected phone that is locked', async () => {
+    const { path, server } = await serve(
+      fakeAgent({
+        devices: () => [{ id: 'd', name: 'P', addedAt: 0, connected: true, unlocked: false }],
+      }).agent,
+    )
+    const out: string[] = []
+    await callControl(path, { cmd: 'devices' }, { ...quiet, out: (t) => out.push(t) })
+    expect(out).toEqual(['d  P  1970-01-01  locked'])
+    await server.close()
+  })
+
+  it('revokes a device, or says it is unknown', async () => {
+    const { agent, calls } = fakeAgent()
+    const { path, server } = await serve(agent)
+    expect(await callControl(path, { cmd: 'revoke', id: 'd1' }, quiet)).toEqual({
+      ok: true,
+      text: 'revoked d1',
+    })
+    expect(await callControl(path, { cmd: 'revoke', id: 'zz' }, quiet)).toEqual({
+      ok: false,
+      text: 'no device with id zz',
+    })
+    expect(calls).toEqual(['revoke d1', 'revoke zz'])
+    await server.close()
+  })
+
+  it('sends text with the secret flag and reports the phone', async () => {
+    const { agent, calls } = fakeAgent()
+    const { path, server } = await serve(agent)
+    const text = 'line one\r\n"quoted" \u{1f600}\n'
+    expect(await callControl(path, { cmd: 'send-text', text, secret: true }, quiet)).toEqual({
+      ok: true,
+      text: 'sent to Pixel',
+    })
+    expect(calls).toEqual([`text ${text} true`])
+    await server.close()
+  })
+
+  it('reports why sending failed', async () => {
+    const { path, server } = await serve(
+      fakeAgent({
+        sendText: async () => {
+          throw new Error('no phone is connected and unlocked')
+        },
+      }).agent,
+    )
+    expect(await callControl(path, { cmd: 'send-text', text: 'x', secret: false }, quiet)).toEqual({
+      ok: false,
+      text: 'no phone is connected and unlocked',
+    })
+    await server.close()
+  })
+
+  it('reports a failure that is not an Error object', async () => {
+    const { path, server } = await serve(
+      fakeAgent({
+        sendText: async () => {
+          throw 'plain'
+        },
+      }).agent,
+    )
+    expect(await callControl(path, { cmd: 'send-text', text: 'x', secret: false }, quiet)).toEqual({
+      ok: false,
+      text: 'failed',
+    })
+    await server.close()
+  })
+
+  it('sends a file and waits for the phone to finish', async () => {
+    const { agent, calls } = fakeAgent()
+    const { path, server } = await serve(agent)
+    const out: string[] = []
+    const result = await callControl(
+      path,
+      { cmd: 'send-file', path: '/home/me/f.txt' },
+      { ...quiet, out: (t) => out.push(t) },
+    )
+    expect(result).toEqual({ ok: true, text: 'sent f.txt to Pixel' })
+    expect(out).toEqual(['sending f.txt to Pixel'])
+    expect(calls).toEqual(['file /home/me/f.txt'])
+    await server.close()
+  })
+
+  it('reports a file transfer that failed', async () => {
+    const { path, server } = await serve(
+      fakeAgent({
+        sendFile: async () => ({
+          name: 'f.txt',
+          device: 'Pixel',
+          done: Promise.resolve<SendResult>({ ok: false, reason: 'disconnected' }),
+          cancel: async () => undefined,
+        }),
+      }).agent,
+    )
+    expect(await callControl(path, { cmd: 'send-file', path: '/x' }, quiet)).toEqual({
+      ok: false,
+      text: 'not sent: disconnected',
+    })
+    await server.close()
+  })
+
+  it('cancels a file transfer when the CLI goes away', async () => {
+    let cancelled = false
+    let started: () => void = () => undefined
+    const begun = new Promise<void>((resolve) => (started = resolve))
+    const { path, server } = await serve(
+      fakeAgent({
+        sendFile: async () => {
+          started()
+          return {
+            name: 'f.txt',
+            device: 'Pixel',
+            done: new Promise<SendResult>(() => undefined),
+            cancel: async () => {
+              cancelled = true
+            },
+          }
+        },
+      }).agent,
+    )
+    const { connect } = await import('node:net')
+    const socket = connect(path)
+    socket.write(`${JSON.stringify({ cmd: 'send-file', path: '/x' })}\n`)
+    await begun
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    socket.destroy()
+    await vi.waitFor(() => expect(cancelled).toBe(true))
+    await server.close()
+  })
+
+  describe('pairing', () => {
+    function pairing(confirmWith: (io: PairIo) => Promise<boolean>) {
+      return fakeAgent({
+        pair: async (io) => {
+          io.show({ url: 'https://x.example/#pair=abc', code: 'abc', expiresAt: 1 })
+          const yes = await confirmWith(io)
+          return {
+            result: Promise.resolve<PairResult>(
+              yes ? { ok: true, name: 'Pixel', deviceId: 'd1' } : { ok: false, reason: 'refused' },
+            ),
+            cancel() {},
+          }
+        },
+      })
+    }
+
+    it('shows the offer, asks the owner and reports the result', async () => {
+      let asked: { name: string; code: string } | undefined
+      const { agent } = fakeAgent({
+        pair: async (io) => {
+          io.show({ url: 'https://x.example/#pair=abc', code: 'abc', expiresAt: 1 })
+          return {
+            result: io
+              .confirm({ name: 'Pixel', code: '123456' })
+              .then<PairResult>((yes) =>
+                yes
+                  ? { ok: true, name: 'Pixel', deviceId: 'd1' }
+                  : { ok: false, reason: 'refused' },
+              ),
+            cancel() {},
+          }
+        },
+      })
+      const { path, server } = await serve(agent)
+      const out: string[] = []
+      const result = await callControl(
+        path,
+        { cmd: 'pair' },
+        {
+          out: (t) => out.push(t),
+          ask: async (info) => {
+            asked = info
+            return true
+          },
+        },
+      )
+      expect(asked).toEqual({ name: 'Pixel', code: '123456' })
+      expect(out.join('\n')).toContain('QR[https://x.example/#pair=abc]')
+      expect(out.join('\n')).toContain('https://x.example/#pair=abc')
+      expect(result).toEqual({ ok: true, text: 'paired Pixel (d1)' })
+      await server.close()
+    })
+
+    it('reports a refusal', async () => {
+      const { agent } = fakeAgent({
+        pair: async (io) => ({
+          result: io.confirm({ name: 'P', code: '1' }).then<PairResult>(() => ({
+            ok: false,
+            reason: 'refused',
+          })),
+          cancel() {},
+        }),
+      })
+      const { path, server } = await serve(agent)
+      expect(await callControl(path, { cmd: 'pair' }, quiet)).toEqual({
+        ok: false,
+        text: 'not paired: refused',
+      })
+      await server.close()
+    })
+
+    it('cancels the offer when the CLI goes away while waiting', async () => {
+      let cancelled = false
+      let started: () => void = () => undefined
+      const begun = new Promise<void>((resolve) => (started = resolve))
+      const { agent } = fakeAgent({
+        pair: async () => {
+          started()
+          return {
+            result: new Promise<PairResult>(() => undefined),
+            cancel: () => (cancelled = true),
+          }
+        },
+      })
+      const { path, server } = await serve(agent)
+      const { connect } = await import('node:net')
+      const socket = connect(path)
+      socket.write(`${JSON.stringify({ cmd: 'pair' })}\n`)
+      await begun
+      socket.destroy()
+      await vi.waitFor(() => expect(cancelled).toBe(true))
+      await server.close()
+    })
+
+    it('answers no for the owner when the CLI goes away during the question', async () => {
+      let answer: Promise<boolean> | undefined
+      let cancelled = false
+      const { agent } = fakeAgent({
+        pair: async (io) => {
+          answer = io.confirm({ name: 'P', code: '1' })
+          return {
+            result: new Promise<PairResult>(() => undefined),
+            cancel: () => (cancelled = true),
+          }
+        },
+      })
+      const { path, server } = await serve(agent)
+      const { connect } = await import('node:net')
+      const socket = connect(path)
+      socket.write(`${JSON.stringify({ cmd: 'pair' })}\n`)
+      await new Promise<void>((resolve) => socket.once('data', () => resolve()))
+      socket.destroy()
+      expect(await answer).toBe(false)
+      await vi.waitFor(() => expect(cancelled).toBe(true))
+      await server.close()
+    })
+
+    it('reports an offer that could not be started', async () => {
+      const { path, server } = await serve(
+        fakeAgent({
+          pair: async () => {
+            throw new Error('an offer is already waiting')
+          },
+        }).agent,
+      )
+      expect(await callControl(path, { cmd: 'pair' }, quiet)).toEqual({
+        ok: false,
+        text: 'an offer is already waiting',
+      })
+      await server.close()
+    })
+
+    it('ignores an answer nobody asked for', async () => {
+      const { path, server } = await serve(fakeAgent().agent)
+      const { connect } = await import('node:net')
+      const socket = connect(path)
+      socket.write(`${JSON.stringify({ t: 'answer', yes: true })}\n`)
+      socket.write(`${JSON.stringify({ cmd: 'status' })}\n`)
+      const text = await new Promise<string>((resolve) => {
+        let all = ''
+        socket.on('data', (chunk) => {
+          all += chunk.toString()
+          if (all.includes('"end"')) resolve(all)
+        })
+      })
+      expect(text).toContain('phones connected')
+      socket.destroy()
+      await server.close()
+    })
+  })
+
+  describe('bad requests', () => {
+    async function raw(path: string, bytes: string): Promise<string> {
+      const { connect } = await import('node:net')
+      const socket = connect(path)
+      socket.write(bytes)
+      return new Promise((resolve) => {
+        let all = ''
+        socket.on('data', (chunk) => (all += chunk.toString()))
+        socket.on('close', () => resolve(all))
+      })
+    }
+
+    it.each([
+      ['text that is not JSON', 'nonsense\n'],
+      ['an unknown command', '{"cmd":"rm"}\n'],
+      ['a revoke without an id', '{"cmd":"revoke"}\n'],
+      ['a send-text without text', '{"cmd":"send-text","secret":false}\n'],
+      ['a send-file with a relative path', '{"cmd":"send-file","path":"rel"}\n'],
+      ['an extra field', '{"cmd":"status","x":1}\n'],
+    ])('rejects %s and ends the connection', async (_name, bytes) => {
+      const { path, server, lines } = await serve(fakeAgent().agent)
+      const reply = await raw(path, bytes)
+      expect(reply).toContain('"ok":false')
+      expect(lines.some((l) => l.startsWith('control.rejected'))).toBe(true)
+      await server.close()
+    })
+
+    it('drops a connection that sends a line that is too long', async () => {
+      const { path, server } = await serve(fakeAgent().agent)
+      const reply = await raw(path, 'x'.repeat(2 * 1024 * 1024))
+      expect(reply).toBe('')
+      await server.close()
+    })
+
+    it('does not start a second command on the same connection', async () => {
+      const { path, server } = await serve(fakeAgent().agent)
+      const reply = await raw(path, '{"cmd":"status"}\n{"cmd":"status"}\n')
+      expect(reply.match(/"t":"end"/g)).toHaveLength(1)
+      await server.close()
+    })
+
+    it('logs a socket error without crashing', async () => {
+      const { path, server, lines } = await serve(fakeAgent().agent)
+      const { connect } = await import('node:net')
+      const socket = connect(path)
+      await new Promise<void>((resolve) => socket.once('connect', () => resolve()))
+      socket.resetAndDestroy()
+      await vi.waitFor(() => expect(lines.some((l) => l.startsWith('control.error'))).toBe(true))
+      await server.close()
+    })
+  })
+
+  describe('starting up', () => {
+    it('replaces a socket file left by a dead process', async () => {
+      const dir = await scratchDir()
+      const path = join(dir, 'c')
+      const stale = createServer()
+      await new Promise<void>((resolve) => stale.listen(path, resolve))
+      await new Promise<void>((resolve) => {
+        stale.close(() => resolve())
+      })
+      await writeFile(path, '')
+      const server = await listenControl(path, {
+        agent: fakeAgent().agent,
+        qr: () => '',
+        log: () => undefined,
+      })
+      expect(await callControl(path, { cmd: 'status' }, quiet)).toEqual({ ok: true })
+      await server.close()
+    })
+
+    it('refuses to start while another agent is listening', async () => {
+      const { path, server } = await serve(fakeAgent().agent)
+      await expect(
+        listenControl(path, { agent: fakeAgent().agent, qr: () => '', log: () => undefined }),
+      ).rejects.toThrow('the agent is already running')
+      await server.close()
+    })
+
+    it('stops with a clear error when the path cannot be used', async () => {
+      const dir = await scratchDir()
+      await expect(
+        listenControl(join(dir, 'missing', 'c'), {
+          agent: fakeAgent().agent,
+          qr: () => '',
+          log: () => undefined,
+        }),
+      ).rejects.toThrow()
+    })
+
+    it('removes the socket file when it closes', async () => {
+      const { path, server } = await serve(fakeAgent().agent)
+      await server.close()
+      await expect(stat(path)).rejects.toThrow()
+    })
+
+    it('tolerates a socket file that is already gone at close', async () => {
+      const { path, server } = await serve(fakeAgent().agent)
+      const { rm } = await import('node:fs/promises')
+      await rm(path)
+      await server.close()
+    })
+  })
+
+  describe('the client', () => {
+    it('explains that the agent is not running', async () => {
+      const dir = await scratchDir()
+      await expect(callControl(join(dir, 'c'), { cmd: 'status' }, quiet)).rejects.toThrow(
+        'the agent is not running',
+      )
+    })
+
+    it('explains it when the socket file is stale', async () => {
+      const dir = await scratchDir()
+      const path = join(dir, 'c')
+      await writeFile(path, '')
+      await chmod(path, 0o600)
+      await expect(callControl(path, { cmd: 'status' }, quiet)).rejects.toThrow()
+    })
+
+    it('fails when the agent hangs up without an answer', async () => {
+      const dir = await scratchDir()
+      const path = join(dir, 'c')
+      const hangup = createServer((socket) => socket.end())
+      await new Promise<void>((resolve) => hangup.listen(path, resolve))
+      await expect(callControl(path, { cmd: 'status' }, quiet)).rejects.toThrow(
+        'the agent closed the connection',
+      )
+      await new Promise<void>((resolve) => hangup.close(() => resolve()))
+    })
+
+    it('ignores lines it does not understand', async () => {
+      const dir = await scratchDir()
+      const path = join(dir, 'c')
+      const odd = createServer((socket) => {
+        socket.write('garbage\n{"t":"weird"}\n{"t":"end","ok":true}\n')
+        socket.end()
+      })
+      await new Promise<void>((resolve) => odd.listen(path, resolve))
+      expect(await callControl(path, { cmd: 'status' }, quiet)).toEqual({ ok: true })
+      await new Promise<void>((resolve) => odd.close(() => resolve()))
+    })
+  })
+})
