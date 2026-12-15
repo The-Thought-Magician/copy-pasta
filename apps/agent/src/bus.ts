@@ -10,6 +10,7 @@ import { errorCode, type Logger } from './log.ts'
 import type { Timers } from './timers.ts'
 
 export type RedisLike = {
+  status: string
   on(event: 'ready' | 'close', listener: () => void): unknown
   on(event: 'error', listener: (error: unknown) => void): unknown
   on(event: 'messageBuffer', listener: (channel: Buffer, message: Buffer) => void): unknown
@@ -126,6 +127,8 @@ export function createBus({ createRedis, timers, log, onMessage, onDrop }: BusDe
     start() {
       schedule(timers.now() + PING_EVERY_MS)
       subscriber.on('ready', subscribe)
+      // ioredis connects when it is created, and the agent starts the bus later, so 'ready' may be over already.
+      if (subscriber.status === 'ready') void subscribe()
       subscriber.on('messageBuffer', receive)
       subscriber.on('close', () => {
         subscribed = false

@@ -3,6 +3,7 @@ import type { Run, RunOptions, RunResult } from '../src/run.ts'
 import type { PtyLike, SpawnPty } from '../src/terminals.ts'
 
 export class FakeRedis extends EventEmitter {
+  status = 'connecting'
   subscribed: string[] = []
   published: { channel: string; message: Buffer }[] = []
   disconnects: (boolean | undefined)[] = []

@@ -50,6 +50,15 @@ describe('bus subscription', () => {
     expect(bus.connected()).toBe(true)
   })
 
+  it('subscribes at start when the connection became ready before start was called', async () => {
+    const { sub, bus } = setup()
+    sub.status = 'ready'
+    bus.start()
+    await tick()
+    expect(sub.subscribed).toEqual([AGENT_CHANNEL])
+    expect(bus.connected()).toBe(true)
+  })
+
   it('calls onDrop whenever the subscriber connection closes', async () => {
     const { sub, bus, drops } = setup()
     bus.start()

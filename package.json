@@ -6,7 +6,8 @@
     "test": "vitest run",
     "coverage": "vitest run --coverage",
     "typecheck": "pnpm -r exec tsc -p .",
-    "lint": "biome check ."
+    "lint": "biome check .",
+    "test:e2e": "pnpm --filter @copy-pasta/e2e test"
   },
   "packageManager": "pnpm@12.8.1",
   "engines": {

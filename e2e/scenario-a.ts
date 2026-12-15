@@ -1,0 +1,162 @@
+import assert from 'node:assert/strict'
+import { randomBytes } from 'node:crypto'
+import { copypasta, host, startAgent, startPair } from './lib/agent.ts'
+import { browserHealth, laptopShows, noBrowserErrors } from './lib/checks.ts'
+import { type Chrome, openPhone } from './lib/phone.ts'
+import { type Proc, stop } from './lib/procs.ts'
+import { startStack } from './lib/stack.ts'
+import {
+  connected,
+  heading,
+  lineAppears,
+  phoneCheckCode,
+  seen,
+  shot,
+  startPairing,
+  typeLine,
+} from './lib/ui.ts'
+import { step, until } from './lib/util.ts'
+
+function tamper(code: string): string {
+  const offer = JSON.parse(Buffer.from(code, 'base64url').toString('utf8')) as { secret: string }
+  offer.secret = randomBytes(32).toString('base64url')
+  return Buffer.from(JSON.stringify(offer)).toString('base64url')
+}
+
+export async function scenarioA(chrome: Chrome): Promise<void> {
+  const stack = await startStack('a')
+  let agent: Proc | undefined
+  try {
+    agent = await startAgent(stack)
+    const phone = await openPhone(chrome, stack.web.origin)
+    const { page } = phone
+    await heading(page, 'Add copy-pasta to your home screen')
+    await shot(phone, 'install')
+    await browserHealth(phone)
+    await page.getByRole('button', { name: 'Continue in the browser' }).click()
+    await heading(page, 'Pair with your laptop')
+    await shot(phone, 'pair')
+
+    await startPairing(page, 'this is not a pairing code')
+    await seen(page, /That code is not valid/)
+    step('a malformed pairing code is rejected on the phone')
+    await page.getByRole('button', { name: 'Try again' }).click()
+
+    const forged = await startPair(stack)
+    await startPairing(page, tamper(forged.code))
+    await heading(page, 'Pairing did not finish', 45_000)
+    step(`a code with the wrong secret does not pair: ${await page.getByRole('alert').innerText()}`)
+    await forged.cancel()
+    await page.getByRole('button', { name: 'Try again' }).click()
+
+    const refused = await startPair(stack)
+    await startPairing(page, refused.code)
+    const shown = await phoneCheckCode(page)
+    assert.equal(await refused.prompt(), shown, 'phone and laptop show different check codes')
+    await shot(phone, 'pairing-check-code')
+    await refused.answer(false)
+    await seen(page, /The laptop refused this phone/)
+    step('a refused pairing ends with the refusal message')
+    await page.getByRole('button', { name: 'Try again' }).click()
+
+    const pair = await startPair(stack)
+    await startPairing(page, pair.code)
+    const phoneCode = await phoneCheckCode(page)
+    assert.equal(await pair.prompt(), phoneCode, 'phone and laptop show different check codes')
+    step(`phone and laptop show the same check code ${phoneCode}`)
+    const approved = await pair.answer(true)
+    assert.match(approved.out, /paired Phone \(/)
+    await heading(page, 'Locked')
+    await shot(phone, 'locked')
+    step('approved pairing: the app shows Locked')
+
+    await page.getByRole('button', { name: 'Unlock' }).click()
+    await connected(page, host)
+    const unlocked = await phone.signCount()
+    await shot(phone, 'clipboard')
+    await page.getByRole('tab', { name: 'Files' }).click()
+    await shot(phone, 'files')
+    await page.getByRole('tab', { name: 'Power' }).click()
+    await shot(phone, 'power')
+    await page.getByRole('tab', { name: 'Terminal' }).click()
+    await shot(phone, 'terminals-none')
+    step('unlocked with the passkey')
+
+    await page.getByRole('button', { name: 'New zsh' }).click()
+    await typeLine(page, 'echo $((6*7))')
+    await lineAppears(page, '42')
+    await laptopShows(stack, '42')
+    await shot(phone, 'terminal-zsh')
+    step('zsh prints 42 on the phone and on the laptop')
+
+    await page.getByRole('button', { name: 'Back' }).click()
+    await page.getByRole('button', { name: 'New PowerShell' }).click()
+    await until('the PowerShell prompt', 60_000, async () =>
+      (await page.locator('.xterm-rows').innerText()).includes('PS '),
+    )
+    await typeLine(page, '6*7')
+    await lineAppears(page, '42', 60_000)
+    step('PowerShell prints 42')
+
+    await page.getByRole('button', { name: 'Back' }).click()
+    await shot(phone, 'terminals-two')
+    await page.getByRole('button', { name: 'Open zsh 1' }).click()
+    const sockets = phone.sockets.opened
+    phone.outage.open = true
+    await stack.web.restart()
+    await until('a new socket', 40_000, () => phone.sockets.opened > sockets)
+    await connected(page, host, 60_000)
+    phone.outage.open = false
+    assert.deepEqual(
+      await phone.signCount(),
+      unlocked,
+      'the passkey was used again after the reconnect',
+    )
+    await typeLine(page, 'echo $((7*8))')
+    await lineAppears(page, '56')
+    await laptopShows(stack, '56')
+    step('after a relay restart the terminal reattaches without a new unlock')
+
+    await page.reload()
+    await connected(page, host)
+    assert.equal(await page.getByRole('heading', { name: 'Pair with your laptop' }).count(), 0)
+    assert.deepEqual(await phone.signCount(), unlocked)
+    step('a reload needs no new pairing and no new unlock')
+
+    await page.getByRole('button', { name: 'Lock', exact: true }).click()
+    await heading(page, 'Locked')
+    assert.equal(await page.getByRole('tab').count(), 0, 'tabs are shown while locked')
+    const status = await copypasta(stack, ['status'])
+    assert.match(status.out, /unlocked: 0/)
+    const push = await copypasta(stack, ['send-text'])
+    assert.equal(push.code, 1)
+    assert.match(push.out, /no phone is connected and unlocked/)
+    assert.match((await copypasta(stack, ['devices'])).out, /locked/)
+    await page.reload()
+    await heading(page, 'Locked')
+    assert.equal(await page.getByRole('tab').count(), 0)
+    step('a locked phone shows nothing and the laptop cannot push to it')
+
+    await page.getByRole('button', { name: 'Unlock' }).click()
+    await connected(page, host)
+    assert.ok((await phone.signCount())[0] > (unlocked[0] ?? 0), 'unlock did not use the passkey')
+    const listed = await copypasta(stack, ['devices'])
+    const id = listed.out.trim().split(/\s+/)[0] ?? ''
+    phone.outage.open = true
+    const revoked = await copypasta(stack, ['revoke', id])
+    assert.match(revoked.out, new RegExp(`revoked ${id}`))
+    await heading(page, 'This laptop no longer accepts this phone', 90_000)
+    await shot(phone, 'unpaired')
+    assert.match((await copypasta(stack, ['devices'])).out, /no devices are paired/)
+    step('revoke ends the session and the app says the laptop no longer accepts it')
+
+    noBrowserErrors(phone)
+    await phone.close()
+  } catch (error) {
+    console.error(`agent output:\n${agent?.output()}`)
+    throw error
+  } finally {
+    if (agent) await stop(agent)
+    await stack.stop()
+  }
+}
