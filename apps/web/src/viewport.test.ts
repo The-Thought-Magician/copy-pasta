@@ -4,9 +4,7 @@ import { browserViewport } from './viewport.ts'
 function setup(withVisual: boolean) {
   const win = Object.assign(new EventTarget(), {
     innerHeight: 800,
-    visualViewport: withVisual
-      ? Object.assign(new EventTarget(), { height: 500 })
-      : null,
+    visualViewport: withVisual ? Object.assign(new EventTarget(), { height: 500 }) : null,
   })
   return { win, viewport: browserViewport(win) }
 }
