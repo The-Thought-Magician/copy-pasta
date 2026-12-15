@@ -115,9 +115,13 @@ describe('verifyToken', () => {
 
   it('rejects a MAC computed without the domain label', async () => {
     const payload = toBase64Url(utf8(JSON.stringify(claims)))
-    const k = await crypto.subtle.importKey('raw', secret, { name: 'HMAC', hash: 'SHA-256' }, false, [
-      'sign',
-    ])
+    const k = await crypto.subtle.importKey(
+      'raw',
+      secret,
+      { name: 'HMAC', hash: 'SHA-256' },
+      false,
+      ['sign'],
+    )
     const mac = toBase64Url(new Uint8Array(await crypto.subtle.sign('HMAC', k, utf8(payload))))
     expect(await verifyToken(secret, `${payload}.${mac}`, now)).toBeNull()
   })
