@@ -48,18 +48,22 @@ function setup(options: { ids?: string[]; env?: NodeJS.ProcessEnv } = {}) {
 function sink() {
   const out: string[] = []
   const closed: boolean[] = []
+  const ids: string[] = []
   let hold: Promise<void> = Promise.resolve()
   const value: TermSink = {
-    output: (data) => {
+    output: (id, data) => {
+      ids.push(id)
       out.push(data)
       return hold
     },
-    closed: (gone) => {
+    closed: (id, gone) => {
+      ids.push(id)
       closed.push(gone)
     },
   }
   return {
     out,
+    ids,
     closed,
     value,
     block(promise: Promise<void>) {
@@ -368,6 +372,16 @@ describe('output batching', () => {
     expect(s.out).toEqual([])
     timers.advance(1)
     expect(s.out).toEqual(['ab'])
+  })
+
+  it('tells the sink which terminal the output and the close belong to', async () => {
+    const { s, pty, timers, fake } = await attached()
+    pty.emitData('a')
+    timers.advance(30)
+    fake.results.push(ok(`${ID}\tzsh\n`))
+    pty.emitExit()
+    await tick()
+    expect(s.ids).toEqual([ID, ID])
   })
 
   it('sends later output in a later message, in order', async () => {

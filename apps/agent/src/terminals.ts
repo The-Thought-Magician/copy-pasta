@@ -35,8 +35,8 @@ export type SpawnPty = (
 ) => PtyLike
 
 export type TermSink = {
-  output(data: string): Promise<void>
-  closed(gone: boolean): void
+  output(id: string, data: string): Promise<void>
+  closed(id: string, gone: boolean): void
 }
 
 export type Attachment = {
@@ -194,7 +194,7 @@ export function createTerminals(deps: TerminalDeps): Terminals {
       pending = ''
       for (const piece of splitOutput(text, OUTPUT_BUDGET)) {
         sink
-          .output(piece)
+          .output(id, piece)
           .catch(() => undefined)
           .then(() => {
             outstanding -= piece.length
@@ -214,7 +214,7 @@ export function createTerminals(deps: TerminalDeps): Terminals {
       } catch (error) {
         log('term.refresh_failed', { code: errorCode(error) })
       }
-      sink.closed(gone)
+      sink.closed(id, gone)
     }
 
     pty.onData((data) => {

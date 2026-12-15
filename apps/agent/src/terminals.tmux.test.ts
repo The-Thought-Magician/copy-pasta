@@ -46,7 +46,7 @@ function watcher() {
   let seen = ''
   const waiting: { needle: string; resolve: () => void }[] = []
   const sink: TermSink = {
-    async output(data) {
+    async output(_id, data) {
       seen += data
       for (const wait of waiting.filter((w) => seen.includes(w.needle))) wait.resolve()
     },
@@ -104,7 +104,7 @@ describe('terminals with a real tmux and pty', () => {
       terminals
         .open('powershell', 80, 24, {
           output: async () => undefined,
-          closed: resolve,
+          closed: (_id, gone) => resolve(gone),
         })
         .then(({ attachment }) => attachment.write('exit\r'))
     })
