@@ -1,5 +1,8 @@
 {
   "extends": "../../tsconfig.base.json",
-  "compilerOptions": { "jsx": "react-jsx", "types": ["node", "vite/client", "@testing-library/jest-dom"] },
+  "compilerOptions": {
+    "jsx": "react-jsx",
+    "types": ["node", "vite/client", "@testing-library/jest-dom"]
+  },
   "include": ["api", "src", "test", "scripts", "vite.config.ts", "vitest.config.ts"]
 }

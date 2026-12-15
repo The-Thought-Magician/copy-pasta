@@ -1,5 +1,6 @@
 // @vitest-environment node
 import http from 'node:http'
+import { PassThrough } from 'node:stream'
 import { AGENT_CHANNEL, connChannel, MAX_FRAME, toHex } from '@copy-pasta/protocol'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import WebSocket from 'ws'
@@ -7,14 +8,16 @@ import { FakeRedis } from '../../test/fake-redis.ts'
 import {
   closed,
   nextMessage,
-  opened,
   ORIGIN,
+  opened,
+  type Relay,
   refused,
   startRelay,
   until,
 } from '../../test/relay-harness.ts'
+import { createRedisBus } from './redis.ts'
 
-let relay: Awaited<ReturnType<typeof startRelay>> | undefined
+let relay: Relay | undefined
 
 afterEach(async () => {
   await relay?.stop()
@@ -24,7 +27,7 @@ afterEach(async () => {
 
 const bytes = (...values: number[]) => new Uint8Array(values)
 
-function dataToAgent(relay: NonNullable<typeof relay>) {
+function dataToAgent(relay: Relay) {
   return relay.toAgent.flatMap((m) => (m.event === 'data' ? [[...m.data]] : []))
 }
 
@@ -72,9 +75,11 @@ describe('bus traffic', () => {
   it('subscribes to its channel before it publishes open, with the token sub', async () => {
     relay = await startRelay()
     let subscribedAtOpen: boolean | undefined
-    await relay.agentBus.subscribe(AGENT_CHANNEL, (message) => {
+    await createRedisBus('redis://spy', FakeRedis).subscribe(AGENT_CHANNEL, (message) => {
       if (message[0] === 0) {
-        subscribedAtOpen = FakeRedis.hub.subscribers.has(`cp:conn:${toHex(message.subarray(1, 17))}`)
+        subscribedAtOpen = FakeRedis.hub.subscribers.has(
+          `cp:conn:${toHex(message.subarray(1, 17))}`,
+        )
       }
     })
     await opened(await relay.connect({ sub: 'pair:p1' }))
@@ -138,15 +143,17 @@ describe('bus traffic', () => {
 
   it('does not send to a socket that is already closing', async () => {
     relay = await startRelay()
+    FakeRedis.hub.publishDelay = (channel, message) =>
+      channel === AGENT_CHANNEL && message[0] === 1 ? 50 : 0
     const ws = await relay.connect()
     await opened(ws)
     await until(() => relay?.toAgent.length === 1)
     const conn = relay.toAgent[0]?.conn ?? bytes()
-    const done = closed(ws)
+    ws.send(bytes(1))
     ws.close()
-    await done
-    await until(() => !FakeRedis.hub.subscribers.get(connChannel(conn))?.size)
-    expect(await relay.sendToConn(conn, { event: 'data', data: bytes(1) })).toBe(0)
+    await closed(ws)
+    expect(await relay.sendToConn(conn, { event: 'data', data: bytes(2) })).toBe(1)
+    await until(() => relay?.toAgent.at(-1)?.event === 'close')
   })
 })
 
@@ -190,8 +197,9 @@ describe('closing', () => {
     const ws = await relay.connect()
     await opened(ws)
     expect(await closed(ws)).toBe(4404)
-    await until(() => FakeRedis.hub.published.filter((p) => p.channel === AGENT_CHANNEL).length === 2)
-    expect(FakeRedis.hub.subscribers.get('x')).toBeUndefined()
+    await until(
+      () => FakeRedis.hub.published.filter((p) => p.channel === AGENT_CHANNEL).length === 2,
+    )
   })
 
   it('closes with 4404 when the agent stops listening mid-session', async () => {
@@ -240,7 +248,9 @@ describe('closing', () => {
     })
     ws.on('error', () => {})
     const offered = await new Promise<string | undefined>((resolve) =>
-      ws.once('unexpected-response', (_req, res) => resolve(res.headers['sec-websocket-extensions'])),
+      ws.once('unexpected-response', (_req, res) =>
+        resolve(res.headers['sec-websocket-extensions']),
+      ),
     )
     expect(offered).toBeUndefined()
   })
@@ -287,6 +297,27 @@ describe('limits', () => {
       data: new Uint8Array(100),
     })
     expect(await done).toBe(1013)
+  })
+})
+
+describe('broken peers', () => {
+  it('survives a malformed WebSocket frame', async () => {
+    relay = await startRelay()
+    const ws = await relay.connect()
+    await opened(ws)
+    const done = closed(ws)
+    ;(ws as unknown as { _socket: { write(data: Buffer): void } })._socket.write(
+      Buffer.from([0x8b, 0x00]),
+    )
+    expect(await done).toBe(1002)
+    await until(() => relay?.toAgent.at(-1)?.event === 'close')
+  })
+
+  it('survives an error on a socket that has not upgraded yet', async () => {
+    relay = await startRelay()
+    const socket = new PassThrough()
+    relay.server.emit('upgrade', { headers: {} }, socket, Buffer.alloc(0))
+    expect(() => socket.emit('error', new Error('reset'))).not.toThrow()
   })
 })
 

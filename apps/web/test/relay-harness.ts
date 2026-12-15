@@ -8,8 +8,8 @@ import {
   type ToAgent,
 } from '@copy-pasta/protocol'
 import WebSocket from 'ws'
-import { createRelay, type RelayOptions } from '../src/relay/relay.ts'
 import { createRedisBus } from '../src/relay/redis.ts'
+import { createRelay, type RelayOptions } from '../src/relay/relay.ts'
 import { FakeRedis } from './fake-redis.ts'
 
 export const SECRET = 'relay-secret-relay-secret-relay-secret'
@@ -30,7 +30,13 @@ export async function startRelay(overrides: Partial<RelayOptions> = {}) {
   const clients = new Set<WebSocket>()
 
   async function connect(
-    options: { sub?: string; origin?: string | null; protocols?: string[]; exp?: number; autoPong?: boolean } = {},
+    options: {
+      sub?: string
+      origin?: string | null
+      protocols?: string[]
+      exp?: number
+      autoPong?: boolean
+    } = {},
   ): Promise<WebSocket> {
     const token = await signToken(SECRET, {
       sub: options.sub ?? 'device:d1',
@@ -38,10 +44,14 @@ export async function startRelay(overrides: Partial<RelayOptions> = {}) {
     })
     const headers: Record<string, string> = {}
     if (options.origin !== null) headers.Origin = options.origin ?? ORIGIN
-    const ws = new WebSocket(`ws://127.0.0.1:${port}/api/ws`, options.protocols ?? ['cp.v1', token], {
-      headers,
-      autoPong: options.autoPong ?? true,
-    })
+    const ws = new WebSocket(
+      `ws://127.0.0.1:${port}/api/ws`,
+      options.protocols ?? ['cp.v1', token],
+      {
+        headers,
+        autoPong: options.autoPong ?? true,
+      },
+    )
     clients.add(ws)
     return ws
   }
@@ -81,7 +91,9 @@ export function refused(ws: WebSocket): Promise<number> {
 }
 
 export function nextMessage(ws: WebSocket): Promise<Uint8Array> {
-  return new Promise((resolve) => ws.once('message', (data: Buffer) => resolve(new Uint8Array(data))))
+  return new Promise((resolve) =>
+    ws.once('message', (data: Buffer) => resolve(new Uint8Array(data))),
+  )
 }
 
 export async function until(check: () => boolean, ms = 2000): Promise<void> {
@@ -91,3 +103,5 @@ export async function until(check: () => boolean, ms = 2000): Promise<void> {
     await new Promise((resolve) => setTimeout(resolve, 5))
   }
 }
+
+export type Relay = Awaited<ReturnType<typeof startRelay>>

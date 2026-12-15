@@ -15,10 +15,12 @@ export class FakeRedis {
   listeners: Listener[] = []
   errorListeners: ((error: Error) => void)[] = []
   subscribed = new Set<string>()
-  constructor(
-    readonly url: string,
-    readonly options: { lazyConnect?: boolean } = {},
-  ) {
+  readonly hub = FakeRedis.hub
+  readonly url: string
+  readonly options: { lazyConnect?: boolean }
+  constructor(url: string, options: { lazyConnect?: boolean } = {}) {
+    this.url = url
+    this.options = options
     FakeRedis.instances.push(this)
   }
 
@@ -29,7 +31,7 @@ export class FakeRedis {
   }
 
   async publish(channel: string, message: Buffer): Promise<number> {
-    const hub = FakeRedis.hub
+    const hub = this.hub
     const delay = hub.publishDelay?.(channel, new Uint8Array(message)) ?? 0
     if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay))
     if (hub.failPublish) throw new Error('redis down')
@@ -44,15 +46,15 @@ export class FakeRedis {
   }
 
   async subscribe(channel: string): Promise<number> {
-    const set = FakeRedis.hub.subscribers.get(channel) ?? new Set()
+    const set = this.hub.subscribers.get(channel) ?? new Set()
     set.add(this)
-    FakeRedis.hub.subscribers.set(channel, set)
+    this.hub.subscribers.set(channel, set)
     this.subscribed.add(channel)
     return this.subscribed.size
   }
 
   async unsubscribe(channel: string): Promise<number> {
-    FakeRedis.hub.subscribers.get(channel)?.delete(this)
+    this.hub.subscribers.get(channel)?.delete(this)
     this.subscribed.delete(channel)
     return this.subscribed.size
   }
