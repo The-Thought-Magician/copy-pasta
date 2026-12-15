@@ -166,12 +166,36 @@ describe('loadConfig', () => {
     ['unknown key', { ...config, extra: 1 }],
     ['short relay secret', { ...config, relaySecret: 'short' }],
     ['non-redis url', { ...config, redisUrl: 'http://x' }],
+    ['redis url that is not a URL', { ...config, redisUrl: 'not a url' }],
+    ['plain redis to a remote host', { ...config, redisUrl: 'redis://:pw@cache.example.com:6379' }],
+    [
+      'redis host that only starts like localhost',
+      { ...config, redisUrl: 'redis://localhost.example.com' },
+    ],
     ['origin with a path', { ...config, origin: 'https://a.example/x' }],
     ['plain http origin', { ...config, origin: 'http://a.example' }],
     ['origin that is not a URL', { ...config, origin: 'nope' }],
     ['missing field', { redisUrl: config.redisUrl, origin: config.origin }],
   ])('refuses %s', async (_name, value) => {
     await expect(loadConfig(await withConfig(value))).rejects.toThrow('config.json is invalid')
+  })
+
+  it('allows plain redis for loopback hosts and tls redis anywhere', async () => {
+    for (const redisUrl of [
+      'redis://localhost:6379',
+      'redis://:pw@[::1]:6379',
+      'rediss://:pw@cache.example.com:6380',
+    ]) {
+      const value = { ...config, redisUrl }
+      expect(await loadConfig(await withConfig(value))).toEqual(value)
+    }
+  })
+
+  it('names the redis field and not its value when it is refused', async () => {
+    const dir = await withConfig({ ...config, redisUrl: 'redis://:hunter2@cache.example.com' })
+    const error = await loadConfig(dir).catch((caught: Error) => caught)
+    expect(String(error)).toContain('config.json is invalid: redisUrl')
+    expect(String(error)).not.toMatch(/hunter2|cache/)
   })
 
   it('allows plain http for localhost', async () => {

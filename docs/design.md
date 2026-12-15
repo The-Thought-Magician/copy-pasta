@@ -18,7 +18,7 @@ The relay and Redis see only ciphertext, device ids, sizes and times.
 The agent alone decides who may run commands.
 
 1. `copypasta pair` on the laptop shows a QR code holding a pairing id, the agent's public signing key, a 32-byte secret and a relay token. It expires after 5 minutes and works once. These sit in the URL fragment, which browsers do not send to the server. The installed app scans the code itself, or takes it pasted: on iPhone, a code opened by the camera app lands in Safari, whose storage the installed app cannot see.
-2. The phone makes a non-extractable ECDSA P-256 device key and a passkey, then sends both public keys encrypted under a key derived from the secret.
+2. The phone makes a non-extractable ECDSA P-256 device key and a passkey, then sends both public keys encrypted under a key derived from the secret and a fresh random salt, so a retry never reuses a key.
 3. The laptop shows the phone's name and a 6-digit check code. The owner compares the code and approves. The agent pins both keys and returns a relay token for that device.
 
 Each connection runs a signed ephemeral ECDH exchange (P-256).

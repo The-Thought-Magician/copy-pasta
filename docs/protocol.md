@@ -54,21 +54,27 @@ The relay sends WebSocket pings every 25 seconds, and these never reach Redis.
 | `4410`     | the agent closed the session                     | reconnects with backoff                           |
 
 The relay reads `REDIS_URL`, `RELAY_SECRET` and `APP_ORIGIN` from its environment.
+The agent's `redisUrl` and the relay's `REDIS_URL` must use `rediss://`; `redis://` is accepted only for `localhost`, `127.0.0.1` and `[::1]`.
 
 The agent treats everything from the bus as hostile.
 It drops a `data` message for an unknown connection and answers it with `close`.
 A connection whose `sub` is `pair:<id>` may only pair with that id, and one whose `sub` is `device:<id>` may only send a handshake for that device.
 A connection that has not finished its handshake in 15 seconds is closed.
+At most 4 connections per `sub` and 16 in all are open at once.
+A fifth connection for one `sub` ends that `sub`'s oldest connection that has not finished its handshake and has not sent its first pairing message; if every one has, the new connection is closed.
 
 ## Pairing
 
 The QR code holds `https://paste.example.com/#pair=<b64u JSON>` with `{ v: 1, id, agentKey, secret, token, exp }`.
 `encodeOffer(origin, offer)` and `parseOffer(text, now)` convert it; `parseOffer` accepts the URL or the bare code and throws `ProtocolError` for a bad or expired one.
 
-Keys come from HKDF-SHA-256 over `secret`, salt `id`, with info `copypasta pair phone v1` and `copypasta pair agent v1`.
-Each key seals one message with a zero nonce, so a key is never used twice.
+Each attempt has its own keys.
+The phone picks a fresh random 16-byte `salt` for every attempt, and keys come from HKDF-SHA-256 over `secret`, salt `id || salt`, with info `copypasta pair phone v1` and `copypasta pair agent v1`.
+Each key seals one message with a zero nonce, so a key is never used twice, and a phone that retries the same code uses a new salt and so new keys.
+The salt is sent in the clear and is not part of `pairChallenge` or `pairCode`; a changed salt gives a different key and the box fails to open.
+The agent answers under the agent key from the salt of the request it accepted.
 
-1. Phone to agent: `{ t: 'pair', box }`, sealing `{ deviceKey, name, passkey }`. `passkey` is a WebAuthn registration response whose challenge is `pairChallenge(id, agentKey, deviceKey)`.
+1. Phone to agent: `{ t: 'pair', salt, box }`, `salt` being 16 bytes in base64url, sealing `{ deviceKey, name, passkey }`. `passkey` is a WebAuthn registration response whose challenge is `pairChallenge(id, agentKey, deviceKey)`.
 2. Both ends show `pairCode(id, agentKey, deviceKey)`, six digits from SHA-256.
 3. Agent to phone: `{ t: 'paired', box }`, sealing `{ ok: true, deviceId, token }` or `{ ok: false }`.
 

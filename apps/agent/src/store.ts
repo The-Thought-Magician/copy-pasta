@@ -73,8 +73,19 @@ const originSchema = z.string().refine((text) => {
   }
 })
 
+const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]'])
+
+const redisUrlSchema = z.string().refine((text) => {
+  try {
+    const url = new URL(text)
+    return url.protocol === 'rediss:' || (url.protocol === 'redis:' && LOOPBACK.has(url.hostname))
+  } catch {
+    return false
+  }
+})
+
 const configSchema = z.strictObject({
-  redisUrl: z.string().regex(/^rediss?:\/\//),
+  redisUrl: redisUrlSchema,
   relaySecret: z.string().refine((text) => utf8(text).length >= 32),
   origin: originSchema,
 })

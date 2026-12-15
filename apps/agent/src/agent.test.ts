@@ -216,6 +216,56 @@ describe('connections', () => {
     expect(rig.agent.status().sessions).toBe(2)
   })
 
+  it('ends the oldest unfinished connection of a device when it opens a fifth', async () => {
+    const rig = await makeRig()
+    const phone = await rig.addDevice()
+    const stalled = [phone.another(), phone.another(), phone.another(), phone.another()]
+    for (const p of stalled) p.open()
+    expect(rig.agent.status().sessions).toBe(4)
+    const fifth = phone.another()
+    await fifth.handshake()
+    expect(await stalled[0]?.nextRaw()).toEqual({ event: 'close' })
+    expect(rig.lines).toContain(
+      'session.end reason="replaced by a newer connection" device="My Pixel"',
+    )
+    for (const p of stalled.slice(1)) expect(closes(rig, p.key)).toBe(0)
+    expect(closes(rig, fifth.key)).toBe(0)
+    expect(rig.agent.status().sessions).toBe(4)
+  })
+
+  it('lets a phone that reconnects quickly get in each time', async () => {
+    const rig = await makeRig()
+    const phone = await rig.addDevice()
+    for (let i = 0; i < 10; i++) phone.another().open()
+    const last = phone.another()
+    expect(await last.handshake()).toMatchObject({ t: 'state' })
+    expect(rig.agent.status().sessions).toBe(4)
+  })
+
+  it('never ends a finished connection to make room', async () => {
+    const rig = await makeRig()
+    const phone = await rig.addDevice()
+    await phone.handshake()
+    const idle = [phone.another(), phone.another(), phone.another()]
+    for (const p of idle) p.open()
+    phone.another().open()
+    expect(closes(rig, phone.key)).toBe(0)
+    expect(await idle[0]?.nextRaw()).toEqual({ event: 'close' })
+    await phone.sendMessage({ t: 'clip.get', re: 'x' })
+    expect(await phone.next()).toMatchObject({ t: 'error', code: 'locked', re: 'x' })
+  })
+
+  it('does not let one device take the slots of another', async () => {
+    const rig = await makeRig({ maxConnections: 5 })
+    const a = await rig.addDevice('A')
+    const b = await rig.addDevice('B')
+    for (let i = 0; i < 8; i++) a.another().open()
+    expect(rig.agent.status().sessions).toBe(4)
+    b.open()
+    expect(closes(rig, b.key)).toBe(0)
+    expect(rig.agent.status().sessions).toBe(5)
+  })
+
   it('ends a connection that floods it with frames', async () => {
     const rig = await makeRig()
     const phone = await rig.addDevice()
@@ -498,6 +548,27 @@ describe('pairing connections', () => {
     expect(await rig.nextPublished(key, 1)).toEqual({ event: 'close' })
     expect((await job.result).ok).toBe(true)
     expect(rig.devices.list()).toHaveLength(1)
+  })
+
+  it('refuses a fifth connection instead of ending pairings that have started', async () => {
+    const rig = await makeRig()
+    const { offer } = await offering(rig, new Promise<boolean>(() => undefined))
+    const { attemptPairing } = await import('../test/phone.ts')
+    const phone = await attemptPairing(offer, {
+      origin: 'https://paste.example.com',
+      rpId: 'paste.example.com',
+    })
+    const data = new TextEncoder().encode(`\u0000${JSON.stringify(phone.message)}`)
+    const conns = [0, 1, 2, 3].map(() => randomBytes(16))
+    for (const conn of conns) {
+      rig.agent.onBus({ event: 'open', conn, sub: `pair:${offer.id}` })
+      rig.agent.onBus({ event: 'data', conn, data })
+    }
+    const extra = randomBytes(16)
+    rig.agent.onBus({ event: 'open', conn: extra, sub: `pair:${offer.id}` })
+    expect(closes(rig, toHex(extra))).toBe(1)
+    for (const conn of conns) expect(closes(rig, toHex(conn))).toBe(0)
+    expect(rig.agent.status().sessions).toBe(4)
   })
 
   it('does not time the connection out while the owner decides', async () => {

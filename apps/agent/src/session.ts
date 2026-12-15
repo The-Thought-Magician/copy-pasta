@@ -88,6 +88,7 @@ export type SessionCtx = {
 export type Target = { kind: 'device'; device: Device } | { kind: 'pair'; id: string }
 
 export type Session = {
+  finished(): boolean
   push(frame: Uint8Array): void
   end(reason: string, tellRelay?: boolean): void
 }
@@ -100,6 +101,7 @@ export function createSession(ctx: SessionCtx, conn: Uint8Array, target: Target)
   let queuedBytes = 0
   let draining = false
   let closed = false
+  let finished = false
   let cleanup: () => void = () => undefined
   const cancelTimer = timers.after(HANDSHAKE_MS, () => end('handshake timeout'))
   let onFrame: (frame: Uint8Array) => Promise<void> =
@@ -129,6 +131,7 @@ export function createSession(ctx: SessionCtx, conn: Uint8Array, target: Target)
   }
 
   async function onPair(id: string, frame: Uint8Array): Promise<void> {
+    finished = true
     const value = await controlValue(frame)
     cancelTimer()
     const reply = await ctx.pairing.request(id, value, () => !closed)
@@ -155,6 +158,7 @@ export function createSession(ctx: SessionCtx, conn: Uint8Array, target: Target)
     const done = await handshake.finish(value)
     if (!ctx.devices.get(device.id)) throw new ProtocolError('device revoked')
     cancelTimer()
+    finished = true
     const live = becomeReady(device, done.channel, done.transcript)
     onFrame = live.onFrame
     cleanup = live.cleanup
@@ -390,6 +394,7 @@ export function createSession(ctx: SessionCtx, conn: Uint8Array, target: Target)
   }
 
   return {
+    finished: () => finished,
     push(frame) {
       if (queue.length >= MAX_QUEUED_FRAMES || queuedBytes + frame.length > MAX_QUEUED_BYTES) {
         end('flood')

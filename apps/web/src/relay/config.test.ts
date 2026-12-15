@@ -26,6 +26,24 @@ describe('loadConfig', () => {
     expect(() => loadConfig({ ...good, APP_ORIGIN: '' })).toThrow('APP_ORIGIN is not set')
   })
 
+  it('accepts redis:// only for loopback hosts', () => {
+    for (const host of ['localhost', '127.0.0.1', '[::1]']) {
+      const redisUrl = `redis://:pw@${host}:6379`
+      expect(loadConfig({ ...good, REDIS_URL: redisUrl }).redisUrl).toBe(redisUrl)
+    }
+    for (const url of [
+      'redis://:pw@cache.example.com:6379',
+      'redis://:pw@127.0.0.1.example.com',
+      'redis://:pw@10.0.0.5',
+      'http://localhost',
+      'not a url',
+    ]) {
+      const attempt = () => loadConfig({ ...good, REDIS_URL: url })
+      expect(attempt).toThrow('REDIS_URL must use rediss://')
+      expect(attempt).not.toThrow(/pw|example/)
+    }
+  })
+
   it('rejects a secret under 32 bytes, counting bytes not characters', () => {
     expect(() => loadConfig({ ...good, RELAY_SECRET: 'x'.repeat(31) })).toThrow(
       'RELAY_SECRET must be at least 32 bytes',

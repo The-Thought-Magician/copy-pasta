@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  concat,
   fromBase64Url,
   fromUtf8,
   lengthPrefixed,
@@ -44,12 +45,13 @@ async function request() {
 
 async function derive(
   offer: Offer,
+  salt: Uint8Array,
   label: string,
   usage: 'encrypt' | 'decrypt',
 ): Promise<CryptoKey> {
   const base = await crypto.subtle.importKey('raw', offer.secret, 'HKDF', false, ['deriveKey'])
   return crypto.subtle.deriveKey(
-    { name: 'HKDF', hash: 'SHA-256', salt: utf8(offer.id), info: utf8(label) },
+    { name: 'HKDF', hash: 'SHA-256', salt: concat(utf8(offer.id), salt), info: utf8(label) },
     base,
     { name: 'AES-GCM', length: 256 },
     false,
@@ -57,10 +59,17 @@ async function derive(
   )
 }
 
-async function rawBox(offer: Offer, label: string, json: string): Promise<string> {
+const SALT = new Uint8Array(16).fill(7)
+
+async function rawBox(
+  offer: Offer,
+  label: string,
+  json: string,
+  salt: Uint8Array = SALT,
+): Promise<string> {
   const ct = await crypto.subtle.encrypt(
     { name: 'AES-GCM', iv: new Uint8Array(12) },
-    await derive(offer, label, 'encrypt'),
+    await derive(offer, salt, label, 'encrypt'),
     utf8(json),
   )
   return toBase64Url(new Uint8Array(ct))
@@ -215,7 +224,7 @@ describe('pairing messages', () => {
     const agent = await agentPairing(offer)
     const req = await request()
     const msg = await phone.request(req)
-    expect(msg).toEqual({ t: 'pair', box: expect.any(String) })
+    expect(msg).toEqual({ t: 'pair', salt: expect.any(String), box: expect.any(String) })
     const got = await agent.accept(JSON.parse(JSON.stringify(msg)))
     expect(got).toEqual(req)
 
@@ -240,7 +249,7 @@ describe('pairing messages', () => {
     const msg = await phone.request(await request())
     const plain = await crypto.subtle.decrypt(
       { name: 'AES-GCM', iv: new Uint8Array(12) },
-      await derive(offer, 'copypasta pair phone v1', 'decrypt'),
+      await derive(offer, fromBase64Url(msg.salt), 'copypasta pair phone v1', 'decrypt'),
       fromBase64Url(msg.box),
     )
     expect(JSON.parse(fromUtf8(new Uint8Array(plain))).name).toBe('My phone')
@@ -248,10 +257,56 @@ describe('pairing messages', () => {
     const reply = await agent.reply({ ok: false })
     const back = await crypto.subtle.decrypt(
       { name: 'AES-GCM', iv: new Uint8Array(12) },
-      await derive(offer, 'copypasta pair agent v1', 'decrypt'),
+      await derive(offer, fromBase64Url(msg.salt), 'copypasta pair agent v1', 'decrypt'),
       fromBase64Url(reply.box),
     )
     expect(JSON.parse(fromUtf8(new Uint8Array(back)))).toEqual({ ok: false })
+  })
+
+  it('seals two attempts with the same offer under unrelated keys', async () => {
+    const offer = await makeOffer()
+    const req = await request()
+    const first = await (await phonePairing(offer)).request(req)
+    const second = await (await phonePairing(offer)).request(req)
+    expect(first.salt).not.toBe(second.salt)
+    expect(fromBase64Url(first.salt)).toHaveLength(16)
+    expect(first.box).not.toBe(second.box)
+    const a = fromBase64Url(first.box)
+    const b = fromBase64Url(second.box)
+    expect(a.subarray(0, 16)).not.toEqual(b.subarray(0, 16))
+    const agent = await agentPairing(offer)
+    expect(await agent.accept(second)).toEqual(req)
+  })
+
+  it('fails when the salt is changed', async () => {
+    const offer = await makeOffer()
+    const msg = await (await phonePairing(offer)).request(await request())
+    const other = toBase64Url(randomBytes(16))
+    const agent = await agentPairing(offer)
+    await expect(agent.accept({ ...msg, salt: other })).rejects.toThrow(ProtocolError)
+    await expect(agent.reply({ ok: false })).rejects.toThrow(ProtocolError)
+    expect(await agent.accept(msg)).toMatchObject({ name: 'My phone' })
+  })
+
+  it('answers each attempt under a key from its own salt', async () => {
+    const offer = await makeOffer()
+    const first = await phonePairing(offer)
+    const second = await phonePairing(offer)
+    const agent = await agentPairing(offer)
+    await agent.accept(await second.request(await request()))
+    const reply = await agent.reply({ ok: false })
+    await expect(first.accept(reply)).rejects.toThrow(ProtocolError)
+    expect(await second.accept(reply)).toEqual({ ok: false })
+  })
+
+  it('pairs a retry after the first attempt never reached the agent', async () => {
+    const offer = await makeOffer()
+    const req = await request()
+    await (await phonePairing(offer)).request(req)
+    const agent = await agentPairing(offer)
+    const retry = await phonePairing(offer)
+    expect(await agent.accept(await retry.request(req))).toEqual(req)
+    expect(await retry.accept(await agent.reply({ ok: false }))).toEqual({ ok: false })
   })
 
   it('fail with the wrong secret or the wrong pairing id', async () => {
@@ -273,11 +328,9 @@ describe('pairing messages', () => {
     for (const i of [0, 1, 20, raw.length - 17, raw.length - 1]) {
       const copy = new Uint8Array(raw)
       copy[i] = (copy[i] ?? 0) ^ 1
-      await expect(agent.accept({ t: 'pair', box: toBase64Url(copy) })).rejects.toThrow(
-        ProtocolError,
-      )
+      await expect(agent.accept({ ...msg, box: toBase64Url(copy) })).rejects.toThrow(ProtocolError)
     }
-    await expect(agent.accept({ t: 'pair', box: toBase64Url(raw.subarray(1)) })).rejects.toThrow(
+    await expect(agent.accept({ ...msg, box: toBase64Url(raw.subarray(1)) })).rejects.toThrow(
       ProtocolError,
     )
     expect(await agent.accept(msg)).toMatchObject({ name: 'My phone' })
@@ -291,22 +344,27 @@ describe('pairing messages', () => {
     await expect(phone.accept({ t: 'paired', box: msg.box })).rejects.toThrow(ProtocolError)
     await agent.accept(msg)
     const reply = await agent.reply({ ok: false })
-    await expect(agent.accept({ t: 'pair', box: reply.box })).rejects.toThrow(ProtocolError)
+    await expect(agent.accept({ ...msg, box: reply.box })).rejects.toThrow(ProtocolError)
   })
 
   it('reject wrong message shapes', async () => {
     const offer = await makeOffer()
     const phone = await phonePairing(offer)
     const agent = await agentPairing(offer)
+    const salt16 = toBase64Url(SALT)
     const bad = [
       null,
       'x',
       {},
       { t: 'pair' },
-      { t: 'pair', box: 5 },
-      { t: 'paired', box: 'AAAA' },
-      { t: 'pair', box: 'AAAA', extra: 1 },
-      { t: 'pair', box: '' },
+      { t: 'pair', box: 'AAAA' },
+      { t: 'pair', salt: salt16, box: 5 },
+      { t: 'paired', salt: salt16, box: 'AAAA' },
+      { t: 'pair', salt: salt16, box: 'AAAA', extra: 1 },
+      { t: 'pair', salt: salt16, box: '' },
+      { t: 'pair', salt: toBase64Url(new Uint8Array(15)), box: 'AAAA' },
+      { t: 'pair', salt: toBase64Url(new Uint8Array(17)), box: 'AAAA' },
+      { t: 'pair', salt: 5, box: 'AAAA' },
     ]
     for (const message of bad) {
       await expect(agent.accept(message)).rejects.toThrow(ProtocolError)
@@ -320,6 +378,7 @@ describe('pairing messages', () => {
     const agent = await agentPairing(offer)
     await phone.request(await request())
     await expect(phone.request(await request())).rejects.toThrow(ProtocolError)
+    await agent.accept(await (await phonePairing(offer)).request(await request()))
     await agent.reply({ ok: false })
     await expect(agent.reply({ ok: false })).rejects.toThrow(ProtocolError)
   })
@@ -347,9 +406,11 @@ describe('pairing messages', () => {
     await expect(
       (await phonePairing(offer)).request({ ...req, name: 'x'.repeat(64) }),
     ).resolves.toBeDefined()
-    await expect(
-      (await agentPairing(offer)).reply({ ok: true, deviceId: 'bad id', token: 't' }),
-    ).rejects.toThrow(ProtocolError)
+    const agent = await agentPairing(offer)
+    await agent.accept(await (await phonePairing(offer)).request(req))
+    await expect(agent.reply({ ok: true, deviceId: 'bad id', token: 't' })).rejects.toThrow(
+      ProtocolError,
+    )
   })
 
   it('reject a correctly sealed request with invalid content', async () => {
@@ -369,12 +430,14 @@ describe('pairing messages', () => {
     ]
     for (const json of bad) {
       const box = await rawBox(offer, 'copypasta pair phone v1', json)
-      await expect((await agentPairing(offer)).accept({ t: 'pair', box })).rejects.toThrow(
-        ProtocolError,
-      )
+      await expect(
+        (await agentPairing(offer)).accept({ t: 'pair', salt: toBase64Url(SALT), box }),
+      ).rejects.toThrow(ProtocolError)
     }
     const box = await rawBox(offer, 'copypasta pair phone v1', JSON.stringify(good))
-    expect(await (await agentPairing(offer)).accept({ t: 'pair', box })).toMatchObject({
+    expect(
+      await (await agentPairing(offer)).accept({ t: 'pair', salt: toBase64Url(SALT), box }),
+    ).toMatchObject({
       name: 'p',
     })
   })
@@ -382,10 +445,10 @@ describe('pairing messages', () => {
   it('reject a correctly sealed reply with invalid content', async () => {
     const offer = await makeOffer()
     for (const json of ['nope', '{"ok":true}', '{"ok":false,"x":1}', '{"ok":"yes"}']) {
-      const box = await rawBox(offer, 'copypasta pair agent v1', json)
-      await expect((await phonePairing(offer)).accept({ t: 'paired', box })).rejects.toThrow(
-        ProtocolError,
-      )
+      const phone = await phonePairing(offer)
+      const { salt } = await phone.request(await request())
+      const box = await rawBox(offer, 'copypasta pair agent v1', json, fromBase64Url(salt))
+      await expect(phone.accept({ t: 'paired', box })).rejects.toThrow(ProtocolError)
     }
   })
 

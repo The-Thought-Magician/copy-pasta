@@ -316,6 +316,18 @@ describe('pairing a phone', () => {
     expect((await job.result).ok).toBe(true)
   })
 
+  it('pairs a retry with the same code after an earlier attempt never arrived', async () => {
+    const env = await setup()
+    const job = await env.pairing.begin(env.io)
+    const offer = env.offer()
+    const lost = await attemptPairing(offer, where)
+    const retry = await attemptPairing(offer, where)
+    expect(retry.message.salt).not.toBe(lost.message.salt)
+    const reply = await env.pairing.request(offer.id, retry.message, alive)
+    expect((await retry.accept(reply)).ok).toBe(true)
+    expect((await job.result).ok).toBe(true)
+  })
+
   it('refuses a request when nothing is waiting or the offer ran out', async () => {
     const env = await setup()
     const job = await env.pairing.begin(env.io)

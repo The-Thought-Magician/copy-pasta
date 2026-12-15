@@ -5,7 +5,14 @@ import { errorCode, type Logger } from './log.ts'
 import type { openSource } from './outbox.ts'
 import { createPairing, type PairIo, type PairJob } from './pairing.ts'
 import type { Power } from './power.ts'
-import { createSession, fitsMessage, type Live, type Session, type SessionCtx } from './session.ts'
+import {
+  createSession,
+  fitsMessage,
+  type Live,
+  type Session,
+  type SessionCtx,
+  type Target,
+} from './session.ts'
 import type { DeviceStore } from './store.ts'
 import type { Terminals } from './terminals.ts'
 import type { Timers } from './timers.ts'
@@ -15,6 +22,7 @@ import { createWindows } from './window.ts'
 
 const REMEMBERED_CLOSES = 1024
 const HOLD_MS = 10 * 60_000
+const MAX_PER_SUBJECT = 4
 
 export type AgentDeps = {
   identity: Identity
@@ -59,6 +67,7 @@ export type Agent = {
 export function createAgent(deps: AgentDeps): Agent {
   const { devices, terminals, timers, log, publish, maxConnections } = deps
   const sessions = new Map<string, Session>()
+  const subjects = new Map<string, string>()
   const live = new Map<string, Live>()
   const byDevice = new Map<string, Live>()
   const closedBefore = new Set<string>()
@@ -135,6 +144,7 @@ export function createAgent(deps: AgentDeps): Agent {
     },
     ended(key) {
       sessions.delete(key)
+      subjects.delete(key)
       const session = live.get(key)
       live.delete(key)
       if (session && byDevice.get(session.device.id) === session) byDevice.delete(session.device.id)
@@ -153,6 +163,14 @@ export function createAgent(deps: AgentDeps): Agent {
     publish(conn, { event: 'close' }).catch(() => undefined)
   }
 
+  function makeRoom(sub: string): boolean {
+    const mine = [...sessions].filter(([key]) => subjects.get(key) === sub)
+    if (mine.length < MAX_PER_SUBJECT) return true
+    const oldest = mine.find(([, session]) => !session.finished())
+    oldest?.[1].end('replaced by a newer connection')
+    return oldest !== undefined
+  }
+
   function open(conn: Uint8Array, sub: string): void {
     const key = toHex(conn)
     const existing = sessions.get(key)
@@ -162,14 +180,21 @@ export function createAgent(deps: AgentDeps): Agent {
     }
     const id = sub.slice(sub.indexOf(':') + 1)
     const device = devices.get(id)
-    if (sessions.size >= maxConnections) {
-      close(conn, key, 'too many connections')
-    } else if (sub.startsWith('device:') && device) {
-      sessions.set(key, createSession(ctx, conn, { kind: 'device', device }))
-    } else if (sub.startsWith('pair:') && pairing.accepts(id)) {
-      sessions.set(key, createSession(ctx, conn, { kind: 'pair', id }))
-    } else {
+    const target: Target | undefined =
+      sub.startsWith('device:') && device
+        ? { kind: 'device', device }
+        : sub.startsWith('pair:') && pairing.accepts(id)
+          ? { kind: 'pair', id }
+          : undefined
+    if (!target) {
       close(conn, key, 'unknown device or pairing')
+    } else if (!makeRoom(sub)) {
+      close(conn, key, 'too many connections for one phone')
+    } else if (sessions.size >= maxConnections) {
+      close(conn, key, 'too many connections')
+    } else {
+      sessions.set(key, createSession(ctx, conn, target))
+      subjects.set(key, sub)
     }
   }
 

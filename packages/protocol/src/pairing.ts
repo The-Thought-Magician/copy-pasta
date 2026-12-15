@@ -1,5 +1,14 @@
 import { z } from 'zod'
-import { fromBase64Url, fromUtf8, lengthPrefixed, sha256, toBase64Url, utf8 } from './bytes.ts'
+import {
+  concat,
+  fromBase64Url,
+  fromUtf8,
+  lengthPrefixed,
+  randomBytes,
+  sha256,
+  toBase64Url,
+  utf8,
+} from './bytes.ts'
 import { ProtocolError } from './errors.ts'
 import { importPublicKey } from './keys.ts'
 import { b64uSchema, deviceIdSchema, idSchema, tokenSchema } from './schemas.ts'
@@ -19,7 +28,7 @@ export type PairRequest = {
   passkey: Registration
 }
 export type PairReply = { ok: true; deviceId: string; token: string } | { ok: false }
-export type PairMessage = { t: 'pair'; box: string }
+export type PairMessage = { t: 'pair'; salt: string; box: string }
 export type PairedMessage = { t: 'paired'; box: string }
 
 export type PhonePairing = {
@@ -32,6 +41,7 @@ export type AgentPairing = {
 }
 
 const MAX_OFFER_TEXT = 4096
+const SALT_BYTES = 16
 const PHONE_LABEL = 'copypasta pair phone v1'
 const AGENT_LABEL = 'copypasta pair agent v1'
 
@@ -115,12 +125,13 @@ export async function pairCode(
 
 async function pairKey(
   offer: Offer,
+  salt: Uint8Array,
   label: string,
   usage: 'encrypt' | 'decrypt',
 ): Promise<CryptoKey> {
   const base = await crypto.subtle.importKey('raw', offer.secret, 'HKDF', false, ['deriveKey'])
   return crypto.subtle.deriveKey(
-    { name: 'HKDF', hash: 'SHA-256', salt: utf8(offer.id), info: utf8(label) },
+    { name: 'HKDF', hash: 'SHA-256', salt: concat(utf8(offer.id), salt), info: utf8(label) },
     base,
     { name: 'AES-GCM', length: 256 },
     false,
@@ -139,14 +150,19 @@ async function seal(key: CryptoKey, content: object): Promise<string> {
   return toBase64Url(new Uint8Array(ct))
 }
 
-async function open(key: CryptoKey, tag: 'pair' | 'paired', message: unknown): Promise<unknown> {
-  const parsed = z.strictObject({ t: z.literal(tag), box: b64uSchema() }).safeParse(message)
-  if (!parsed.success) throw new ProtocolError('invalid pairing message')
+const pairSchema = z.strictObject({
+  t: z.literal('pair'),
+  salt: b64uSchema(SALT_BYTES),
+  box: b64uSchema(),
+})
+const pairedSchema = z.strictObject({ t: z.literal('paired'), box: b64uSchema() })
+
+async function open(key: CryptoKey, box: string): Promise<unknown> {
   try {
     const plain = await crypto.subtle.decrypt(
       { name: 'AES-GCM', iv: ZERO_NONCE },
       key,
-      fromBase64Url(parsed.data.box),
+      fromBase64Url(box),
     )
     return JSON.parse(fromUtf8(new Uint8Array(plain)))
   } catch {
@@ -163,8 +179,9 @@ function once(): () => void {
 }
 
 export async function phonePairing(offer: Offer): Promise<PhonePairing> {
-  const sendKey = await pairKey(offer, PHONE_LABEL, 'encrypt')
-  const recvKey = await pairKey(offer, AGENT_LABEL, 'decrypt')
+  const salt = randomBytes(SALT_BYTES)
+  const sendKey = await pairKey(offer, salt, PHONE_LABEL, 'encrypt')
+  const recvKey = await pairKey(offer, salt, AGENT_LABEL, 'decrypt')
   const useSendKey = once()
   return {
     async request(content) {
@@ -174,10 +191,12 @@ export async function phonePairing(offer: Offer): Promise<PhonePairing> {
         deviceKey: toBase64Url(content.deviceKey),
       })
       if (!parsed.success) throw new ProtocolError('invalid pairing request')
-      return { t: 'pair', box: await seal(sendKey, parsed.data) }
+      return { t: 'pair', salt: toBase64Url(salt), box: await seal(sendKey, parsed.data) }
     },
     async accept(message) {
-      const parsed = replySchema.safeParse(await open(recvKey, 'paired', message))
+      const framed = pairedSchema.safeParse(message)
+      if (!framed.success) throw new ProtocolError('invalid pairing message')
+      const parsed = replySchema.safeParse(await open(recvKey, framed.data.box))
       if (!parsed.success) throw new ProtocolError('invalid pairing reply')
       return parsed.data
     },
@@ -185,19 +204,23 @@ export async function phonePairing(offer: Offer): Promise<PhonePairing> {
 }
 
 export async function agentPairing(offer: Offer): Promise<AgentPairing> {
-  const recvKey = await pairKey(offer, PHONE_LABEL, 'decrypt')
-  const sendKey = await pairKey(offer, AGENT_LABEL, 'encrypt')
   const useSendKey = once()
+  let sendKey: CryptoKey | undefined
   let taken = false
   return {
     async accept(message) {
       if (taken) throw new ProtocolError('offer already used')
       taken = true
       try {
-        const parsed = requestSchema.safeParse(await open(recvKey, 'pair', message))
+        const framed = pairSchema.safeParse(message)
+        if (!framed.success) throw new ProtocolError('invalid pairing message')
+        const salt = fromBase64Url(framed.data.salt)
+        const recvKey = await pairKey(offer, salt, PHONE_LABEL, 'decrypt')
+        const parsed = requestSchema.safeParse(await open(recvKey, framed.data.box))
         if (!parsed.success) throw new ProtocolError('invalid pairing request')
         const deviceKey = fromBase64Url(parsed.data.deviceKey)
         await importPublicKey(deviceKey, 'ECDSA')
+        sendKey = await pairKey(offer, salt, AGENT_LABEL, 'encrypt')
         return { deviceKey, name: parsed.data.name, passkey: parsed.data.passkey }
       } catch (error) {
         taken = false
@@ -205,6 +228,7 @@ export async function agentPairing(offer: Offer): Promise<AgentPairing> {
       }
     },
     async reply(content) {
+      if (!sendKey) throw new ProtocolError('no pairing request yet')
       useSendKey()
       const parsed = replySchema.safeParse(content)
       if (!parsed.success) throw new ProtocolError('invalid pairing reply')
