@@ -1,7 +1,7 @@
-import { act, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
-import type { TransferView, Transfers } from '../net/transfers.ts'
+import type { Transfers, TransferView } from '../net/transfers.ts'
 import { TooLargeError } from '../net/transfers.ts'
 import { FilesTab } from './FilesTab.tsx'
 
@@ -37,7 +37,7 @@ const view = (change: Partial<TransferView>): TransferView => ({
   size: 2_500_000,
   direction: 'send',
   status: 'active',
-  progress: 1_000_000,
+  progress: 1_048_576,
   reason: undefined,
   blob: undefined,
   ...change,
@@ -68,7 +68,9 @@ describe('picking files', () => {
       new File(['x'], 'big.iso'),
       new File(['y'], 'small.txt'),
     ])
-    expect(await screen.findByRole('alert')).toHaveTextContent('big.iso is larger than 100 MB, so it was not sent.')
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'big.iso is larger than 100 MB, so it was not sent.',
+    )
     expect(s.transfers.sendFile).toHaveBeenCalledTimes(2)
   })
 
@@ -77,6 +79,14 @@ describe('picking files', () => {
     vi.mocked(s.transfers.sendFile).mockRejectedValueOnce(new Error('read'))
     await s.user.upload(screen.getByLabelText('Send files to laptop'), new File(['x'], 'gone.txt'))
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not read gone.txt.')
+  })
+
+  it('ignores a change that carries no files', () => {
+    const s = setup()
+    const input = screen.getByLabelText('Send files to laptop')
+    Object.defineProperty(input, 'files', { value: null, configurable: true })
+    fireEvent.change(input)
+    expect(s.transfers.sendFile).not.toHaveBeenCalled()
   })
 
   it('lets the same file be picked again', async () => {
@@ -99,7 +109,7 @@ describe('the list', () => {
     expect(within(item).getByText('report.pdf')).toBeInTheDocument()
     expect(within(item).getByText('Sending, 1.0 MB of 2.4 MB')).toBeInTheDocument()
     const bar = within(item).getByRole('progressbar', { name: 'report.pdf progress' })
-    expect(bar).toHaveAttribute('value', '1000000')
+    expect(bar).toHaveAttribute('value', '1048576')
     expect(bar).toHaveAttribute('max', '2500000')
     await s.user.click(within(item).getByRole('button', { name: 'Cancel report.pdf' }))
     expect(s.transfers.cancel).toHaveBeenCalledWith('f1')
@@ -131,7 +141,9 @@ describe('the list', () => {
 
   it('says a paused transfer is waiting for the connection', () => {
     setup([view({ status: 'paused' })])
-    expect(screen.getByText('Waiting for the connection. It will carry on by itself.')).toBeInTheDocument()
+    expect(
+      screen.getByText('Waiting for the connection. It will carry on by itself.'),
+    ).toBeInTheDocument()
   })
 
   it('offers Save for a received file and reports a save problem', async () => {
@@ -148,7 +160,7 @@ describe('the list', () => {
   it('shows a finished upload', () => {
     setup([view({ status: 'done' })])
     expect(screen.getByText('Sent')).toBeInTheDocument()
-    expect(screen.queryByRole('button')).not.toBeNull()
+    expect(screen.queryByRole('button')).toBeNull()
   })
 
   it.each([
