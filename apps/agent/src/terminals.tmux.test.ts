@@ -18,7 +18,7 @@ afterEach(async () => {
   }
 })
 
-async function manager() {
+async function manager(newId: () => string = randomId) {
   const socket = `cptest-${randomId().slice(0, 8)}`
   sockets.push(socket)
   const home = await scratchDir()
@@ -27,7 +27,7 @@ async function manager() {
       run,
       spawnPty: spawn,
       timers: realTimers,
-      newId: randomId,
+      newId,
       log: () => undefined,
       onChange: () => undefined,
       confPath: conf,
@@ -110,5 +110,51 @@ describe('terminals with a real tmux and pty', () => {
     })
     expect(await closed).toBe(true)
     expect(terminals.list()).toEqual([])
+  })
+})
+
+describe('exact session names with a real tmux', () => {
+  const FIRST = `-${'A'.repeat(21)}`
+  const SECOND = `-${'A'.repeat(20)}B`
+
+  it('keeps tmux from matching by prefix, even when the name starts with a dash', async () => {
+    const { socket } = await manager()
+    const tmux = (...args: string[]) => run('tmux', ['-L', socket, ...args])
+    for (const name of ['-abc', '-abcd', 'abc']) {
+      expect((await tmux('new-session', '-d', '-s', name, '/bin/sh')).code).toBe(0)
+    }
+    expect((await tmux('set-option', '-t', '=-abc:', '@mark', 'x')).code).toBe(0)
+    const marks = await tmux('list-sessions', '-F', '#{session_name}=#{@mark}')
+    expect(marks.stdout.trim().split('\n').sort()).toEqual(['-abc=x', '-abcd=', 'abc='])
+    expect((await tmux('kill-session', '-t', '=-ab')).code).not.toBe(0)
+    expect((await tmux('kill-session', '-t', '=-abc')).code).toBe(0)
+    const left = await tmux('list-sessions', '-F', '#{session_name}')
+    expect(left.stdout.trim().split('\n').sort()).toEqual(['-abcd', 'abc'])
+  })
+
+  it('opens, attaches to and kills terminals whose ids start with a dash', async () => {
+    const ids = [FIRST, SECOND]
+    const { socket, make } = await manager(() => ids.shift() ?? randomId())
+    const terminals = make()
+    const one = watcher()
+    const two = watcher()
+    const a = await terminals.open('zsh', 80, 24, one.sink)
+    const b = await terminals.open('zsh', 80, 24, two.sink)
+    expect([a.id, b.id]).toEqual([FIRST, SECOND])
+    a.attachment.write('echo one-$((1+1))\r')
+    await one.until('one-2')
+    b.attachment.write('echo two-$((2+1))\r')
+    await two.until('two-3')
+    expect(one.text()).not.toContain('two-3')
+    a.attachment.detach()
+    const again = watcher()
+    const reattached = await terminals.attach(FIRST, 80, 24, again.sink)
+    await again.until('one-2')
+    reattached.detach()
+    await terminals.kill(FIRST)
+    const left = await run('tmux', ['-L', socket, 'list-sessions', '-F', '#{session_name}'])
+    expect(left.stdout.trim()).toBe(SECOND)
+    expect(terminals.list()).toEqual([{ id: SECOND, shell: 'zsh' }])
+    b.attachment.detach()
   })
 })
