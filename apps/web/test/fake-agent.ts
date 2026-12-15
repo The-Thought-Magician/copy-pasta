@@ -11,6 +11,7 @@ import {
   type Identity,
   type PhoneMessage,
 } from '@copy-pasta/protocol'
+import { refreshedToken } from './tokens.ts'
 import type { OpenTransport, TransportHandlers } from '../src/net/transport.ts'
 
 export type Received = PhoneMessage | FileChunk
@@ -115,6 +116,7 @@ export class FakeAgent {
   tokens = 0
   onMessage: ((message: Received, session: AgentSession) => boolean | undefined) | undefined
   failOpen = false
+  failOpenCode = 1006
 
   constructor(identity: Identity, deviceKey: Uint8Array) {
     this.identity = identity
@@ -123,7 +125,7 @@ export class FakeAgent {
 
   nextToken(): string {
     this.tokens += 1
-    return `token-${this.tokens}`
+    return refreshedToken(this.tokens)
   }
 
   get last(): AgentSession {
@@ -136,7 +138,7 @@ export class FakeAgent {
     const session = new AgentSession(this, token, handlers)
     this.opened.push({ token, session })
     setTimeout(() => {
-      if (this.failOpen) handlers.onClose(1006)
+      if (this.failOpen) handlers.onClose(this.failOpenCode)
       else handlers.onOpen()
     }, 0)
     return {

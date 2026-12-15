@@ -8,10 +8,13 @@ import { describe, expect, it, vi } from 'vitest'
 import { type FakeAgent, newAgent } from '../../test/fake-agent.ts'
 import { assertion } from '../../test/fixtures.ts'
 import { FakeScheduler } from '../../test/scheduler.ts'
+import { makeToken, NOW, refreshedToken } from '../../test/tokens.ts'
 import { until } from '../../test/until.ts'
 import type { Credentials } from '../storage.ts'
 import { ConnectionLostError, createConnection, RequestError } from './connection.ts'
 import { PasskeyError } from './passkey.ts'
+
+const START_TOKEN = makeToken(NOW + 60_000)
 
 async function setup(options: { unlocked?: boolean; wrongAgent?: boolean } = {}) {
   const { agent, phone, agentIdentity } = await newAgent()
@@ -23,12 +26,13 @@ async function setup(options: { unlocked?: boolean; wrongAgent?: boolean } = {})
     devicePublicKey: phone.publicKey,
     agentKey: options.wrongAgent ? wrong.publicKey : agentIdentity.publicKey,
     credentialId: 'cred1',
-    token: 'token-0',
+    token: START_TOKEN,
   }
   const scheduler = new FakeScheduler()
   const passkeys = { assert: vi.fn(async () => assertion) }
   const saveToken = vi.fn(async () => {})
-  let wakeCallback: (() => void) | undefined
+  let wakeCallback: ((hiddenMs: number) => void) | undefined
+  const clock = { now: NOW }
   const unsubscribeWake = vi.fn()
   const open = vi.fn(agent.open)
   const conn = createConnection({
@@ -38,6 +42,7 @@ async function setup(options: { unlocked?: boolean; wrongAgent?: boolean } = {})
     saveToken,
     schedule: scheduler.schedule,
     random: () => 1,
+    now: () => clock.now,
     wake: (callback) => {
       wakeCallback = callback
       return unsubscribeWake
@@ -51,7 +56,9 @@ async function setup(options: { unlocked?: boolean; wrongAgent?: boolean } = {})
     saveToken,
     open,
     unsubscribeWake,
-    wake: () => wakeCallback?.(),
+    wake: (hiddenMs = 0) => wakeCallback?.(hiddenMs),
+    clock,
+    credentials,
     status: () => conn.getSnapshot().status,
   }
 }
@@ -81,7 +88,7 @@ describe('handshake and state', () => {
     w.conn.start()
     await until(() => w.status() === 'locked')
     expect(w.conn.getSnapshot()).toMatchObject({ host: 'LAPTOP', terms: [], unlocking: false })
-    expect(w.open.mock.calls[0]?.[0]).toBe('token-0')
+    expect(w.open.mock.calls[0]?.[0]).toBe(START_TOKEN)
   })
 
   it('shows connected straight away when the unlock is still valid', async () => {
@@ -91,12 +98,12 @@ describe('handshake and state', () => {
 
   it('keeps the new token from state and uses it next time', async () => {
     const w = await connected()
-    expect(w.saveToken).toHaveBeenCalledWith('token-1')
+    expect(w.saveToken).toHaveBeenCalledWith(refreshedToken(1))
     w.agent.last.closeWith(1006)
     await until(() => retries(w).length > 0)
     w.scheduler.fire()
     await until(() => w.agent.opened.length === 2)
-    expect(w.agent.opened[1]?.token).toBe('token-1')
+    expect(w.agent.opened[1]?.token).toBe(refreshedToken(1))
   })
 
   it('does not crash when the token cannot be saved', async () => {
@@ -522,5 +529,173 @@ describe('sending and listening', () => {
     w.conn.lock()
     await until(() => w.status() === 'locked')
     expect(listener).not.toHaveBeenCalled()
+  })
+})
+
+describe('a phone the laptop no longer accepts', () => {
+  it('does not connect with a token that has expired by the local clock', async () => {
+    const w = await setup()
+    w.clock.now = NOW + 60_000
+    w.conn.start()
+    await until(() => w.status() === 'unpaired')
+    expect(w.agent.opened).toHaveLength(0)
+    expect(w.scheduler.pending).toEqual([])
+    expect(w.unsubscribeWake).toHaveBeenCalledOnce()
+    expect(w.conn.getSnapshot().unlocking).toBe(false)
+  })
+
+  it('treats a token it cannot read as expired', async () => {
+    const w = await setup()
+    w.credentials.token = 'garbage'
+    w.conn.start()
+    await until(() => w.status() === 'unpaired')
+    expect(w.agent.opened).toHaveLength(0)
+  })
+
+  it('stops retrying when the token expires while the laptop is unreachable', async () => {
+    const w = await connected()
+    w.agent.last.closeWith(1006)
+    await until(() => retries(w).length === 1)
+    w.clock.now = NOW + 4_000_000
+    await fireRetry(w)
+    await until(() => w.status() === 'unpaired')
+    expect(w.agent.opened).toHaveLength(1)
+    expect(retries(w)).toEqual([])
+  })
+
+  it('becomes unpaired after three closes with 4410 before the laptop answered', async () => {
+    const w = await setup()
+    w.agent.failOpen = true
+    w.agent.failOpenCode = 4410
+    w.conn.start()
+    await fireRetry(w)
+    expect(w.status()).toBe('connecting')
+    await fireRetry(w)
+    await until(() => w.status() === 'unpaired')
+    expect(w.agent.opened).toHaveLength(3)
+    expect(retries(w)).toEqual([])
+    expect(w.unsubscribeWake).toHaveBeenCalledOnce()
+  })
+
+  it('does not count a 4410 in a row that was broken by a different close', async () => {
+    const w = await setup()
+    w.agent.failOpen = true
+    w.agent.failOpenCode = 4410
+    w.conn.start()
+    await fireRetry(w)
+    w.agent.failOpenCode = 1006
+    await fireRetry(w)
+    w.agent.failOpenCode = 4410
+    await fireRetry(w)
+    await until(() => w.agent.opened.length === 4)
+    await until(() => retries(w).length === 1)
+    expect(w.status()).toBe('connecting')
+  })
+
+  it('does not count a 4410 that came after the laptop answered', async () => {
+    const w = await connected()
+    for (let round = 0; round < 3; round++) {
+      w.agent.last.closeWith(4410)
+      await fireRetry(w)
+      await until(() => w.agent.opened.length === round + 2 && w.status() === 'connected')
+    }
+    expect(w.status()).toBe('connected')
+  })
+
+  it('forgets earlier 4410 closes once the laptop answers', async () => {
+    const w = await setup({ unlocked: true })
+    w.agent.failOpen = true
+    w.agent.failOpenCode = 4410
+    w.conn.start()
+    await fireRetry(w)
+    w.agent.failOpen = false
+    await fireRetry(w)
+    await until(() => w.status() === 'connected')
+    w.agent.failOpen = true
+    w.agent.last.closeWith(1006)
+    await fireRetry(w)
+    await fireRetry(w)
+    await until(() => w.agent.opened.length === 4)
+    expect(w.status()).toBe('connecting')
+  })
+
+  it('tries again on request, from the beginning', async () => {
+    const w = await setup({ unlocked: true })
+    w.clock.now = NOW + 60_000
+    w.conn.start()
+    await until(() => w.status() === 'unpaired')
+    w.clock.now = NOW
+    w.conn.start()
+    await until(() => w.status() === 'connected')
+    expect(w.agent.opened).toHaveLength(1)
+  })
+
+  it('is not woken by the app coming to the front', async () => {
+    const w = await setup()
+    w.clock.now = NOW + 60_000
+    w.conn.start()
+    await until(() => w.status() === 'unpaired')
+    w.wake(100_000)
+    expect(w.agent.opened).toHaveLength(0)
+  })
+})
+
+describe('a phone that slept', () => {
+  it('replaces the session at once when the app returns after 45 seconds hidden', async () => {
+    const w = await connected()
+    const old = w.agent.last
+    w.wake(45_000)
+    expect(old.closed).toBe(true)
+    expect(w.status()).toBe('connecting')
+    await until(() => w.agent.opened.length === 2)
+    await until(() => w.status() === 'connected')
+    expect(w.conn.getSnapshot().epoch).toBe(2)
+    expect(w.scheduler.pending).toEqual([])
+  })
+
+  it('fails requests that were waiting on the old session', async () => {
+    const w = await connected()
+    w.agent.onMessage = () => true
+    const pending = w.conn.request((re) => ({ t: 'clip.get', re })).catch((e: unknown) => e)
+    w.wake(60_000)
+    expect(await pending).toBeInstanceOf(ConnectionLostError)
+  })
+
+  it('leaves the session alone after a shorter absence', async () => {
+    const w = await connected()
+    w.wake(44_999)
+    expect(w.agent.opened).toHaveLength(1)
+    expect(w.status()).toBe('connected')
+  })
+
+  it('does not replace the session while a passkey prompt is open', async () => {
+    const w = await connected({ unlocked: false })
+    w.passkeys.assert.mockImplementation(() => new Promise(() => {}))
+    void w.conn.unlock()
+    await until(() => w.conn.getSnapshot().unlocking)
+    w.wake(120_000)
+    expect(w.agent.opened).toHaveLength(1)
+    expect(w.status()).toBe('locked')
+  })
+
+  it('does not start a second connection while one is being made', async () => {
+    const w = await setup()
+    w.agent.autoState = false
+    w.conn.start()
+    await until(() => w.agent.opened.length === 1)
+    w.wake(60_000)
+    await until(() => w.agent.opened.length === 2)
+    expect(w.agent.opened).toHaveLength(2)
+  })
+
+  it('keeps showing the laptop as offline while it reconnects', async () => {
+    const w = await connected()
+    w.agent.last.closeWith(4404)
+    await until(() => w.status() === 'offline')
+    w.agent.failOpen = true
+    w.conn.stop()
+    w.conn.start()
+    await until(() => w.agent.opened.length === 2)
+    expect(w.status()).toBe('connecting')
   })
 })
