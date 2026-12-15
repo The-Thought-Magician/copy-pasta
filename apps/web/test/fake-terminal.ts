@@ -60,11 +60,9 @@ export class FakeViewport implements Viewport {
   listeners = new Set<() => void>()
   value = 700
 
-  height(): number {
-    return this.value
-  }
+  height = (): number => this.value
 
-  subscribe(listener: () => void): () => void {
+  subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener)
     return () => {
       this.listeners.delete(listener)

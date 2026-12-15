@@ -1,0 +1,100 @@
+import { useEffect, useState, useSyncExternalStore } from 'react'
+import type { Connection } from '../net/connection.ts'
+import type { Transfers } from '../net/transfers.ts'
+import type { CreateTerminal } from '../terminal/xterm.ts'
+import type { Viewport } from '../viewport.ts'
+import { ClipboardTab } from './ClipboardTab.tsx'
+import { FilesTab } from './FilesTab.tsx'
+import { PowerTab } from './PowerTab.tsx'
+import { SettingsPanel } from './SettingsPanel.tsx'
+import { StatePanel } from './StatePanel.tsx'
+import { StatusBar } from './StatusBar.tsx'
+import { TerminalTab } from './TerminalTab.tsx'
+
+export type SessionServices = {
+  conn: Connection
+  transfers: Transfers
+  save(blob: Blob, name: string): Promise<void>
+  createTerminal: CreateTerminal
+  viewport: Viewport
+  clipboard: { readText(): Promise<string>; writeText(text: string): Promise<void> }
+  schedule(task: () => void, ms: number): () => void
+  onForget(): void
+}
+
+const TABS = [
+  ['clipboard', 'Clipboard'],
+  ['files', 'Files'],
+  ['terminal', 'Terminal'],
+  ['power', 'Power'],
+] as const
+
+type TabName = (typeof TABS)[number][0]
+
+export function Session({ services }: { services: SessionServices }) {
+  const { conn, transfers, viewport } = services
+  const snapshot = useSyncExternalStore(conn.subscribe, conn.getSnapshot)
+  const height = useSyncExternalStore(viewport.subscribe, viewport.height)
+  const [tab, setTab] = useState<TabName>('clipboard')
+  const connected = snapshot.status === 'connected'
+
+  useEffect(() => conn.onMessage((message) => transfers.handle(message)), [conn, transfers])
+
+  useEffect(() => {
+    if (connected) transfers.resume()
+    else transfers.pause()
+  }, [connected, transfers])
+
+  const shown = (name: TabName) => connected && tab === name
+
+  return (
+    <div className="app" style={{ height: `${height}px` }}>
+      <StatusBar snapshot={snapshot} onLock={() => conn.lock()} />
+      <StatePanel snapshot={snapshot} onUnlock={() => void conn.unlock()} />
+      {connected && (
+        <div role="tablist" aria-label="Sections" className="tabs">
+          {TABS.map(([name, label]) => (
+            <button
+              key={name}
+              type="button"
+              role="tab"
+              id={`tab-${name}`}
+              aria-selected={tab === name}
+              aria-controls={`panel-${name}`}
+              className="tab-button"
+              onClick={() => setTab(name)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
+      {TABS.map(([name, label]) => (
+        <div
+          key={name}
+          role="tabpanel"
+          id={`panel-${name}`}
+          aria-label={label}
+          hidden={!shown(name)}
+          className="panel-area"
+        >
+          {name === 'clipboard' && (
+            <ClipboardTab conn={conn} clipboard={services.clipboard} schedule={services.schedule} />
+          )}
+          {name === 'files' && <FilesTab transfers={transfers} save={services.save} />}
+          {name === 'terminal' && (
+            <TerminalTab
+              conn={conn}
+              createTerminal={services.createTerminal}
+              viewport={viewport}
+              clipboard={services.clipboard}
+              visible={shown('terminal')}
+            />
+          )}
+          {name === 'power' && <PowerTab conn={conn} />}
+        </div>
+      ))}
+      <SettingsPanel onForget={services.onForget} />
+    </div>
+  )
+}
