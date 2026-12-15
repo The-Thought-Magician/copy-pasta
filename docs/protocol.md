@@ -1,0 +1,131 @@
+# Protocol contract
+
+`packages/protocol` exports everything here from `src/index.ts`.
+It uses WebCrypto (`globalThis.crypto`) and runs unchanged in the browser and in Node 24.
+All binary values are `Uint8Array`; all text encodings of them are unpadded base64url.
+Functions that need the time take `now: number` in milliseconds.
+
+## Outer frames
+
+Every WebSocket message is binary.
+The first byte is the kind.
+
+| Kind | Body                                                            | Used for                       |
+| ---- | --------------------------------------------------------------- | ------------------------------ |
+| `0`  | UTF-8 JSON                                                      | handshake and pairing          |
+| `1`  | 8-byte big-endian counter, then AES-256-GCM ciphertext with tag | everything after the handshake |
+
+Frames over 300 KiB are rejected before parsing.
+
+## Relay tokens
+
+`signToken(secret, { sub, exp })` returns `<b64u JSON>.<b64u HMAC-SHA-256>`.
+The HMAC covers `copypasta token v1` and the encoded JSON.
+`sub` is `device:<id>` or `pair:<id>`; `exp` is in milliseconds.
+`verifyToken(secret, token, now)` returns the claims, or `null` when the token is malformed, altered or expired.
+It compares MACs with `crypto.subtle.verify`.
+
+## Relay bus
+
+The relay gives each WebSocket a random `conn` id.
+
+- Relay to agent, channel `cp:agent`: one byte event (`0` open, `1` data, `2` close), 16-byte `conn`, then the body. For `open` the body is the token's `sub` as UTF-8, and for `close` it is empty.
+- Agent to relay, channel `cp:conn:<conn as hex>`: one byte event (`1` data, `2` close), then the body.
+
+`encodeToAgent`, `decodeToAgent`, `encodeToConn` and `decodeToConn` do this packing.
+Decoders throw `ProtocolError` on bad input.
+
+## Pairing
+
+The QR code holds `https://paste.example.com/#pair=<b64u JSON>` with `{ v: 1, id, agentKey, secret, token, exp }`.
+`encodeOffer(origin, offer)` and `parseOffer(text, now)` convert it; `parseOffer` accepts the URL or the bare code and throws `ProtocolError` for a bad or expired one.
+
+Keys come from HKDF-SHA-256 over `secret`, salt `id`, with info `copypasta pair phone v1` and `copypasta pair agent v1`.
+Each key seals one message with a zero nonce, so a key is never used twice.
+
+1. Phone to agent: `{ t: 'pair', box }`, sealing `{ deviceKey, name, passkey }`. `passkey` is a WebAuthn registration response whose challenge is `pairChallenge(id, agentKey, deviceKey)`.
+2. Both ends show `pairCode(id, agentKey, deviceKey)`, six digits from SHA-256.
+3. Agent to phone: `{ t: 'paired', box }`, sealing `{ ok: true, deviceId, token }` or `{ ok: false }`.
+
+## Handshake
+
+Identity keys are ECDSA P-256 and ephemeral keys are ECDH P-256, both sent as raw 65-byte points.
+
+1. Phone to agent: `{ t: 'hello', v: 1, deviceId, eph, nonce }`
+2. Agent to phone: `{ t: 'welcome', eph, nonce, sig }`
+3. Phone to agent: `{ t: 'finish', sig }`
+
+`nonce` is 32 random bytes.
+The transcript is SHA-256 over length-prefixed fields: `copypasta handshake v1`, device id, agent identity key, phone identity key, phone ephemeral key, agent ephemeral key, phone nonce, agent nonce.
+`sig` signs the role (`agent` or `phone`) and the transcript, so one side's signature cannot be used as the other's.
+Session keys come from HKDF-SHA-256 over the ECDH secret, salt transcript, with info `copypasta phone to agent v1` and `copypasta agent to phone v1`.
+
+`startPhone(identity, agentKey, deviceId)` returns `{ hello, finish(welcome) }`, and `finish` resolves to `{ message, channel, transcript }`.
+`answerHello(identity, deviceKey, hello)` returns `{ welcome, finish(message) }`, and `finish` resolves to `{ channel, transcript }`.
+Both `finish` functions throw `ProtocolError` on a bad signature, and can be called once.
+
+`unlockChallenge(transcript)` is SHA-256 over `copypasta unlock v1` and the transcript.
+
+## Channel
+
+`channel.seal(bytes)` and `channel.open(frame)` use the counter as the last 8 bytes of the 12-byte nonce, starting at 0, and as additional data.
+`open` accepts only the next counter.
+Any failure closes the channel: later calls throw `ProtocolError`.
+Calls made at the same time run in order.
+
+## Messages
+
+Inside the channel, the first byte is `0` for a JSON message or `1` for a file chunk (16-byte file id, 8-byte big-endian offset, data).
+`encodeMessage` and `decodeMessage` convert both.
+Zod schemas check every message, objects reject unknown keys, and there is one schema per direction: `PhoneMessage` and `AgentMessage`.
+A chunk decodes to `{ t: 'file.chunk', id, offset, data }` and may go either way.
+
+Phone to agent:
+
+| `t`                        | Fields                                                                 |
+| -------------------------- | ---------------------------------------------------------------------- |
+| `unlock`                   | `assertion`                                                            |
+| `lock`                     |                                                                        |
+| `clip.set`                 | `re`, `text` (up to 64 KiB), `secret`                                  |
+| `clip.get`                 | `re`                                                                   |
+| `term.open`                | `re`, `shell` (`zsh` or `powershell`), `cols`, `rows`                  |
+| `term.attach`              | `re`, `id`, `cols`, `rows`                                             |
+| `term.input`               | `id`, `data` (up to 64 KiB)                                            |
+| `term.resize`              | `id`, `cols`, `rows`                                                   |
+| `term.detach`, `term.kill` | `id`                                                                   |
+| `power`                    | `re`, `action` (`shutdown`, `restart`, `sleep`, `hibernate` or `lock`) |
+
+Agent to phone:
+
+| `t`           | Fields                                                                           |
+| ------------- | -------------------------------------------------------------------------------- |
+| `state`       | `unlocked`, `host`, `terms` (list of `{ id, shell }`), and `token` when unlocked |
+| `ok`          | `re`                                                                             |
+| `error`       | `code`, `message`, and `re` when it answers a request                            |
+| `clip.value`  | `text`, `secret`, and `re` when it answers `clip.get`                            |
+| `term.opened` | `re`, `id`                                                                       |
+| `term.output` | `id`, `data`                                                                     |
+| `term.exit`   | `id`                                                                             |
+
+Either way:
+
+| `t`           | Fields                                                               |
+| ------------- | -------------------------------------------------------------------- |
+| `file.offer`  | `id`, `name` (1 to 255 characters), `size` (up to 100 MiB), `sha256` |
+| `file.ack`    | `id`, `offset`                                                       |
+| `file.done`   | `id`                                                                 |
+| `file.cancel` | `id`, `reason`                                                       |
+
+`re` is a request id chosen by the phone, and terminal and file ids are 16 random bytes in base64url.
+`cols` is 2 to 500 and `rows` is 1 to 300.
+
+## Files
+
+Chunks are 256 KiB.
+The receiver answers an offer with `file.ack` at offset 0, or at the bytes it already holds when the same id, size and hash are offered again.
+The sender keeps at most 4 unacknowledged chunks in flight.
+The receiver acknowledges each chunk it has stored.
+After the last chunk it checks the SHA-256 and sends `file.done`, or `file.cancel` with reason `hash`.
+
+`FileSender` takes a `read(offset, length)` function and `FileReceiver` takes a sink with `write(offset, data)` and `hash()`, so each end brings its own storage.
+Both expose `handle(message)`, return the messages to send, and report progress as bytes acknowledged.
