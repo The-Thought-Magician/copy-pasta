@@ -13,7 +13,9 @@ function setup(reads: (string | undefined)[], open?: Camera['open']) {
   const camera: Camera = { open: open ?? (async () => ({ stream, read, stop })) }
   const onCode = vi.fn()
   const onProblem = vi.fn()
-  const view = render(<QrScanner camera={camera} onCode={onCode} onProblem={onProblem} pollMs={5} />)
+  const view = render(
+    <QrScanner camera={camera} onCode={onCode} onProblem={onProblem} pollMs={5} />,
+  )
   return { onCode, onProblem, stop, read, stream, view }
 }
 
