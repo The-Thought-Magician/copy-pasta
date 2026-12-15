@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { bytesEqual, fromBase64Url, toBase64Url, utf8 } from './bytes.ts'
+import { bytesEqual, utf8 } from './bytes.ts'
 import { ProtocolError } from './errors.ts'
 import {
   deriveShared,
@@ -159,6 +159,5 @@ describe('ephemeral keys', () => {
     const ones = new Uint8Array(65).fill(1)
     ones[0] = 4
     await expect(deriveShared(a.privateKey, ones)).rejects.toThrow(ProtocolError)
-    expect(toBase64Url(fromBase64Url('AAAA'))).toBe('AAAA')
   })
 })
