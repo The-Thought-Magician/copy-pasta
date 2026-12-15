@@ -7,7 +7,7 @@ import { Redis } from 'ioredis'
 import { spawn } from 'node-pty'
 import qrcode from 'qrcode-terminal'
 import { type Agent, createAgent } from './agent.ts'
-import { createBus } from './bus.ts'
+import { createBus, retryDelay } from './bus.ts'
 import { askYesNo, runCli } from './cli.ts'
 import { createClipboard } from './clipboard.ts'
 import { callControl, listenControl } from './control.ts'
@@ -62,11 +62,14 @@ async function serve(): Promise<void> {
   const devices = await openDevices(dir)
   let agent: Agent | undefined
   const bus = createBus({
+    timers: realTimers,
     createRedis: (role) =>
       new Redis(config.redisUrl, {
         enableOfflineQueue: role === 'sub',
         autoResubscribe: false,
         maxRetriesPerRequest: role === 'sub' ? null : 0,
+        retryStrategy: retryDelay,
+        connectTimeout: 10_000,
       }),
     log,
     onMessage: (message) => agent?.onBus(message),

@@ -124,6 +124,7 @@ describe('bus input', () => {
     const lines: string[] = []
     const bus = createBus({
       createRedis: () => sub,
+      timers: new FakeTimers(),
       log: makeLogger((line) => lines.push(line)),
       onMessage: () => {
         throw new Error('boom')
@@ -279,7 +280,7 @@ describe('bus health', () => {
     const { sub, pub, bus, timers, lines } = setup()
     bus.start()
     timers.time += 3 * 60 * 60_000
-    timers.advance(20_000)
+    timers.advance(1)
     await tick()
     expect(sub.disconnects).toEqual([true])
     expect(pub.disconnects).toEqual([true])
@@ -291,7 +292,7 @@ describe('bus health', () => {
     const { sub, bus, timers } = setup()
     bus.start()
     timers.time += 60_000
-    timers.advance(20_000)
+    timers.advance(1)
     await tick()
     timers.advance(20_000)
     await tick()

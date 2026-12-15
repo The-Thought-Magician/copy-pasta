@@ -7,6 +7,7 @@ import {
   type ToConn,
 } from '@copy-pasta/protocol'
 import { errorCode, type Logger } from './log.ts'
+import type { Timers } from './timers.ts'
 
 export type RedisLike = {
   on(event: 'ready' | 'close', listener: () => void): unknown
@@ -14,6 +15,7 @@ export type RedisLike = {
   on(event: 'messageBuffer', listener: (channel: Buffer, message: Buffer) => void): unknown
   subscribe(channel: string): Promise<unknown>
   publish(channel: string, message: Buffer): Promise<number>
+  ping(): Promise<unknown>
   quit(): Promise<unknown>
   disconnect(reconnect?: boolean): void
 }
@@ -26,17 +28,73 @@ export type Bus = {
 }
 
 type BusDeps = {
+  timers: Timers
   createRedis(role: 'sub' | 'pub'): RedisLike
   log: Logger
   onMessage(message: ToAgent): void
   onDrop(): void
 }
 
-export function createBus({ createRedis, log, onMessage, onDrop }: BusDeps): Bus {
+const PING_EVERY_MS = 20_000
+const PING_WITHIN_MS = 5_000
+const LATE_MS = 15_000
+
+export function retryDelay(attempt: number): number {
+  return Math.min(attempt * 200, 5000)
+}
+
+export function createBus({ createRedis, timers, log, onMessage, onDrop }: BusDeps): Bus {
   const subscriber = createRedis('sub')
   const publisher = createRedis('pub')
   let subscribed = false
   let stopped = false
+  const checks = new Set<() => void>()
+
+  function replace(role: 'sub' | 'pub', redis: RedisLike): void {
+    log('bus.dead', { role })
+    redis.disconnect(true)
+  }
+
+  function withinDeadline(redis: RedisLike): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const cancel = timers.after(PING_WITHIN_MS, () => reject(new Error('no answer')))
+      redis.ping().then(
+        () => {
+          cancel()
+          resolve()
+        },
+        (error: unknown) => {
+          cancel()
+          reject(error)
+        },
+      )
+    })
+  }
+
+  async function probe(role: 'sub' | 'pub', redis: RedisLike): Promise<void> {
+    try {
+      await withinDeadline(redis)
+    } catch {
+      if (!stopped) replace(role, redis)
+    }
+  }
+
+  function schedule(planned: number): void {
+    const cancel = timers.after(PING_EVERY_MS, () => {
+      checks.delete(cancel)
+      const late = timers.now() - planned > PING_EVERY_MS + LATE_MS
+      schedule(timers.now() + PING_EVERY_MS)
+      if (late) {
+        log('bus.woke')
+        subscriber.disconnect(true)
+        publisher.disconnect(true)
+        return
+      }
+      void probe('sub', subscriber)
+      void probe('pub', publisher)
+    })
+    checks.add(cancel)
+  }
 
   async function subscribe(): Promise<void> {
     try {
@@ -66,6 +124,7 @@ export function createBus({ createRedis, log, onMessage, onDrop }: BusDeps): Bus
 
   return {
     start() {
+      schedule(timers.now() + PING_EVERY_MS)
       subscriber.on('ready', subscribe)
       subscriber.on('messageBuffer', receive)
       subscriber.on('close', () => {
@@ -85,6 +144,7 @@ export function createBus({ createRedis, log, onMessage, onDrop }: BusDeps): Bus
     connected: () => subscribed,
     async stop() {
       stopped = true
+      for (const cancel of checks) cancel()
       await Promise.all(
         [subscriber, publisher].map((redis) => redis.quit().catch(() => redis.disconnect())),
       )
