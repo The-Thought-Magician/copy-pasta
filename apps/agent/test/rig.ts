@@ -1,0 +1,259 @@
+import {
+  type AgentMessage,
+  type Channel,
+  decodeFrame,
+  decodeMessage,
+  encodeControlFrame,
+  encodeMessage,
+  type FileChunk,
+  generateIdentity,
+  type Identity,
+  type PhoneMessage,
+  randomBytes,
+  startPhone,
+  type ToAgent,
+  type ToConn,
+  toBase64Url,
+  toHex,
+  unlockChallenge,
+} from '@copy-pasta/protocol'
+import { type Agent, createAgent } from '../src/agent.ts'
+import { createInbox } from '../src/inbox.ts'
+import { makeLogger } from '../src/log.ts'
+import { openSource } from '../src/outbox.ts'
+import { type Device, type DeviceStore, openDevices } from '../src/store.ts'
+import { webauthn } from '../src/webauthn.ts'
+import { FakeTerminals, FakeTimers } from './fakes.ts'
+import { type CeremonyOptions, makePasskey, type Passkey } from './passkey.ts'
+import { scratchDir } from './scratch.ts'
+
+export const ORIGIN = 'https://paste.example.com'
+export const RP_ID = 'paste.example.com'
+export const SECRET = 'r'.repeat(40)
+
+export class FakeClipboard {
+  writes: { text: string; secret: boolean }[] = []
+  value = { text: 'from the laptop', secret: false }
+  failure: Error | undefined
+
+  async get() {
+    if (this.failure) throw this.failure
+    return this.value
+  }
+
+  async set(text: string, secret: boolean) {
+    if (this.failure) throw this.failure
+    this.writes.push({ text, secret })
+  }
+}
+
+export class FakePower {
+  performed: string[] = []
+  failure: Error | undefined
+  done: Promise<void> = Promise.resolve()
+
+  perform(action: string): Promise<void> {
+    this.performed.push(action)
+    this.done = this.failure ? Promise.reject(this.failure) : Promise.resolve()
+    return this.done
+  }
+}
+
+export type Rig = Awaited<ReturnType<typeof makeRig>>
+
+export async function makeRig(options: { maxConnections?: number } = {}) {
+  const dir = await scratchDir()
+  const downloads = await scratchDir()
+  const identity = await generateIdentity()
+  const devices = await openDevices(dir)
+  const timers = new FakeTimers()
+  const terminals = new FakeTerminals()
+  const clipboard = new FakeClipboard()
+  const power = new FakePower()
+  const lines: string[] = []
+  const log = makeLogger((line) => lines.push(line))
+  const inbox = createInbox({ downloads: async () => downloads, timers, log })
+  const published: { conn: string; message: ToConn }[] = []
+  const listeners: (() => void)[] = []
+  let failPublish = false
+  const agent: Agent = createAgent({
+    identity,
+    config: { origin: ORIGIN, relaySecret: SECRET },
+    rpId: RP_ID,
+    host: 'laptop',
+    devices,
+    terminals,
+    clipboard,
+    power,
+    inbox,
+    openSource,
+    verifier: webauthn,
+    timers,
+    log,
+    publish: async (conn, message) => {
+      if (failPublish) throw new Error('redis down')
+      published.push({ conn: toHex(conn), message })
+      for (const wake of listeners.splice(0)) wake()
+    },
+    newId: () => toBase64Url(randomBytes(16)),
+    maxConnections: options.maxConnections ?? 16,
+  })
+
+  async function nextPublished(conn: string, after: number): Promise<ToConn> {
+    for (let turn = 0; turn < 400; turn++) {
+      const seen = published.filter((entry) => entry.conn === conn)
+      const next = seen[after]
+      if (next) return next.message
+      await new Promise<void>((resolve) => {
+        listeners.push(resolve)
+        setTimeout(resolve, 5)
+      })
+    }
+    throw new Error('nothing was published')
+  }
+
+  const core: RigCore = { agent, agentKey: identity.publicKey, nextPublished }
+
+  return {
+    dir,
+    downloads,
+    identity,
+    devices,
+    timers,
+    terminals,
+    clipboard,
+    power,
+    lines,
+    inbox,
+    agent,
+    published,
+    nextPublished,
+    failPublish(value: boolean) {
+      failPublish = value
+    },
+    async addDevice(name = 'My Pixel', counter = 0): Promise<Phone> {
+      const phoneIdentity = await generateIdentity()
+      const passkey = await makePasskey(ORIGIN, RP_ID)
+      const id = toBase64Url(randomBytes(12))
+      const device: Device = {
+        id,
+        name,
+        deviceKey: toBase64Url(phoneIdentity.publicKey),
+        credentialId: passkey.credentialId,
+        credentialPublicKey: toBase64Url(passkey.cosePublicKey),
+        counter,
+        addedAt: timers.now(),
+      }
+      await devices.add(device)
+      return new Phone(core, device, phoneIdentity, passkey)
+    },
+  }
+}
+
+export type RigCore = {
+  agent: Agent
+  agentKey: Uint8Array
+  nextPublished(conn: string, after: number): Promise<ToConn>
+}
+
+export class Phone {
+  rig: RigCore
+  device: Device
+  identity: Identity
+  passkey: Passkey
+  conn: Uint8Array
+  key: string
+  channel: Channel | undefined
+  transcript: Uint8Array | undefined
+  seen = 0
+
+  constructor(rig: RigCore, device: Device, identity: Identity, passkey: Passkey) {
+    this.rig = rig
+    this.device = device
+    this.identity = identity
+    this.passkey = passkey
+    this.conn = randomBytes(16)
+    this.key = toHex(this.conn)
+  }
+
+  /** A second connection of the same device, with its own connection id. */
+  another(): Phone {
+    return new Phone(this.rig, this.device, this.identity, this.passkey)
+  }
+
+  open(sub = `device:${this.device.id}`): void {
+    this.rig.agent.onBus({ event: 'open', conn: this.conn, sub })
+  }
+
+  sendRaw(data: Uint8Array): void {
+    this.rig.agent.onBus({ event: 'data', conn: this.conn, data })
+  }
+
+  sendControl(value: object): void {
+    this.sendRaw(encodeControlFrame(value))
+  }
+
+  async sendMessage(message: PhoneMessage | FileChunk): Promise<void> {
+    if (!this.channel) throw new Error('no channel')
+    this.sendRaw(await this.channel.seal(encodeMessage(message)))
+  }
+
+  close(): void {
+    this.rig.agent.onBus({ event: 'close', conn: this.conn })
+  }
+
+  async nextRaw(): Promise<ToConn> {
+    const message = await this.rig.nextPublished(this.key, this.seen)
+    this.seen += 1
+    return message
+  }
+
+  async next(): Promise<AgentMessage | FileChunk> {
+    const raw = await this.nextRaw()
+    if (raw.event !== 'data' || !this.channel) throw new Error(`unexpected ${raw.event}`)
+    return decodeMessage(await this.channel.open(raw.data), 'agent')
+  }
+
+  async nextOfKind<T extends AgentMessage['t']>(t: T): Promise<Extract<AgentMessage, { t: T }>> {
+    for (let turn = 0; turn < 50; turn++) {
+      const message = await this.next()
+      if (message.t === t) return message as Extract<AgentMessage, { t: T }>
+    }
+    throw new Error(`no ${t} message`)
+  }
+
+  async handshake(): Promise<AgentMessage | FileChunk> {
+    this.open()
+    const phone = await startPhone(this.identity, this.rig.agentKey, this.device.id)
+    this.sendControl(phone.hello)
+    const welcome = await this.nextRaw()
+    if (welcome.event !== 'data') throw new Error('no welcome')
+    const frame = decodeFrame(welcome.data)
+    if (frame.kind !== 0) throw new Error('welcome is not a control frame')
+    const done = await phone.finish(frame.value)
+    this.sendControl(done.message)
+    this.channel = done.channel
+    this.transcript = done.transcript
+    return this.next()
+  }
+
+  async unlock(
+    options: CeremonyOptions & { challenge?: string } = {},
+  ): Promise<AgentMessage | FileChunk> {
+    if (!this.transcript) throw new Error('no transcript')
+    const challenge = options.challenge ?? toBase64Url(await unlockChallenge(this.transcript))
+    await this.sendMessage({
+      t: 'unlock',
+      assertion: await this.passkey.assert(challenge, options),
+    })
+    return this.next()
+  }
+
+  async ready(): Promise<void> {
+    await this.handshake()
+    const state = await this.unlock({ counter: 1 })
+    if (state.t !== 'state' || !state.unlocked) throw new Error('not unlocked')
+  }
+}
+
+export type { DeviceStore, ToAgent }
