@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { fromBase64Url, fromUtf8, lengthPrefixed, sha256, toBase64Url, utf8 } from './bytes.ts'
 import { ProtocolError } from './errors.ts'
 import { importPublicKey } from './keys.ts'
-import { b64uSchema, deviceIdSchema, idSchema } from './schemas.ts'
+import { b64uSchema, deviceIdSchema, idSchema, tokenSchema } from './schemas.ts'
 import { type Registration, registrationSchema } from './webauthn.ts'
 
 export type Offer = {
@@ -34,7 +34,6 @@ export type AgentPairing = {
 const MAX_OFFER_TEXT = 4096
 const PHONE_LABEL = 'copypasta pair phone v1'
 const AGENT_LABEL = 'copypasta pair agent v1'
-const tokenSchema = z.string().regex(/^[A-Za-z0-9._-]{1,1024}$/)
 
 const offerSchema = z.strictObject({
   v: z.literal(1),

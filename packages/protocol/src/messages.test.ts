@@ -1,0 +1,385 @@
+import { describe, expect, it } from 'vitest'
+import { concat, fromUtf8, randomId, toBase64Url, utf8 } from './bytes.ts'
+import { ProtocolError } from './errors.ts'
+import { assertion } from './fixtures.ts'
+import { CHUNK_SIZE, MAX_FILE_SIZE, MAX_PLAINTEXT, MAX_TEXT } from './limits.ts'
+import {
+  AgentMessage,
+  type AgentMessage as AgentMessageType,
+  decodeMessage,
+  encodeMessage,
+  type FileChunk,
+  PhoneMessage,
+  type PhoneMessage as PhoneMessageType,
+} from './messages.ts'
+
+const id = randomId()
+const sha = toBase64Url(new Uint8Array(32).fill(3))
+
+const phoneSamples: PhoneMessageType[] = [
+  { t: 'unlock', assertion },
+  { t: 'lock' },
+  { t: 'clip.set', re: 'r1', text: 'héllo', secret: false },
+  { t: 'clip.get', re: 'r2' },
+  { t: 'term.open', re: 'r3', shell: 'zsh', cols: 80, rows: 24 },
+  { t: 'term.open', re: 'r3', shell: 'powershell', cols: 80, rows: 24 },
+  { t: 'term.attach', re: 'r4', id, cols: 120, rows: 40 },
+  { t: 'term.input', id, data: 'ls\r' },
+  { t: 'term.resize', id, cols: 100, rows: 30 },
+  { t: 'term.detach', id },
+  { t: 'term.kill', id },
+  { t: 'power', re: 'r5', action: 'shutdown' },
+  { t: 'power', re: 'r5', action: 'restart' },
+  { t: 'power', re: 'r5', action: 'sleep' },
+  { t: 'power', re: 'r5', action: 'hibernate' },
+  { t: 'power', re: 'r5', action: 'lock' },
+]
+
+const agentSamples: AgentMessageType[] = [
+  { t: 'state', unlocked: false, host: 'laptop', terms: [] },
+  { t: 'state', unlocked: true, host: 'laptop', terms: [{ id, shell: 'zsh' }], token: 'a.b-c_d' },
+  { t: 'ok', re: 'r1' },
+  { t: 'error', code: 'denied', message: 'locked' },
+  { t: 'error', code: 'denied', message: 'locked', re: 'r1' },
+  { t: 'clip.value', text: 'abc', secret: true },
+  { t: 'clip.value', text: 'abc', secret: false, re: 'r2' },
+  { t: 'term.opened', re: 'r3', id },
+  { t: 'term.output', id, data: '\u001b[0mhello' },
+  { t: 'term.exit', id },
+]
+
+const fileSamples = [
+  { t: 'file.offer', id, name: 'a.txt', size: 12, sha256: sha },
+  { t: 'file.ack', id, offset: 0 },
+  { t: 'file.done', id },
+  { t: 'file.cancel', id, reason: 'hash' },
+] as const
+
+const chunk: FileChunk = { t: 'file.chunk', id, offset: 262144, data: new Uint8Array([1, 2, 3]) }
+
+function json(value: unknown): Uint8Array {
+  return concat(new Uint8Array([0]), utf8(JSON.stringify(value)))
+}
+
+describe('round trips', () => {
+  it.each(phoneSamples)('phone message %j', (message) => {
+    expect(decodeMessage(encodeMessage(message), 'phone')).toEqual(message)
+  })
+
+  it.each(agentSamples)('agent message %j', (message) => {
+    expect(decodeMessage(encodeMessage(message), 'agent')).toEqual(message)
+  })
+
+  it.each(fileSamples)('file message %j in both directions', (message) => {
+    expect(decodeMessage(encodeMessage(message), 'phone')).toEqual(message)
+    expect(decodeMessage(encodeMessage(message), 'agent')).toEqual(message)
+  })
+
+  it('encodes JSON messages as kind 0 followed by JSON', () => {
+    const bytes = encodeMessage({ t: 'lock' })
+    expect(bytes[0]).toBe(0)
+    expect(fromUtf8(bytes.subarray(1))).toBe('{"t":"lock"}')
+  })
+
+  it('encodes a chunk as kind 1, 16-byte id, 8-byte big-endian offset, data', () => {
+    const bytes = encodeMessage(chunk)
+    expect(bytes).toHaveLength(1 + 16 + 8 + 3)
+    expect(bytes[0]).toBe(1)
+    expect(toBase64Url(bytes.subarray(1, 17))).toBe(id)
+    expect(bytes.subarray(17, 25)).toEqual(new Uint8Array([0, 0, 0, 0, 0, 4, 0, 0]))
+    expect(bytes.subarray(25)).toEqual(new Uint8Array([1, 2, 3]))
+    expect(decodeMessage(bytes, 'phone')).toEqual(chunk)
+    expect(decodeMessage(bytes, 'agent')).toEqual(chunk)
+  })
+
+  it('keeps the decoded chunk independent of the input buffer', () => {
+    const bytes = encodeMessage(chunk)
+    const decoded = decodeMessage(bytes, 'agent')
+    bytes.fill(0)
+    expect(decoded).toEqual(chunk)
+  })
+})
+
+describe('direction', () => {
+  it.each(phoneSamples.filter((m) => m.t !== 'unlock'))('agent rejects phone message %j', (m) => {
+    expect(() => decodeMessage(encodeMessage(m), 'agent')).toThrow(ProtocolError)
+  })
+
+  it('agent rejects a phone unlock', () => {
+    expect(() =>
+      decodeMessage(encodeMessage(phoneSamples[0] as PhoneMessageType), 'agent'),
+    ).toThrow(ProtocolError)
+  })
+
+  it.each(agentSamples)('phone rejects agent message %j', (m) => {
+    expect(() => decodeMessage(encodeMessage(m), 'phone')).toThrow(ProtocolError)
+  })
+
+  it('exposes one schema per direction', () => {
+    expect(PhoneMessage.safeParse(phoneSamples[1]).success).toBe(true)
+    expect(PhoneMessage.safeParse(agentSamples[2]).success).toBe(false)
+    expect(AgentMessage.safeParse(agentSamples[2]).success).toBe(true)
+    expect(AgentMessage.safeParse(phoneSamples[1]).success).toBe(false)
+    expect(PhoneMessage.safeParse(fileSamples[0]).success).toBe(true)
+    expect(AgentMessage.safeParse(fileSamples[0]).success).toBe(true)
+  })
+})
+
+describe('strictness', () => {
+  it('rejects unknown keys on every message', () => {
+    for (const m of [...phoneSamples]) {
+      expect(() => decodeMessage(json({ ...m, extra: 1 }), 'phone')).toThrow(ProtocolError)
+    }
+    for (const m of [...agentSamples]) {
+      expect(() => decodeMessage(json({ ...m, extra: 1 }), 'agent')).toThrow(ProtocolError)
+    }
+    for (const m of fileSamples) {
+      expect(() => decodeMessage(json({ ...m, extra: 1 }), 'agent')).toThrow(ProtocolError)
+    }
+  })
+
+  it('rejects unknown types and missing or non-string types', () => {
+    for (const bad of [{ t: 'rm' }, { t: 5 }, {}, { lock: true }, { t: 'file.chunk', id }]) {
+      expect(() => decodeMessage(json(bad), 'phone')).toThrow(ProtocolError)
+      expect(() => decodeMessage(json(bad), 'agent')).toThrow(ProtocolError)
+    }
+  })
+
+  it('rejects JSON that is not an object', () => {
+    for (const bad of ['[]', 'null', '"lock"', '5', 'true']) {
+      expect(() => decodeMessage(concat(new Uint8Array([0]), utf8(bad)), 'phone')).toThrow(
+        ProtocolError,
+      )
+    }
+  })
+
+  it('rejects wrong types, missing fields and unknown enum values', () => {
+    const bad: unknown[] = [
+      { t: 'clip.set', re: 'r', text: 5, secret: false },
+      { t: 'clip.set', re: 'r', text: 'x' },
+      { t: 'clip.set', re: 'r', text: 'x', secret: 'no' },
+      { t: 'clip.get' },
+      { t: 'term.open', re: 'r', shell: 'bash', cols: 80, rows: 24 },
+      { t: 'term.open', re: 'r', shell: 'zsh', cols: '80', rows: 24 },
+      { t: 'term.open', re: 'r', shell: 'zsh', cols: 80.5, rows: 24 },
+      { t: 'term.input', id: 'short', data: 'x' },
+      { t: 'term.input', id: `${id}A`, data: 'x' },
+      { t: 'term.kill', id: `${id.slice(0, 21)}B` },
+      { t: 'power', re: 'r', action: 'reboot' },
+      { t: 'power', re: 'r', action: 'SHUTDOWN' },
+      { t: 'power', re: 'r' },
+      { t: 'clip.get', re: '' },
+      { t: 'clip.get', re: 'a'.repeat(65) },
+      { t: 'clip.get', re: 'has space' },
+      { t: 'unlock', assertion: {} },
+      { t: 'unlock', assertion: { ...assertion, response: { ...assertion.response, extra: 1 } } },
+      { t: 'unlock', assertion: { ...assertion, type: 'password' } },
+      { t: 'unlock' },
+    ]
+    for (const m of bad) {
+      expect(() => decodeMessage(json(m), 'phone')).toThrow(ProtocolError)
+    }
+  })
+
+  it('rejects bad agent messages', () => {
+    const bad: unknown[] = [
+      { t: 'state', unlocked: true, host: 'h', terms: [] },
+      { t: 'state', unlocked: false, host: 'h', terms: [], token: 'a.b' },
+      { t: 'state', unlocked: true, host: 'h', terms: [], token: 'has space' },
+      { t: 'state', unlocked: true, host: 'h', terms: [], token: '' },
+      { t: 'state', unlocked: false, host: 'h', terms: [{ id, shell: 'bash' }] },
+      { t: 'state', unlocked: false, host: 'h', terms: [{ id: 'x', shell: 'zsh' }] },
+      { t: 'state', unlocked: false, host: 'h', terms: [{ id, shell: 'zsh', x: 1 }] },
+      { t: 'state', unlocked: 'yes', host: 'h', terms: [] },
+      { t: 'state', unlocked: false, terms: [] },
+      { t: 'ok' },
+      { t: 'error', code: 'x' },
+      { t: 'error', message: 'x' },
+      { t: 'clip.value', text: 'x' },
+      { t: 'term.opened', re: 'r' },
+      { t: 'term.output', id },
+      { t: 'term.exit' },
+    ]
+    for (const m of bad) {
+      expect(() => decodeMessage(json(m), 'agent')).toThrow(ProtocolError)
+    }
+  })
+
+  it('rejects bad file messages', () => {
+    const bad: unknown[] = [
+      { t: 'file.offer', id, name: 'a', size: 1.5, sha256: sha },
+      { t: 'file.offer', id, name: 'a', size: 1, sha256: toBase64Url(new Uint8Array(31)) },
+      { t: 'file.offer', id, name: 'a', size: 1 },
+      { t: 'file.offer', id, name: 5, size: 1, sha256: sha },
+      { t: 'file.ack', id, offset: 1.5 },
+      { t: 'file.ack', id, offset: '0' },
+      { t: 'file.ack', id },
+      { t: 'file.done' },
+      { t: 'file.cancel', id },
+      { t: 'file.cancel', id, reason: 7 },
+    ]
+    for (const m of bad) {
+      expect(() => decodeMessage(json(m), 'phone')).toThrow(ProtocolError)
+      expect(() => decodeMessage(json(m), 'agent')).toThrow(ProtocolError)
+    }
+  })
+
+  it('rejects empty input, unknown kinds, bad JSON and bad UTF-8', () => {
+    for (const bytes of [
+      new Uint8Array(0),
+      new Uint8Array([2]),
+      new Uint8Array([255, 1, 2]),
+      new Uint8Array([0]),
+      concat(new Uint8Array([0]), utf8('{"t":')),
+      new Uint8Array([0, 0xff, 0xfe]),
+    ]) {
+      expect(() => decodeMessage(bytes, 'phone')).toThrow(ProtocolError)
+      expect(() => decodeMessage(bytes, 'agent')).toThrow(ProtocolError)
+    }
+  })
+
+  it('does not put the clipboard text in the error', () => {
+    const bytes = json({ t: 'clip.set', re: 'r', text: 'hunter2 password', secret: 'maybe' })
+    try {
+      decodeMessage(bytes, 'phone')
+      expect.unreachable()
+    } catch (error) {
+      expect((error as Error).message).not.toContain('hunter2')
+      expect((error as Error).message).not.toContain('password')
+    }
+  })
+})
+
+describe('size limits', () => {
+  const edge = (n: number, f: (text: string) => Record<string, unknown>) => ({
+    ok: decodeMessage(json(f('a'.repeat(n))), 'phone'),
+    over: () => decodeMessage(json(f('a'.repeat(n + 1))), 'phone'),
+  })
+
+  it('allows clip.set text of exactly 64 KiB and rejects one byte more', () => {
+    const e = edge(MAX_TEXT, (text) => ({ t: 'clip.set', re: 'r', text, secret: false }))
+    expect(e.ok).toMatchObject({ t: 'clip.set' })
+    expect(e.over).toThrow(ProtocolError)
+  })
+
+  it('counts UTF-8 bytes, not characters', () => {
+    const two = 'é'.repeat(MAX_TEXT / 2)
+    const ok = { t: 'clip.set', re: 'r', text: two, secret: false } as const
+    expect(decodeMessage(encodeMessage(ok), 'phone')).toEqual(ok)
+    expect(() => decodeMessage(json({ ...ok, text: `${two}a` }), 'phone')).toThrow(ProtocolError)
+    expect(() => decodeMessage(json({ ...ok, text: `${two.slice(1)}€` }), 'phone')).toThrow(
+      ProtocolError,
+    )
+  })
+
+  it('allows term.input data of exactly 64 KiB and rejects one byte more', () => {
+    const e = edge(MAX_TEXT, (data) => ({ t: 'term.input', id, data }))
+    expect(e.ok).toMatchObject({ t: 'term.input' })
+    expect(e.over).toThrow(ProtocolError)
+  })
+
+  it('allows clip.value text of exactly 64 KiB and rejects one byte more', () => {
+    const make = (n: number) => json({ t: 'clip.value', text: 'a'.repeat(n), secret: false })
+    expect(decodeMessage(make(MAX_TEXT), 'agent')).toMatchObject({ t: 'clip.value' })
+    expect(() => decodeMessage(make(MAX_TEXT + 1), 'agent')).toThrow(ProtocolError)
+  })
+
+  it('limits cols to 2..500 and rows to 1..300', () => {
+    const open = (cols: number, rows: number) =>
+      json({ t: 'term.open', re: 'r', shell: 'zsh', cols, rows })
+    expect(decodeMessage(open(2, 1), 'phone')).toMatchObject({ cols: 2, rows: 1 })
+    expect(decodeMessage(open(500, 300), 'phone')).toMatchObject({ cols: 500, rows: 300 })
+    for (const [c, r] of [
+      [1, 1],
+      [501, 1],
+      [2, 0],
+      [2, 301],
+      [-2, 1],
+    ] as const) {
+      expect(() => decodeMessage(open(c, r), 'phone')).toThrow(ProtocolError)
+    }
+    const attach = (cols: number, rows: number) =>
+      json({ t: 'term.attach', re: 'r', id, cols, rows })
+    const resize = (cols: number, rows: number) => json({ t: 'term.resize', id, cols, rows })
+    for (const make of [attach, resize]) {
+      expect(decodeMessage(make(500, 300), 'phone')).toMatchObject({ cols: 500, rows: 300 })
+      expect(decodeMessage(make(2, 1), 'phone')).toMatchObject({ cols: 2, rows: 1 })
+      expect(() => decodeMessage(make(501, 1), 'phone')).toThrow(ProtocolError)
+      expect(() => decodeMessage(make(1, 1), 'phone')).toThrow(ProtocolError)
+      expect(() => decodeMessage(make(2, 301), 'phone')).toThrow(ProtocolError)
+      expect(() => decodeMessage(make(2, 0), 'phone')).toThrow(ProtocolError)
+    }
+  })
+
+  it('limits file names to 1..255 characters', () => {
+    const offer = (name: string) => json({ t: 'file.offer', id, name, size: 1, sha256: sha })
+    expect(decodeMessage(offer('a'), 'agent')).toMatchObject({ name: 'a' })
+    expect(decodeMessage(offer('a'.repeat(255)), 'agent')).toMatchObject({ t: 'file.offer' })
+    expect(() => decodeMessage(offer(''), 'agent')).toThrow(ProtocolError)
+    expect(() => decodeMessage(offer('a'.repeat(256)), 'agent')).toThrow(ProtocolError)
+  })
+
+  it('limits file size to 0..100 MiB and offsets to the same range', () => {
+    const offer = (size: number) => json({ t: 'file.offer', id, name: 'a', size, sha256: sha })
+    const ack = (offset: number) => json({ t: 'file.ack', id, offset })
+    expect(decodeMessage(offer(0), 'agent')).toMatchObject({ size: 0 })
+    expect(decodeMessage(offer(MAX_FILE_SIZE), 'agent')).toMatchObject({ size: MAX_FILE_SIZE })
+    expect(() => decodeMessage(offer(MAX_FILE_SIZE + 1), 'agent')).toThrow(ProtocolError)
+    expect(() => decodeMessage(offer(-1), 'agent')).toThrow(ProtocolError)
+    expect(decodeMessage(ack(MAX_FILE_SIZE), 'agent')).toMatchObject({ offset: MAX_FILE_SIZE })
+    expect(() => decodeMessage(ack(MAX_FILE_SIZE + 1), 'agent')).toThrow(ProtocolError)
+    expect(() => decodeMessage(ack(-1), 'agent')).toThrow(ProtocolError)
+  })
+
+  it('limits chunks to 256 KiB of data and to the file size', () => {
+    const make = (offset: bigint, length: number): Uint8Array => {
+      const head = new Uint8Array(25)
+      head[0] = 1
+      head.set(new Uint8Array(16).fill(9), 1)
+      new DataView(head.buffer).setBigUint64(17, offset)
+      return concat(head, new Uint8Array(length).fill(5))
+    }
+    expect(decodeMessage(make(0n, CHUNK_SIZE), 'agent')).toMatchObject({ t: 'file.chunk' })
+    expect(() => decodeMessage(make(0n, CHUNK_SIZE + 1), 'agent')).toThrow(ProtocolError)
+    expect(() => decodeMessage(make(0n, 0), 'agent')).toThrow(ProtocolError)
+    expect(() => decodeMessage(new Uint8Array(24), 'agent')).toThrow(ProtocolError)
+    const last = BigInt(MAX_FILE_SIZE - 1)
+    expect(decodeMessage(make(last, 1), 'agent')).toMatchObject({ offset: MAX_FILE_SIZE - 1 })
+    expect(() => decodeMessage(make(last, 2), 'agent')).toThrow(ProtocolError)
+    expect(() => decodeMessage(make(2n ** 64n - 1n, 1), 'agent')).toThrow(ProtocolError)
+    expect(() => decodeMessage(make(BigInt(MAX_FILE_SIZE), 1), 'agent')).toThrow(ProtocolError)
+  })
+})
+
+describe('encodeMessage', () => {
+  it('refuses messages that do not pass the schemas', () => {
+    const bad = [
+      { t: 'lock', extra: 1 },
+      { t: 'clip.set', re: 'r', text: 'x'.repeat(MAX_TEXT + 1), secret: false },
+      { t: 'nope' },
+      { t: 'file.chunk', id, offset: 0, data: new Uint8Array(0) },
+      { t: 'file.chunk', id, offset: 0, data: new Uint8Array(CHUNK_SIZE + 1) },
+      { t: 'file.chunk', id: 'bad', offset: 0, data: new Uint8Array(1) },
+      { t: 'file.chunk', id, offset: -1, data: new Uint8Array(1) },
+    ] as unknown as PhoneMessageType[]
+    for (const m of bad) {
+      expect(() => encodeMessage(m)).toThrow(ProtocolError)
+    }
+  })
+
+  it('accepts a full 256 KiB chunk', () => {
+    const full: FileChunk = { t: 'file.chunk', id, offset: 0, data: new Uint8Array(CHUNK_SIZE) }
+    expect(encodeMessage(full)).toHaveLength(1 + 16 + 8 + CHUNK_SIZE)
+  })
+
+  it('refuses a message whose encoding cannot fit in one frame', () => {
+    const text = '\u0001'.repeat(MAX_TEXT)
+    expect(() => encodeMessage({ t: 'clip.set', re: 'r', text, secret: false })).toThrow(
+      ProtocolError,
+    )
+    const fits = '\u0001'.repeat(Math.floor((MAX_PLAINTEXT - 60) / 6))
+    expect(
+      encodeMessage({ t: 'clip.set', re: 'r', text: fits, secret: false }).length,
+    ).toBeLessThanOrEqual(MAX_PLAINTEXT)
+  })
+})

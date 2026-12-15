@@ -22,3 +22,5 @@ export function parseOrThrow<T extends z.ZodType>(schema: T, value: unknown): z.
   if (!parsed.success) throw new ProtocolError('invalid message')
   return parsed.data
 }
+
+export const tokenSchema = z.string().regex(/^[A-Za-z0-9._-]{1,1024}$/)
