@@ -1,0 +1,63 @@
+export type Message = Uint8Array
+
+export class Hub {
+  subscribers = new Map<string, Set<FakeRedis>>()
+  published: { channel: string; message: Uint8Array }[] = []
+  failPublish = false
+  holdPublish: Promise<void> | undefined
+}
+
+type Listener = (channel: Buffer, message: Buffer) => void
+
+export class FakeRedis {
+  static hub = new Hub()
+  static instances: FakeRedis[] = []
+  listeners: Listener[] = []
+  errorListeners: ((error: Error) => void)[] = []
+  subscribed = new Set<string>()
+  constructor(
+    readonly url: string,
+    readonly options: { lazyConnect?: boolean } = {},
+  ) {
+    FakeRedis.instances.push(this)
+  }
+
+  on(event: string, listener: never): this {
+    if (event === 'messageBuffer') this.listeners.push(listener)
+    if (event === 'error') this.errorListeners.push(listener)
+    return this
+  }
+
+  async publish(channel: string, message: Buffer): Promise<number> {
+    const hub = FakeRedis.hub
+    if (hub.holdPublish) await hub.holdPublish
+    if (hub.failPublish) throw new Error('redis down')
+    hub.published.push({ channel, message: new Uint8Array(message) })
+    const targets = hub.subscribers.get(channel) ?? new Set()
+    for (const target of targets) {
+      for (const listener of target.listeners) {
+        listener(Buffer.from(channel), Buffer.from(message))
+      }
+    }
+    return targets.size
+  }
+
+  async subscribe(channel: string): Promise<number> {
+    const set = FakeRedis.hub.subscribers.get(channel) ?? new Set()
+    set.add(this)
+    FakeRedis.hub.subscribers.set(channel, set)
+    this.subscribed.add(channel)
+    return this.subscribed.size
+  }
+
+  async unsubscribe(channel: string): Promise<number> {
+    FakeRedis.hub.subscribers.get(channel)?.delete(this)
+    this.subscribed.delete(channel)
+    return this.subscribed.size
+  }
+
+  static reset(): void {
+    FakeRedis.hub = new Hub()
+    FakeRedis.instances = []
+  }
+}
