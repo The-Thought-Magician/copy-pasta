@@ -42,7 +42,7 @@ describe('ConfirmDialog', () => {
     const { onConfirm, onCancel, user } = setup()
     await user.click(screen.getByRole('button', { name: 'Cancel' }))
     await user.keyboard('{Escape}')
-    await user.click(screen.getByTestId('backdrop'))
+    await user.click(screen.getByRole('button', { name: 'Close dialog' }))
     expect(onCancel).toHaveBeenCalledTimes(3)
     expect(onConfirm).not.toHaveBeenCalled()
   })
