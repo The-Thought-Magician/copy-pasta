@@ -680,6 +680,9 @@ describe('files', () => {
           unchanged: async () => {
             throw Object.assign(new Error('disk gone'), { code: 'EIO' })
           },
+          close: async () => {
+            throw new Error('close failed')
+          },
         }),
       })
       const phone = await rig.addDevice()
@@ -692,6 +695,41 @@ describe('files', () => {
       await phone.another().handshake()
       expect(await job.done).toEqual({ ok: false, reason: 'error' })
       expect(rig.lines).toContain('file.resume_failed code=EIO')
+    })
+
+    it('can still be cancelled while the agent checks the file on the phone returns', async () => {
+      let release: () => void = () => undefined
+      const gate = new Promise<void>((resolve) => (release = resolve))
+      let checking: () => void = () => undefined
+      const started = new Promise<void>((resolve) => (checking = resolve))
+      const rig = await makeRig({
+        wrapOpenSource: (open) => async (path) => {
+          const opened = await open(path)
+          return {
+            ...opened,
+            unchanged: async () => {
+              checking()
+              await gate
+              return opened.unchanged()
+            },
+          }
+        },
+      })
+      const phone = await rig.addDevice()
+      await phone.ready()
+      const path = join(rig.dir, 'c.txt')
+      const { writeFile } = await import('node:fs/promises')
+      await writeFile(path, 'abc')
+      const job = await rig.agent.sendFile(path)
+      phone.close()
+      const back = phone.another()
+      await back.handshake()
+      await started
+      await job.cancel()
+      expect(await job.done).toEqual({ ok: false, reason: 'cancelled' })
+      release()
+      await back.sendMessage({ t: 'clip.get', re: 'x' })
+      expect(await back.next()).toMatchObject({ t: 'clip.value', re: 'x' })
     })
 
     it('fails every held transfer when the agent stops', async () => {

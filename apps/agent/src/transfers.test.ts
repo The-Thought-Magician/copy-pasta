@@ -369,6 +369,20 @@ describe('outgoing files', () => {
     await second.transfers.end()
   })
 
+  it('does not offer a held transfer that already failed', async () => {
+    const first = await setup()
+    const { path } = await fileOf(10)
+    const job = await first.transfers.send(path)
+    const [held] = await first.transfers.end()
+    if (!held) throw new Error('nothing held')
+    await held.fail('cancelled')
+    const second = await setup()
+    await second.transfers.adopt(held)
+    expect(second.sent).toEqual([])
+    expect(second.transfers.active()).toBe(0)
+    expect(await job.done).toEqual({ ok: false, reason: 'cancelled' })
+  })
+
   it('can be cancelled by whoever holds it', async () => {
     const { transfers } = await setup()
     const { path } = await fileOf(10)

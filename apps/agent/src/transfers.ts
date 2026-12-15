@@ -47,6 +47,7 @@ type OutJob = {
   unchanged(): Promise<boolean>
   settle(result: SendResult): void
   listeners: ((state: SendState) => void)[]
+  failed: boolean
   cancel(): Promise<void>
   fail(reason: string): Promise<void>
 }
@@ -86,6 +87,7 @@ export function createTransfers({ inbox, openSource: open, post, log }: Transfer
 
   async function finishOut(id: string, job: OutJob, result: SendResult): Promise<void> {
     jobs.delete(id)
+    job.failed = true
     job.settle(result)
     await job.close()
   }
@@ -152,8 +154,10 @@ export function createTransfers({ inbox, openSource: open, post, log }: Transfer
         unchanged,
         settle: resolve,
         listeners: [],
+        failed: false,
         cancel: () => cancelOut(job),
         async fail(reason) {
+          job.failed = true
           resolve({ ok: false, reason })
           await close()
         },
@@ -169,6 +173,7 @@ export function createTransfers({ inbox, openSource: open, post, log }: Transfer
     },
     async adopt(held) {
       const job = held as OutJob
+      if (job.failed) return
       if (jobs.size >= MAX_TRANSFERS) return job.fail('busy')
       job.sender = new FileSender(job.source)
       job.cancel = () => cancelOut(job)
