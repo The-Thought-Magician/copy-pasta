@@ -38,6 +38,7 @@ function fakeAgent(overrides: Partial<ControlAgent> = {}): { agent: ControlAgent
         device: 'Pixel',
         done: Promise.resolve<SendResult>({ ok: true }),
         cancel: async () => undefined,
+        watch: () => undefined,
       }
     },
     pair: async () => ({
@@ -179,6 +180,31 @@ describe('control socket', () => {
     await server.close()
   })
 
+  it('says when the phone goes away and comes back', async () => {
+    const { path, server } = await serve(
+      fakeAgent({
+        sendFile: async () => ({
+          name: 'f.txt',
+          device: 'Pixel',
+          done: new Promise<SendResult>((resolve) => setTimeout(() => resolve({ ok: true }), 50)),
+          cancel: async () => undefined,
+          watch: (listener) => {
+            setTimeout(() => listener('waiting'), 10)
+            setTimeout(() => listener('sending'), 30)
+          },
+        }),
+      }).agent,
+    )
+    const out: string[] = []
+    await callControl(path, { cmd: 'send-file', path: '/x' }, { ...quiet, out: (t) => out.push(t) })
+    expect(out).toEqual([
+      'sending f.txt to Pixel',
+      'the phone disconnected; waiting up to 10 minutes for it to come back and unlock',
+      'the phone is back; sending again',
+    ])
+    await server.close()
+  })
+
   it('reports a file transfer that failed', async () => {
     const { path, server } = await serve(
       fakeAgent({
@@ -187,6 +213,7 @@ describe('control socket', () => {
           device: 'Pixel',
           done: Promise.resolve<SendResult>({ ok: false, reason: 'disconnected' }),
           cancel: async () => undefined,
+          watch: () => undefined,
         }),
       }).agent,
     )
@@ -212,6 +239,7 @@ describe('control socket', () => {
             cancel: async () => {
               cancelled = true
             },
+            watch: () => undefined,
           }
         },
       }).agent,

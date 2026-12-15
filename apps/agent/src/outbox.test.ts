@@ -1,4 +1,4 @@
-import { mkdir, truncate, writeFile } from 'node:fs/promises'
+import { mkdir, rm, truncate, utimes, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { MAX_FILE_SIZE, sha256 } from '@copy-pasta/protocol'
 import { describe, expect, it } from 'vitest'
@@ -45,6 +45,31 @@ describe('openSource', () => {
     expect(first.source.id).not.toBe(second.source.id)
     await first.close()
     await second.close()
+  })
+
+  it('notices when the file changed after it was opened', async () => {
+    const path = await fileWith('same size')
+    const opened = await openSource(path)
+    expect(await opened.unchanged()).toBe(true)
+    await writeFile(path, 'other one')
+    await utimes(path, new Date(1_000), new Date(1_000))
+    expect(await opened.unchanged()).toBe(false)
+    await opened.close()
+  })
+
+  it('notices a longer file, a replaced file and a missing file', async () => {
+    const path = await fileWith('abc')
+    const grown = await openSource(path)
+    await writeFile(path, 'abcd')
+    expect(await grown.unchanged()).toBe(false)
+    await grown.close()
+    const replaced = await openSource(path)
+    await rm(path)
+    await writeFile(path, 'abcd')
+    expect(await replaced.unchanged()).toBe(false)
+    await rm(path)
+    expect(await replaced.unchanged()).toBe(false)
+    await replaced.close()
   })
 
   it('refuses a directory', async () => {

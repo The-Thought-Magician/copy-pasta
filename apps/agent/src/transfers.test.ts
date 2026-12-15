@@ -302,13 +302,98 @@ describe('outgoing files', () => {
     expect(sent).toHaveLength(2)
   })
 
-  it('fails the transfer when the session ends', async () => {
+  it('hands an unfinished outgoing transfer back when the session ends', async () => {
     const { transfers } = await setup()
     const { path } = await fileOf(100)
     const job = await transfers.send(path)
-    await transfers.end()
-    expect(await job.done).toEqual({ ok: false, reason: 'disconnected' })
+    const states: string[] = []
+    job.watch((state) => states.push(state))
+    const held = await transfers.end()
+    expect(held).toHaveLength(1)
+    expect(states).toEqual(['waiting'])
     expect(transfers.active()).toBe(0)
+    const settled = await Promise.race([job.done, Promise.resolve('pending')])
+    expect(settled).toBe('pending')
+    await held[0]?.fail('gave up')
+    expect(await job.done).toEqual({ ok: false, reason: 'gave up' })
+  })
+
+  it('offers a held transfer again with the same id, size and hash and continues from the phone offset', async () => {
+    const first = await setup()
+    const { path, content } = await fileOf(CHUNK_SIZE + 10)
+    const job = await first.transfers.send(path)
+    const states: string[] = []
+    job.watch((state) => states.push(state))
+    const firstOffer = first.sent[0]
+    if (firstOffer?.t !== 'file.offer') throw new Error('no offer')
+    const [held] = await first.transfers.end()
+    if (!held) throw new Error('nothing held')
+
+    const second = await setup()
+    await second.transfers.adopt(held)
+    expect(second.sent).toEqual([firstOffer])
+    expect(states).toEqual(['waiting', 'sending'])
+    await second.transfers.handle({ t: 'file.ack', id: firstOffer.id, offset: CHUNK_SIZE })
+    const chunk = second.sent[1]
+    if (chunk?.t !== 'file.chunk') throw new Error('no chunk')
+    expect(chunk.offset).toBe(CHUNK_SIZE)
+    expect(chunk.data).toEqual(content.subarray(CHUNK_SIZE))
+    await second.transfers.handle({ t: 'file.ack', id: firstOffer.id, offset: CHUNK_SIZE + 10 })
+    await second.transfers.handle({ t: 'file.done', id: firstOffer.id })
+    expect(await job.done).toEqual({ ok: true })
+  })
+
+  it('cancels an adopted transfer on request and tells the phone', async () => {
+    const first = await setup()
+    const { path } = await fileOf(100)
+    const job = await first.transfers.send(path)
+    const [held] = await first.transfers.end()
+    if (!held) throw new Error('nothing held')
+    const second = await setup()
+    await second.transfers.adopt(held)
+    await job.cancel()
+    expect(await job.done).toEqual({ ok: false, reason: 'cancelled' })
+    expect(second.sent.at(-1)).toMatchObject({ t: 'file.cancel', reason: 'cancelled' })
+  })
+
+  it('fails a held transfer that does not fit among three running ones', async () => {
+    const first = await setup()
+    const { path } = await fileOf(10)
+    const job = await first.transfers.send(path)
+    const [held] = await first.transfers.end()
+    if (!held) throw new Error('nothing held')
+    const second = await setup()
+    for (let i = 0; i < 3; i++) await second.transfers.send(path)
+    await second.transfers.adopt(held)
+    expect(await job.done).toEqual({ ok: false, reason: 'busy' })
+    await second.transfers.end()
+  })
+
+  it('can be cancelled by whoever holds it', async () => {
+    const { transfers } = await setup()
+    const { path } = await fileOf(10)
+    const job = await transfers.send(path)
+    const [held] = await transfers.end()
+    if (!held) throw new Error('nothing held')
+    let called = 0
+    held.cancel = async () => {
+      called += 1
+    }
+    await job.cancel()
+    expect(called).toBe(1)
+    await held.fail('x')
+  })
+
+  it('tells whether the file is unchanged', async () => {
+    const { transfers } = await setup()
+    const { path } = await fileOf(10)
+    await transfers.send(path)
+    const [held] = await transfers.end()
+    if (!held) throw new Error('nothing held')
+    expect(await held.unchanged()).toBe(true)
+    await writeFile(path, 'changed!!!!!!')
+    expect(await held.unchanged()).toBe(false)
+    await held.fail('x')
   })
 
   it('refuses when three transfers are already running', async () => {

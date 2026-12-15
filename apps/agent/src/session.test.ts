@@ -490,14 +490,154 @@ describe('files', () => {
     expect(await job.done).toEqual({ ok: true })
   })
 
-  it('stops an outgoing transfer when the phone disconnects, and keeps incoming part files', async () => {
-    const { rig, phone } = await unlocked()
-    const path = join(rig.dir, 'x.txt')
-    const { writeFile } = await import('node:fs/promises')
-    await writeFile(path, 'abc')
-    const job = await rig.agent.sendFile(path)
-    phone.close()
-    expect(await job.done).toEqual({ ok: false, reason: 'disconnected' })
+  describe('a laptop to phone transfer that loses the phone', () => {
+    const TEN_MIN = 10 * MIN
+
+    async function started(content = 'hello phone') {
+      const { rig, phone } = await unlocked()
+      const path = join(rig.dir, 'to-phone.txt')
+      const { writeFile } = await import('node:fs/promises')
+      await writeFile(path, content)
+      const job = await rig.agent.sendFile(path)
+      const states: string[] = []
+      job.watch((state) => states.push(state))
+      const offer = await phone.nextOfKind('file.offer')
+      return { rig, phone, path, job, states, offer }
+    }
+
+    it('waits for the phone, offers the same file again and continues from the phone offset', async () => {
+      const { rig, phone, job, states, offer } = await started()
+      phone.close()
+      await vi.waitFor(() => expect(states).toEqual(['waiting']))
+      rig.timers.advance(9 * MIN)
+      const back = phone.another()
+      expect(await back.handshake()).toMatchObject({ unlocked: true })
+      const again = await back.nextOfKind('file.offer')
+      expect(again).toEqual(offer)
+      expect(states).toEqual(['waiting', 'sending'])
+      await back.sendMessage({ t: 'file.ack', id: offer.id, offset: 5 })
+      const chunk = await back.next()
+      if (chunk.t !== 'file.chunk') throw new Error('no chunk')
+      expect(chunk.offset).toBe(5)
+      expect(new TextDecoder().decode(chunk.data)).toBe(' phone')
+      await back.sendMessage({ t: 'file.ack', id: offer.id, offset: 11 })
+      await back.sendMessage({ t: 'file.done', id: offer.id })
+      expect(await job.done).toEqual({ ok: true })
+    })
+
+    it('fails after ten minutes without the phone', async () => {
+      const { rig, phone, job, states } = await started()
+      phone.close()
+      await vi.waitFor(() => expect(states).toEqual(['waiting']))
+      rig.timers.advance(TEN_MIN - 1)
+      expect(await Promise.race([job.done, Promise.resolve('pending')])).toBe('pending')
+      rig.timers.advance(1)
+      expect(await job.done).toEqual({ ok: false, reason: 'phone did not return' })
+      const back = phone.another()
+      await back.handshake()
+      await back.sendMessage({ t: 'clip.get', re: 'x' })
+      expect(await back.next()).toMatchObject({ t: 'clip.value' })
+    })
+
+    it('fails on revoke while waiting', async () => {
+      const { rig, phone, job, states } = await started()
+      phone.close()
+      await vi.waitFor(() => expect(states).toEqual(['waiting']))
+      await rig.agent.revoke(phone.device.id)
+      expect(await job.done).toEqual({ ok: false, reason: 'revoked' })
+    })
+
+    it('fails on revoke while the phone is still connected', async () => {
+      const { rig, phone, job } = await started()
+      await rig.agent.revoke(phone.device.id)
+      expect(await job.done).toEqual({ ok: false, reason: 'revoked' })
+    })
+
+    it('fails when cancelled while waiting, and stops the clock', async () => {
+      const { rig, phone, job, states } = await started()
+      phone.close()
+      await vi.waitFor(() => expect(states).toEqual(['waiting']))
+      const before = rig.timers.pending
+      await job.cancel()
+      expect(await job.done).toEqual({ ok: false, reason: 'cancelled' })
+      expect(rig.timers.pending).toBeLessThan(before)
+      rig.timers.advance(TEN_MIN)
+      const back = phone.another()
+      await back.handshake()
+      await back.sendMessage({ t: 'clip.get', re: 'x' })
+      expect(await back.next()).toMatchObject({ t: 'clip.value' })
+    })
+
+    it('fails, and offers nothing, when the file changed in the meantime', async () => {
+      const { phone, path, job, states } = await started('hello phone')
+      phone.close()
+      await vi.waitFor(() => expect(states).toEqual(['waiting']))
+      const { writeFile, utimes } = await import('node:fs/promises')
+      await writeFile(path, 'HELLO PHONE')
+      await utimes(path, new Date(5_000), new Date(5_000))
+      const back = phone.another()
+      await back.handshake()
+      expect(await job.done).toEqual({ ok: false, reason: 'file changed' })
+      await back.sendMessage({ t: 'clip.get', re: 'x' })
+      expect(await back.next()).toMatchObject({ t: 'clip.value', re: 'x' })
+    })
+
+    it('offers nothing to a phone that returns locked, then offers once it unlocks', async () => {
+      const { rig, phone, job, states, offer } = await started()
+      phone.close()
+      await vi.waitFor(() => expect(states).toEqual(['waiting']))
+      rig.timers.advance(10 * MIN - 1)
+      const back = phone.another()
+      expect(await back.handshake()).toMatchObject({ unlocked: true })
+      back.close()
+      await vi.waitFor(() => expect(states).toEqual(['waiting', 'sending', 'waiting']))
+      rig.timers.advance(9 * MIN)
+      const locked = phone.another()
+      expect(await locked.handshake()).toMatchObject({ unlocked: false })
+      await locked.sendMessage({ t: 'clip.get', re: 'x' })
+      expect(await locked.next()).toMatchObject({ t: 'error', code: 'locked' })
+      expect(states).toEqual(['waiting', 'sending', 'waiting'])
+      const { unlockChallenge } = await import('@copy-pasta/protocol')
+      const challenge = toBase64Url(await unlockChallenge(locked.transcript ?? new Uint8Array()))
+      await locked.sendMessage({
+        t: 'unlock',
+        assertion: await locked.passkey.assert(challenge, { counter: 9 }),
+      })
+      expect(await locked.nextOfKind('file.offer')).toEqual(offer)
+      expect(await Promise.race([job.done, Promise.resolve('pending')])).toBe('pending')
+    })
+
+    it('keeps a transfer across a lock and resumes it after the next unlock', async () => {
+      const { phone, job, states, offer } = await started()
+      await phone.sendMessage({ t: 'lock' })
+      await phone.nextOfKind('state')
+      await vi.waitFor(() => expect(states).toEqual(['waiting']))
+      expect(await Promise.race([job.done, Promise.resolve('pending')])).toBe('pending')
+      const { unlockChallenge } = await import('@copy-pasta/protocol')
+      const challenge = toBase64Url(await unlockChallenge(phone.transcript ?? new Uint8Array()))
+      await phone.sendMessage({
+        t: 'unlock',
+        assertion: await phone.passkey.assert(challenge, { counter: 9 }),
+      })
+      expect(await phone.nextOfKind('state')).toMatchObject({ unlocked: true })
+      expect(await phone.nextOfKind('file.offer')).toEqual(offer)
+      expect(states).toEqual(['waiting', 'sending'])
+    })
+
+    it('fails every held transfer when the agent stops', async () => {
+      const { rig, phone, job, states } = await started()
+      phone.close()
+      await vi.waitFor(() => expect(states).toEqual(['waiting']))
+      rig.agent.stop()
+      expect(await job.done).toEqual({ ok: false, reason: 'stopping' })
+    })
+
+    it('fails a held transfer whose device was revoked before the session finished ending', async () => {
+      const { rig, phone, job } = await started()
+      await rig.devices.remove(phone.device.id)
+      phone.close()
+      expect(await job.done).toEqual({ ok: false, reason: 'revoked' })
+    })
   })
 
   it('cancels an outgoing transfer on request', async () => {
