@@ -1,3 +1,4 @@
+#!/usr/bin/env node
 import { homedir, hostname } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'

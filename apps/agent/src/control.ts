@@ -128,8 +128,7 @@ export async function listenControl(
           const job = await agent.pair({
             show(offer) {
               out(qr(offer.url))
-              out(`open this link on the phone: ${offer.url}`)
-              out(`or paste this code into the app: ${offer.code}`)
+              out(`paste this code into the app: ${offer.code}`)
               out(`the offer works once, for 5 minutes`)
             },
             confirm,

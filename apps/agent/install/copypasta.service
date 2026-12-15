@@ -9,8 +9,7 @@ WorkingDirectory=/mnt/c
 ExecStart=@NODE@ @REPO@/apps/agent/src/main.ts serve
 Restart=on-failure
 RestartSec=5
-UMask=0077
-NoNewPrivileges=yes
+KillMode=process
 
 [Install]
 WantedBy=default.target
