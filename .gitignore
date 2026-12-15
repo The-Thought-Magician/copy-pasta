@@ -1,0 +1,10 @@
+node_modules/
+dist/
+coverage/
+.vercel/
+.env*
+!.env.example
+.scratch/
+*.tsbuildinfo
+test-results/
+playwright-report/
