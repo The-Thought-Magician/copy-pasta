@@ -13,7 +13,8 @@ import {
 } from '@copy-pasta/protocol'
 import { createSink } from './sink.ts'
 
-export type TransferStatus = 'offered' | 'active' | 'paused' | 'done' | 'cancelled' | 'failed'
+export type TransferStatus =
+  'offered' | 'waiting' | 'active' | 'paused' | 'done' | 'cancelled' | 'failed'
 
 export type TransferView = {
   id: string
@@ -50,6 +51,7 @@ type Entry = {
   view: TransferView
   file: File | undefined
   sha: Uint8Array | undefined
+  preparing: boolean
   sender: FileSender | undefined
   offer: FileOffer | undefined
   receiver: FileReceiver | undefined
@@ -58,6 +60,8 @@ type Entry = {
 }
 
 const FINISHED: TransferStatus[] = ['done', 'cancelled', 'failed']
+// The laptop takes three transfers at once and answers more with a cancel, so leave it room for downloads.
+const MAX_UPLOADS = 2
 
 export function createTransfers(deps: {
   send(message: PhoneMessage | FileChunk): boolean
@@ -74,6 +78,39 @@ export function createTransfers(deps: {
   function change(entry: Entry, view: Partial<TransferView>): void {
     entry.view = { ...entry.view, ...view }
     emit()
+    if (entry.view.direction === 'send' && FINISHED.includes(entry.view.status)) void pump()
+  }
+
+  // A file holds a place from the moment it is picked up until it ends, even while the connection is down.
+  function places(): number {
+    let used = 0
+    for (const entry of entries.values()) {
+      const holds =
+        entry.view.status === 'active' || entry.view.status === 'paused' || entry.preparing
+      if (entry.view.direction === 'send' && holds) used += 1
+    }
+    return used
+  }
+
+  // Files are read and hashed only when their turn comes, so many picked files do not all sit in memory.
+  async function pump(): Promise<void> {
+    const next = [...entries.values()].find(
+      (entry) =>
+        entry.view.direction === 'send' && entry.view.status === 'waiting' && !entry.preparing,
+    )
+    if (!next?.file || places() >= MAX_UPLOADS) return
+    const file = next.file
+    next.preparing = true
+    try {
+      next.sha = await sha256(new Uint8Array(await file.arrayBuffer()))
+    } catch {
+      next.preparing = false
+      change(next, { status: 'failed', reason: 'io' })
+      return
+    }
+    next.preparing = false
+    if (next.view.status === 'waiting') start(next, file, next.sha)
+    await pump()
   }
 
   function sendAll(messages: FileMessage[]): void {
@@ -131,6 +168,7 @@ export function createTransfers(deps: {
       },
       file: undefined,
       sha: undefined,
+      preparing: false,
       sender: undefined,
       offer,
       receiver: undefined,
@@ -165,29 +203,29 @@ export function createTransfers(deps: {
     getSnapshot: () => snapshot,
     async sendFile(file) {
       if (file.size > MAX_FILE_SIZE) throw new TooLargeError()
-      const sha = await sha256(new Uint8Array(await file.arrayBuffer()))
       const id = randomId()
-      const entry: Entry = {
+      entries.set(id, {
         view: {
           id,
           name: file.name.slice(0, 255) || 'file',
           size: file.size,
           direction: 'send',
-          status: 'paused',
+          status: 'waiting',
           progress: 0,
           reason: undefined,
           blob: undefined,
         },
         file,
-        sha,
+        sha: undefined,
+        preparing: false,
         sender: undefined,
         offer: undefined,
         receiver: undefined,
         sink: undefined,
         settled: Promise.resolve(),
-      }
-      entries.set(id, entry)
-      start(entry, file, sha)
+      })
+      emit()
+      await pump()
     },
     accept(id) {
       const entry = entries.get(id)
@@ -210,6 +248,10 @@ export function createTransfers(deps: {
         this.decline(id)
         return
       }
+      if (entry.view.status === 'waiting') {
+        change(entry, { status: 'cancelled' })
+        return
+      }
       deps.send({ t: 'file.cancel', id, reason: 'cancelled' })
       change(entry, { status: 'cancelled' })
     },
@@ -217,7 +259,9 @@ export function createTransfers(deps: {
       if (message.t === 'file.offer') {
         const existing = entries.get(message.id)
         if (!existing) offered(message)
-        else if (existing.view.status === 'paused' && existing.sink) {
+        else if (existing.view.status === 'cancelled') {
+          deps.send({ t: 'file.cancel', id: message.id, reason: 'declined' })
+        } else if (existing.view.status === 'paused' && existing.sink) {
           void resumeDownload(existing, existing.sink, message)
         }
         return

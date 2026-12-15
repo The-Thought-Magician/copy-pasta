@@ -121,6 +121,14 @@ describe('the list', () => {
     ).toBeInTheDocument()
   })
 
+  it('shows a queued file as waiting for its turn, and lets the user cancel it', async () => {
+    const s = setup([view({ status: 'waiting', progress: 0 })])
+    expect(screen.getByText('Waiting for its turn. It starts by itself.')).toBeInTheDocument()
+    expect(screen.queryByRole('progressbar')).toBeNull()
+    await s.user.click(screen.getByRole('button', { name: 'Cancel report.pdf' }))
+    expect(s.transfers.cancel).toHaveBeenCalledWith('f1')
+  })
+
   it('offers Save for a received file and reports a save problem', async () => {
     const blob = new Blob(['hi'])
     const s = setup([view({ direction: 'receive', status: 'done', progress: 2_500_000, blob })])

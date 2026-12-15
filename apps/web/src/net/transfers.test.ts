@@ -76,7 +76,8 @@ describe('sending', () => {
       size: MAX_FILE_SIZE,
       arrayBuffer: () => Promise.reject(new Error('stop')),
     }
-    await expect(s.transfers.sendFile(edge as unknown as File)).rejects.toThrow('stop')
+    await s.transfers.sendFile(edge as unknown as File)
+    expect(s.first()).toMatchObject({ status: 'failed', reason: 'io' })
   })
 
   it('shows a file it could not read as failed, and moves on to the next', async () => {
@@ -219,10 +220,10 @@ describe('sending', () => {
 })
 
 describe('the upload queue', () => {
-  // Acknowledgements are ignored, so a started upload stays active until the test ends it.
+  // The laptop ignores the data chunks, so a started upload stays active until the test ends it.
   function stalled() {
     const s = setup()
-    s.agent.stallAfter = 0
+    s.agent.dropChunksAfter = 0
     const files = ['a', 'b', 'c', 'd'].map((name) => {
       const { file } = fileOf(10, name)
       return { file, hashed: vi.spyOn(file, 'arrayBuffer') }
@@ -275,7 +276,7 @@ describe('the upload queue', () => {
 
   it('does not start a file that was cancelled while it was being read', async () => {
     const s = setup()
-    s.agent.stallAfter = 0
+    s.agent.dropChunksAfter = 0
     let release: (bytes: ArrayBuffer) => void = () => {}
     const slow = {
       name: 'slow',
@@ -308,7 +309,9 @@ describe('the upload queue', () => {
   it('sends every file when many are picked at once', async () => {
     const s = setup()
     await Promise.all(
-      ['a', 'b', 'c', 'd', 'e'].map((name) => s.transfers.sendFile(fileOf(CHUNK_SIZE + 1, name).file)),
+      ['a', 'b', 'c', 'd', 'e'].map((name) =>
+        s.transfers.sendFile(fileOf(CHUNK_SIZE + 1, name).file),
+      ),
     )
     await until(() => s.transfers.getSnapshot().every((item) => item.status === 'done'))
     expect(s.transfers.getSnapshot()).toHaveLength(5)
