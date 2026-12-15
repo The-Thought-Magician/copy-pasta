@@ -1,12 +1,11 @@
 import { stat } from 'node:fs/promises'
 import { POWERSHELL } from './clipboard.ts'
+import { guarded } from './pwsh.ts'
 import type { Run } from './run.ts'
 
-const SCRIPT = [
-  "$ErrorActionPreference = 'Stop'",
+const SCRIPT = guarded([
   "[Console]::Out.WriteLine((New-Object -ComObject Shell.Application).NameSpace('shell:Downloads').Self.Path)",
-  '',
-].join('\n')
+])
 
 const FAILED = 'downloads folder lookup failed'
 

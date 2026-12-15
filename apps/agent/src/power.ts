@@ -1,16 +1,15 @@
 import { POWERSHELL } from './clipboard.ts'
+import { guarded } from './pwsh.ts'
 import type { Run } from './run.ts'
 
 const SYSTEM32 = '/mnt/c/Windows/System32'
 const FLUSH_MS = 500
 const TIMEOUT_MS = 20_000
 
-const SLEEP_SCRIPT = [
-  "$ErrorActionPreference = 'Stop'",
+const SLEEP_SCRIPT = guarded([
   `Add-Type -Namespace Native -Name Win -MemberDefinition '[DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);'`,
   '[void][Native.Win]::SendMessage([IntPtr]0xffff, 0x0112, [IntPtr]0xF170, [IntPtr]2)',
-  '',
-].join('\n')
+])
 
 type Command = { file: string; args: string[]; input?: string | undefined }
 
