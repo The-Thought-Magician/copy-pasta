@@ -6,7 +6,9 @@ import { InstallGate } from './InstallGate.tsx'
 describe('InstallGate', () => {
   it('explains the iPhone steps and why', () => {
     render(<InstallGate platform="ios" onContinue={() => {}} />)
-    expect(screen.getByRole('heading', { name: 'Add copy-pasta to your home screen' })).toBeInTheDocument()
+    expect(
+      screen.getByRole('heading', { name: 'Add copy-pasta to your home screen' }),
+    ).toBeInTheDocument()
     expect(screen.getByText(/Share/)).toBeInTheDocument()
     expect(screen.getByText(/Add to Home Screen/)).toBeInTheDocument()
     expect(screen.getByText(/not shared with Safari/)).toBeInTheDocument()

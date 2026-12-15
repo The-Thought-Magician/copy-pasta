@@ -15,3 +15,10 @@ export function isStandalone(win: {
 }): boolean {
   return win.navigator.standalone === true || win.matchMedia('(display-mode: standalone)').matches
 }
+
+export type Platform = 'ios' | 'android' | 'other'
+
+export function detectPlatform(userAgent: string): Platform {
+  if (/iPhone|iPad|iPod/.test(userAgent)) return 'ios'
+  return /Android/.test(userAgent) ? 'android' : 'other'
+}
