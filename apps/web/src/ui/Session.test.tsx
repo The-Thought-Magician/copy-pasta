@@ -1,0 +1,120 @@
+import { act, render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { describe, expect, it, vi } from 'vitest'
+import { FakeConnection } from '../../test/fake-connection.ts'
+import { FakeViewport, fakeTerminals } from '../../test/fake-terminal.ts'
+import { fakeTransfers } from '../../test/fake-transfers.ts'
+import { FakeScheduler } from '../../test/scheduler.ts'
+import { Session } from './Session.tsx'
+
+function setup() {
+  const conn = new FakeConnection()
+  const files = fakeTransfers()
+  const terminals = fakeTerminals()
+  const viewport = new FakeViewport()
+  const scheduler = new FakeScheduler()
+  const onForget = vi.fn()
+  const services = {
+    conn,
+    transfers: files.transfers,
+    save: vi.fn(async () => {}),
+    createTerminal: terminals.create,
+    viewport,
+    clipboard: { readText: async () => '', writeText: async () => {} },
+    schedule: scheduler.schedule,
+    onForget,
+  }
+  const view = render(<Session services={services} />)
+  return { conn, files, viewport, onForget, view, user: userEvent.setup() }
+}
+
+describe('Session', () => {
+  it('shows the four tabs once connected, with Clipboard first', () => {
+    setup()
+    const tabs = screen.getAllByRole('tab')
+    expect(tabs.map((tab) => tab.textContent)).toEqual(['Clipboard', 'Files', 'Terminal', 'Power'])
+    expect(screen.getByRole('tab', { name: 'Clipboard' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tabpanel', { name: 'Clipboard' })).toBeInTheDocument()
+  })
+
+  it('switches tabs', async () => {
+    const { user } = setup()
+    await user.click(screen.getByRole('tab', { name: 'Power' }))
+    expect(screen.getByRole('tab', { name: 'Power' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tabpanel', { name: 'Power' })).toBeInTheDocument()
+    expect(screen.queryByRole('tabpanel', { name: 'Clipboard' })).toBeNull()
+    await user.click(screen.getByRole('tab', { name: 'Files' }))
+    expect(screen.getByLabelText('Send files to laptop')).toBeInTheDocument()
+  })
+
+  it('always shows the state, and Lock locks', async () => {
+    const { conn, user } = setup()
+    expect(screen.getByRole('status')).toHaveTextContent('Connected to LAPTOP')
+    await user.click(screen.getByRole('button', { name: 'Lock' }))
+    expect(conn.locks).toBe(1)
+  })
+
+  it('shows one Unlock button instead of the tabs while locked', async () => {
+    const { conn, user } = setup()
+    act(() => conn.set({ status: 'locked' }))
+    expect(screen.queryByRole('tab')).toBeNull()
+    expect(screen.queryByRole('tabpanel')).toBeNull()
+    expect(conn.unlocks).toBe(0)
+    await user.click(screen.getByRole('button', { name: 'Unlock' }))
+    expect(conn.unlocks).toBe(1)
+  })
+
+  it.each(['connecting', 'offline', 'identity-failed'] as const)(
+    'hides the tabs while %s',
+    (status) => {
+      const { conn } = setup()
+      act(() => conn.set({ status }))
+      expect(screen.queryByRole('tab')).toBeNull()
+      expect(screen.queryByRole('tabpanel')).toBeNull()
+    },
+  )
+
+  it('keeps what the user typed across a reconnect', async () => {
+    const { conn, user } = setup()
+    await user.type(screen.getByLabelText('Text to send'), 'draft')
+    act(() => conn.set({ status: 'offline' }))
+    act(() => conn.set({ status: 'connected', epoch: 2 }))
+    expect(screen.getByLabelText('Text to send')).toHaveValue('draft')
+  })
+
+  it('passes laptop messages to the file transfers', () => {
+    const { conn, files } = setup()
+    act(() => conn.emit({ t: 'file.ack', id: 'AAAAAAAAAAAAAAAAAAAAAA', offset: 0 }))
+    expect(files.transfers.handle).toHaveBeenCalledWith({
+      t: 'file.ack',
+      id: 'AAAAAAAAAAAAAAAAAAAAAA',
+      offset: 0,
+    })
+  })
+
+  it('pauses transfers when the connection drops and resumes them when it is back', () => {
+    const { conn, files } = setup()
+    expect(files.transfers.resume).toHaveBeenCalledTimes(1)
+    act(() => conn.set({ status: 'connecting' }))
+    expect(files.transfers.pause).toHaveBeenCalledTimes(1)
+    act(() => conn.set({ status: 'connected', epoch: 2 }))
+    expect(files.transfers.resume).toHaveBeenCalledTimes(2)
+  })
+
+  it('sizes itself to the visible area so the keyboard does not cover the terminal', () => {
+    const { viewport, view } = setup()
+    expect(view.container.querySelector('.app')).toHaveStyle({ height: '700px' })
+    act(() => viewport.change(320))
+    expect(view.container.querySelector('.app')).toHaveStyle({ height: '320px' })
+  })
+
+  it('has a settings area that can forget the laptop', async () => {
+    const { onForget, user } = setup()
+    await user.click(screen.getByText('Settings'))
+    await user.click(screen.getByRole('button', { name: 'Forget this laptop' }))
+    await user.click(
+      within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Forget' }),
+    )
+    expect(onForget).toHaveBeenCalledOnce()
+  })
+})
