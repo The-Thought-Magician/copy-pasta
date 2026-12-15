@@ -1,6 +1,14 @@
-import { CHUNK_SIZE, type FileMessage, MAX_FILE_SIZE, randomId, sha256 } from '@copy-pasta/protocol'
+import {
+  CHUNK_SIZE,
+  type FileMessage,
+  FileSender,
+  MAX_FILE_SIZE,
+  randomId,
+  sha256,
+  toBase64Url,
+} from '@copy-pasta/protocol'
 import { describe, expect, it, vi } from 'vitest'
-import { AgentFiles, fileOf, isFileMessage, type Sent } from '../../test/fake-files.ts'
+import { AgentFiles, blobBytes, fileOf, isFileMessage, type Sent } from '../../test/fake-files.ts'
 import { until } from '../../test/until.ts'
 import { createTransfers, TooLargeError } from './transfers.ts'
 
@@ -29,7 +37,11 @@ describe('sending', () => {
     await s.transfers.sendFile(file)
     expect(s.sent[0]).toMatchObject({ t: 'file.offer', name: 'report.pdf', size: bytes.length })
     await until(() => s.first()?.status === 'done')
-    expect(s.first()).toMatchObject({ direction: 'send', progress: bytes.length, size: bytes.length })
+    expect(s.first()).toMatchObject({
+      direction: 'send',
+      progress: bytes.length,
+      size: bytes.length,
+    })
     expect(s.agent.stored.get((s.sent[0] as { id: string }).id)?.data).toEqual(bytes)
   })
 
@@ -59,7 +71,11 @@ describe('sending', () => {
 
   it('accepts a file of exactly 100 MB by size alone', async () => {
     const s = setup()
-    const edge = { name: 'edge', size: MAX_FILE_SIZE, arrayBuffer: () => Promise.reject(new Error('stop')) }
+    const edge = {
+      name: 'edge',
+      size: MAX_FILE_SIZE,
+      arrayBuffer: () => Promise.reject(new Error('stop')),
+    }
     await expect(s.transfers.sendFile(edge as unknown as File)).rejects.toThrow('stop')
   })
 
@@ -84,6 +100,21 @@ describe('sending', () => {
     expect(s.first()?.status).toBe('cancelled')
   })
 
+  it('ignores a data chunk sent to an upload', async () => {
+    const s = setup()
+    s.agent.dropChunksAfter = 0
+    await s.transfers.sendFile(fileOf(CHUNK_SIZE * 2).file)
+    await until(() => s.sent.length === 3)
+    s.transfers.handle({
+      t: 'file.chunk',
+      id: s.first()?.id ?? '',
+      offset: 0,
+      data: new Uint8Array(1),
+    })
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(s.first()?.status).toBe('active')
+  })
+
   it('shows the reason when the laptop cancels', async () => {
     const s = setup()
     s.agent.dropChunksAfter = 0
@@ -94,19 +125,14 @@ describe('sending', () => {
     expect(s.first()?.reason).toBe('disk full')
   })
 
-  it('shows a failure when the laptop reports a bad hash', async () => {
+  it('fails the upload when the laptop says it is done too early', async () => {
     const s = setup()
-    await s.transfers.sendFile(fileOf(10).file)
-    const id = s.first()?.id ?? ''
-    await until(() => s.first()?.status === 'done')
-    const again = setup()
-    again.agent.dropChunksAfter = 0
-    await again.transfers.sendFile(fileOf(CHUNK_SIZE + 1).file)
-    await until(() => again.sent.length === 2)
-    again.transfers.handle({ t: 'file.done', id: again.first()?.id ?? '' })
-    await until(() => again.first()?.status === 'failed')
-    expect(again.first()?.reason).toBe('protocol')
-    expect(id).not.toBe('')
+    s.agent.dropChunksAfter = 0
+    await s.transfers.sendFile(fileOf(CHUNK_SIZE + 1).file)
+    await until(() => s.sent.length === 3)
+    s.transfers.handle({ t: 'file.done', id: s.first()?.id ?? '' })
+    await until(() => s.first()?.status === 'failed')
+    expect(s.first()?.reason).toBe('protocol')
   })
 
   it('fails the transfer when the file cannot be read mid-way', async () => {
@@ -208,8 +234,7 @@ describe('receiving', () => {
     s.transfers.accept(id)
     await until(() => s.first()?.status === 'done')
     expect(s.first()?.progress).toBe(content.length)
-    const blob = s.first()?.blob
-    expect(new Uint8Array(await (blob as Blob).arrayBuffer())).toEqual(content)
+    expect(await blobBytes(s.first()?.blob)).toEqual(content)
   })
 
   it('declines an offer and tells the laptop', async () => {
@@ -246,11 +271,11 @@ describe('receiving', () => {
 
   it('cancels an active download', async () => {
     const s = setup()
-    const content = new Uint8Array(CHUNK_SIZE * 3)
-    const id = await s.agent.offer(content, 'big')
+    s.agent.stallAfter = 1
+    const id = await s.agent.offer(new Uint8Array(CHUNK_SIZE * 6), 'big')
     await until(() => s.first() !== undefined)
     s.transfers.accept(id)
-    await until(() => (s.first()?.progress ?? 0) > 0)
+    await until(() => (s.first()?.progress ?? 0) === CHUNK_SIZE * 4)
     s.transfers.cancel(id)
     expect(s.first()?.status).toBe('cancelled')
     expect(s.sent.at(-1)).toEqual({ t: 'file.cancel', id, reason: 'cancelled' })
@@ -258,10 +283,11 @@ describe('receiving', () => {
 
   it('shows when the laptop cancels a download', async () => {
     const s = setup()
-    const id = await s.agent.offer(new Uint8Array(CHUNK_SIZE * 2), 'big')
+    s.agent.stallAfter = 1
+    const id = await s.agent.offer(new Uint8Array(CHUNK_SIZE * 6), 'big')
     await until(() => s.first() !== undefined)
     s.transfers.accept(id)
-    await until(() => (s.first()?.progress ?? 0) > 0)
+    await until(() => (s.first()?.progress ?? 0) === CHUNK_SIZE * 4)
     s.transfers.handle({ t: 'file.cancel', id, reason: 'moved' })
     await until(() => s.first()?.status === 'cancelled')
     expect(s.first()?.reason).toBe('moved')
@@ -269,19 +295,16 @@ describe('receiving', () => {
 
   it('resumes a paused download when the laptop offers the same file again', async () => {
     const s = setup()
-    const content = new Uint8Array(CHUNK_SIZE * 3).map((_, i) => i % 97)
-    const sender = await (async () => {
-      const id = await s.agent.offer(content, 'big')
-      return s.agent.senders.get(id) as NonNullable<ReturnType<typeof s.agent.senders.get>>
-    })()
+    s.agent.stallAfter = 1
+    const content = new Uint8Array(CHUNK_SIZE * 6).map((_, i) => i % 97)
+    const id = await s.agent.offer(content, 'big')
     await until(() => s.first() !== undefined)
-    const id = s.first()?.id ?? ''
     s.transfers.accept(id)
-    await until(() => (s.first()?.progress ?? 0) > 0)
+    await until(() => (s.first()?.progress ?? 0) === CHUNK_SIZE * 4)
     s.transfers.pause()
     expect(s.first()?.status).toBe('paused')
-    const held = s.first()?.progress ?? 0
-    const again = new (sender.constructor as typeof import('@copy-pasta/protocol').FileSender)({
+    s.agent.stallAfter = Number.POSITIVE_INFINITY
+    const again = new FileSender({
       id,
       name: 'big',
       size: content.length,
@@ -289,22 +312,42 @@ describe('receiving', () => {
       read: async (offset, length) => content.slice(offset, offset + length),
     })
     s.agent.senders.set(id, again)
-    const offer = again.offer()
-    s.transfers.handle(offer)
+    s.transfers.handle(again.offer())
     await until(() => s.first()?.status === 'done')
-    expect(s.sent.filter((m) => m.t === 'file.ack' && m.offset === held).length).toBeGreaterThan(0)
-    expect(new Uint8Array(await (s.first()?.blob as Blob).arrayBuffer())).toEqual(content)
+    expect(s.sent).toContainEqual({ t: 'file.ack', id, offset: CHUNK_SIZE * 4 })
+    expect(await blobBytes(s.first()?.blob)).toEqual(content)
   })
 
   it('ignores a repeated offer for a transfer that is not paused', async () => {
     const s = setup()
     const id = await s.agent.offer(new Uint8Array(5), 'x')
     await until(() => s.first() !== undefined)
-    const offer = s.agent.senders.get(id)
-    const again: FileMessage = { t: 'file.offer', id, name: 'x', size: 5, sha256: s.first() ? 'AA' : '' }
+    const again: FileMessage = {
+      t: 'file.offer',
+      id,
+      name: 'x',
+      size: 5,
+      sha256: toBase64Url(new Uint8Array(32)),
+    }
     s.transfers.handle(again)
     expect(s.transfers.getSnapshot()).toHaveLength(1)
-    expect(offer).toBeDefined()
+    expect(s.first()?.status).toBe('offered')
+  })
+
+  it('shows when the laptop withdraws an offer', async () => {
+    const s = setup()
+    const id = await s.agent.offer(new Uint8Array(5), 'x')
+    await until(() => s.first() !== undefined)
+    s.transfers.handle({ t: 'file.cancel', id, reason: 'changed my mind' })
+    expect(s.first()).toMatchObject({ status: 'cancelled', reason: 'changed my mind' })
+  })
+
+  it('treats cancel on an unanswered offer as a decline', async () => {
+    const s = setup()
+    const id = await s.agent.offer(new Uint8Array(5), 'x')
+    await until(() => s.first() !== undefined)
+    s.transfers.cancel(id)
+    expect(s.sent).toEqual([{ t: 'file.cancel', id, reason: 'declined' }])
   })
 
   it('ignores chunks for a file the user has not accepted', async () => {
@@ -318,10 +361,11 @@ describe('receiving', () => {
 
   it('fails a download when the laptop breaks the protocol', async () => {
     const s = setup()
-    const id = await s.agent.offer(new Uint8Array(CHUNK_SIZE * 2), 'x')
+    s.agent.stallAfter = 1
+    const id = await s.agent.offer(new Uint8Array(CHUNK_SIZE * 6), 'x')
     await until(() => s.first() !== undefined)
     s.transfers.accept(id)
-    await until(() => (s.first()?.progress ?? 0) > 0)
+    await until(() => (s.first()?.progress ?? 0) === CHUNK_SIZE * 4)
     s.transfers.handle({ t: 'file.done', id })
     await until(() => s.first()?.status === 'failed')
     expect(s.first()?.reason).toBe('protocol')

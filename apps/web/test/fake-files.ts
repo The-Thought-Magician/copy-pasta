@@ -22,6 +22,8 @@ export class AgentFiles {
   deliver: (message: FileMessage) => void
   chain: Promise<void> = Promise.resolve()
   dropChunksAfter = Number.POSITIVE_INFINITY
+  stallAfter = Number.POSITIVE_INFINITY
+  acks = 0
   chunks = 0
 
   constructor(deliver: (message: FileMessage) => void) {
@@ -33,6 +35,7 @@ export class AgentFiles {
       if (!isFileMessage(message)) return
       const sender = this.senders.get(message.id)
       if (sender && message.t !== 'file.chunk' && message.t !== 'file.offer') {
+        if (message.t === 'file.ack' && ++this.acks > this.stallAfter) return
         for (const out of await sender.handle(message)) this.deliver(out)
         return
       }
@@ -42,7 +45,10 @@ export class AgentFiles {
         const held = this.stored.get(message.id)
         const sink = {
           write: async (offset: number, data: Uint8Array) => {
-            const entry = this.stored.get(message.id) ?? { data: new Uint8Array(message.size), held: 0 }
+            const entry = this.stored.get(message.id) ?? {
+              data: new Uint8Array(message.size),
+              held: 0,
+            }
             entry.data.set(data, offset)
             entry.held = offset + data.length
             this.stored.set(message.id, entry)
@@ -87,4 +93,9 @@ export class AgentFiles {
 export function fileOf(size: number, name = 'a.bin'): { file: File; bytes: Uint8Array } {
   const bytes = new Uint8Array(size).map((_, i) => (i * 7) % 251)
   return { file: new File([bytes], name), bytes }
+}
+
+export async function blobBytes(blob: Blob | undefined): Promise<Uint8Array> {
+  if (!blob) throw new Error('no blob')
+  return new Uint8Array(await blob.arrayBuffer())
 }
