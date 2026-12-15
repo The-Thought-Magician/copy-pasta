@@ -20,11 +20,9 @@ function setup(options: { initialCode?: string; camera?: Camera } = {}) {
     }
   })
   const onPaired = vi.fn()
-  const camera: Camera =
-    options.camera ??
-    {
-      open: async () => ({ stream: {} as MediaStream, read: () => 'scanned-code', stop: () => {} }),
-    }
+  const camera: Camera = options.camera ?? {
+    open: async () => ({ stream: {} as MediaStream, read: () => 'scanned-code', stop: () => {} }),
+  }
   vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue()
   render(
     <PairScreen
@@ -74,7 +72,7 @@ describe('PairScreen', () => {
     expect(screen.getByRole('status')).toHaveTextContent('Creating your passkey')
 
     s.showCode('482913')
-    expect(await screen.findByLabelText('Check code')).toHaveTextContent('482 913')
+    expect(await screen.findByRole('group', { name: 'Check code' })).toHaveTextContent('482 913')
     expect(screen.getByText('Check that your laptop shows the same code')).toBeInTheDocument()
 
     s.finish({ ok: true })
@@ -84,7 +82,7 @@ describe('PairScreen', () => {
   it('scans a code and waits for a tap before it asks for the passkey', async () => {
     const s = setup()
     await s.user.click(screen.getByRole('button', { name: 'Scan QR code' }))
-    expect(await screen.findByLabelText('Pairing code')).toHaveValue('scanned-code')
+    await waitFor(() => expect(screen.getByLabelText('Pairing code')).toHaveValue('scanned-code'))
     expect(screen.getByText('Code scanned. Tap Pair to continue.')).toBeInTheDocument()
     expect(s.pair).not.toHaveBeenCalled()
     await s.user.click(screen.getByRole('button', { name: 'Pair' }))
@@ -92,7 +90,10 @@ describe('PairScreen', () => {
   })
 
   it.each([
-    ['denied', 'Camera access was denied. Allow the camera in your browser settings, or paste the code instead.'],
+    [
+      'denied',
+      'Camera access was denied. Allow the camera in your browser settings, or paste the code instead.',
+    ],
     ['unavailable', 'No camera is available. Paste the code instead.'],
   ] as const)('explains a %s camera and keeps the paste box', async (kind, text) => {
     const s = setup({
@@ -110,7 +111,9 @@ describe('PairScreen', () => {
 
   it('closes the scanner on request', async () => {
     const s = setup({
-      camera: { open: async () => ({ stream: {} as MediaStream, read: () => undefined, stop: () => {} }) },
+      camera: {
+        open: async () => ({ stream: {} as MediaStream, read: () => undefined, stop: () => {} }),
+      },
     })
     await s.user.click(screen.getByRole('button', { name: 'Scan QR code' }))
     expect(screen.getByLabelText('Camera view')).toBeInTheDocument()
