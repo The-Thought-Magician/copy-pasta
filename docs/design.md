@@ -44,7 +44,7 @@ The message formats are in [protocol.md](protocol.md).
 
 - Text and passwords: sent either way; a password is masked on screen and never logged.
 - Files: up to 100 MB, sent in encrypted chunks with a SHA-256 check and resumed after a reconnect. They land in the Windows Downloads folder under a safe, unused name.
-- Terminals: `zsh` and PowerShell, each in its own tmux session on a separate tmux socket, so a dropped connection does not end them.
+- Terminals: `zsh` and PowerShell, each in its own tmux session on a separate tmux socket, so a dropped connection does not end them. A swipe scrolls tmux's own history, and the next key typed returns to the prompt.
 - Power: shut down, restart, sleep, hibernate, lock. The phone confirms first, and the agent accepts only these five names.
 
 ## Starting with Windows
@@ -57,3 +57,6 @@ Starting before sign-in is unproven and needs a real restart to test.
 Tests are written first.
 Vitest fails the build below 100% lines, branches, functions and statements of our own code.
 Tests use fake power commands.
+`pnpm test:e2e` runs the real app, relay, Redis and agent together in headless Chrome, with a virtual passkey.
+Its first run uses real WSL and PowerShell terminals; its second uses a fake Windows for the clipboard, files and power.
+It needs Chrome, `redis-server`, tmux and 3 GB of free memory, and is not part of `pnpm test`.
