@@ -10,10 +10,11 @@ export function takePairingCode(
 }
 
 export function isStandalone(win: {
-  navigator: { standalone?: boolean | undefined }
+  navigator: object
   matchMedia(query: string): { matches: boolean }
 }): boolean {
-  return win.navigator.standalone === true || win.matchMedia('(display-mode: standalone)').matches
+  const iosStandalone = 'standalone' in win.navigator && win.navigator.standalone === true
+  return iosStandalone || win.matchMedia('(display-mode: standalone)').matches
 }
 
 export type Platform = 'ios' | 'android' | 'other'

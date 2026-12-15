@@ -33,13 +33,21 @@ function env(
       standalone: options.standalone ?? true,
       mediaDevices: undefined,
       storage: undefined,
-      clipboard: options.clipboard === false ? undefined : { readText: async () => 'clip', writeText: vi.fn(async () => {}) },
+      clipboard:
+        options.clipboard === false
+          ? undefined
+          : { readText: async () => 'clip', writeText: vi.fn(async () => {}) },
       share: vi.fn(async () => {}),
     },
   })
   Object.defineProperty(win, 'matchMedia', { value: () => ({ matches: false }) })
   const indexedDB = new IDBFactory()
-  return { win, indexedDB, replaceState, env: { window: win, indexedDB, WebSocket: FakeSocket as unknown as typeof WebSocket } }
+  return {
+    win,
+    indexedDB,
+    replaceState,
+    env: { window: win, indexedDB, WebSocket: FakeSocket as unknown as typeof WebSocket },
+  }
 }
 
 afterEach(() => {
@@ -171,24 +179,38 @@ describe('buildAppProps', () => {
 
   it('saves a received file through a link when sharing is not offered', async () => {
     const e = env()
-    const props = await buildAppProps(e.env)
-    const identity = await generateIdentity()
-    const services = props.startSession({
-      deviceId: 'd',
-      deviceKey: identity.privateKey,
-      devicePublicKey: identity.publicKey,
-      agentKey: identity.publicKey,
-      credentialId: 'c',
-      token: 'tok',
-    })
     const createObjectURL = vi.fn(() => 'blob:x')
     Object.defineProperty(e.win, 'URL', { value: { createObjectURL, revokeObjectURL: vi.fn() } })
     const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    const services = await session(e)
     await services.save(new Blob(['x']), 'a.txt')
     expect(createObjectURL).toHaveBeenCalled()
     expect(click).toHaveBeenCalled()
   })
+
+  it('opens the share sheet where the browser can share files', async () => {
+    const e = env()
+    const share = vi.fn(async () => {})
+    Object.defineProperty(e.win.navigator, 'canShare', { value: () => true })
+    Object.defineProperty(e.win.navigator, 'share', { value: share })
+    const services = await session(e)
+    await services.save(new Blob(['x']), 'a.txt')
+    expect(share).toHaveBeenCalledOnce()
+  })
 })
+
+async function session(e: ReturnType<typeof env>) {
+  const props = await buildAppProps(e.env)
+  const identity = await generateIdentity()
+  return props.startSession({
+    deviceId: 'd',
+    deviceKey: identity.privateKey,
+    devicePublicKey: identity.publicKey,
+    agentKey: identity.publicKey,
+    credentialId: 'c',
+    token: 'tok',
+  })
+}
 
 describe('deviceName', () => {
   it.each([
@@ -214,4 +236,3 @@ describe('schedule', () => {
     vi.useRealTimers()
   })
 })
-
