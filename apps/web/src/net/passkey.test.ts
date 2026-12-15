@@ -1,15 +1,33 @@
-import { assertion, registration } from '@copy-pasta/protocol/src/fixtures.ts'
 import { describe, expect, it, vi } from 'vitest'
-import { createPasskeys, PasskeyError } from './passkey.ts'
+import { assertion, registration } from '../../test/fixtures.ts'
+import { createPasskeys, type PasskeyApi, PasskeyError } from './passkey.ts'
 
-function setup(overrides: Partial<Parameters<typeof createPasskeys>[0]> = {}) {
-  const api = {
-    supported: () => true,
-    startRegistration: vi.fn(async () => structuredClone(registration)),
-    startAuthentication: vi.fn(async () => structuredClone(assertion)),
-    ...overrides,
+type Overrides = {
+  supported?: () => boolean
+  reg?: unknown
+  auth?: unknown
+  regError?: unknown
+  authError?: unknown
+}
+
+function setup(o: Overrides = {}) {
+  const startRegistration = vi.fn<PasskeyApi['startRegistration']>(async () => {
+    if (o.regError) throw o.regError
+    return o.reg ?? structuredClone(registration)
+  })
+  const startAuthentication = vi.fn<PasskeyApi['startAuthentication']>(async () => {
+    if (o.authError) throw o.authError
+    return o.auth ?? structuredClone(assertion)
+  })
+  const api: PasskeyApi = {
+    supported: o.supported ?? (() => true),
+    startRegistration,
+    startAuthentication,
   }
-  return { api, passkeys: createPasskeys(api, 'paste.example.com') }
+  return {
+    api: { startRegistration, startAuthentication },
+    passkeys: createPasskeys(api, 'paste.example.com'),
+  }
 }
 
 const challenge = new Uint8Array([1, 2, 3, 4])
@@ -27,10 +45,9 @@ describe('register', () => {
   it('asks for a user-verified resident passkey bound to the host and challenge', async () => {
     const { api, passkeys } = setup()
     expect(await passkeys.register(challenge, 'My phone')).toEqual(registration)
-    const call = api.startRegistration.mock.calls[0] as unknown as [
-      { optionsJSON: Record<string, unknown> },
-    ]
-    const options = call[0].optionsJSON
+    const options: Record<string, unknown> = {
+      ...api.startRegistration.mock.calls[0]?.[0].optionsJSON,
+    }
     expect(options.challenge).toBe('AQIDBA')
     expect(options.rp).toEqual({ id: 'paste.example.com', name: 'copy-pasta' })
     expect(options.authenticatorSelection).toEqual({
@@ -47,25 +64,23 @@ describe('register', () => {
     const { api, passkeys } = setup()
     await passkeys.register(challenge, 'a')
     await passkeys.register(challenge, 'a')
-    const ids = api.startRegistration.mock.calls.map(
-      (c) => (c as unknown as [{ optionsJSON: { user: { id: string } } }])[0].optionsJSON.user.id,
-    )
+    const ids = api.startRegistration.mock.calls.map((c) => c[0].optionsJSON.user.id)
     expect(ids[0]).not.toBe(ids[1])
   })
 
   it('says cancelled when the user dismisses the prompt', async () => {
     const cancel = Object.assign(new Error('x'), { name: 'NotAllowedError' })
-    const { passkeys } = setup({ startRegistration: vi.fn().mockRejectedValue(cancel) })
+    const { passkeys } = setup({ regError: cancel })
     expect((await failure(passkeys.register(challenge, 'a'))).kind).toBe('cancelled')
   })
 
   it('says failed for any other error', async () => {
-    const { passkeys } = setup({ startRegistration: vi.fn().mockRejectedValue(new Error('boom')) })
+    const { passkeys } = setup({ regError: new Error('boom') })
     expect((await failure(passkeys.register(challenge, 'a'))).kind).toBe('failed')
   })
 
   it('says failed when the answer does not fit the protocol', async () => {
-    const { passkeys } = setup({ startRegistration: vi.fn().mockResolvedValue({ id: 1 }) })
+    const { passkeys } = setup({ reg: { id: 1 } })
     expect((await failure(passkeys.register(challenge, 'a'))).kind).toBe('failed')
   })
 
@@ -80,10 +95,7 @@ describe('assert', () => {
   it('asks for user verification with the stored credential', async () => {
     const { api, passkeys } = setup()
     expect(await passkeys.assert(challenge, 'cred1')).toEqual(assertion)
-    const call = api.startAuthentication.mock.calls[0] as unknown as [
-      { optionsJSON: Record<string, unknown> },
-    ]
-    expect(call[0].optionsJSON).toMatchObject({
+    expect(api.startAuthentication.mock.calls[0]?.[0].optionsJSON).toMatchObject({
       challenge: 'AQIDBA',
       rpId: 'paste.example.com',
       userVerification: 'required',
@@ -93,9 +105,9 @@ describe('assert', () => {
 
   it('reports the same error kinds', async () => {
     const cancel = Object.assign(new Error('x'), { name: 'AbortError' })
-    const a = setup({ startAuthentication: vi.fn().mockRejectedValue(cancel) })
+    const a = setup({ authError: cancel })
     expect((await failure(a.passkeys.assert(challenge, 'c'))).kind).toBe('cancelled')
-    const b = setup({ startAuthentication: vi.fn().mockRejectedValue(new Error('x')) })
+    const b = setup({ authError: new Error('x') })
     expect((await failure(b.passkeys.assert(challenge, 'c'))).kind).toBe('failed')
     const c = setup({ supported: () => false })
     expect((await failure(c.passkeys.assert(challenge, 'c'))).kind).toBe('unsupported')

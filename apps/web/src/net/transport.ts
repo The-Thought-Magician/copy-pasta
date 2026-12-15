@@ -1,4 +1,4 @@
-export type Transport = { send(bytes: Uint8Array): void; close(): void }
+export type Transport = { send(bytes: Uint8Array<ArrayBuffer>): void; close(): void }
 export type TransportHandlers = {
   onOpen(): void
   onMessage(bytes: Uint8Array): void

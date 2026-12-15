@@ -10,10 +10,11 @@ class FakeSocket {
   onopen: (() => void) | null = null
   onmessage: ((event: { data: unknown }) => void) | null = null
   onclose: ((event: { code: number }) => void) | null = null
-  constructor(
-    readonly url: string,
-    readonly protocols: string[],
-  ) {
+  url: string
+  protocols: string[]
+  constructor(url: string, protocols: string[]) {
+    this.url = url
+    this.protocols = protocols
     FakeSocket.last = this
   }
   send(data: Uint8Array) {
