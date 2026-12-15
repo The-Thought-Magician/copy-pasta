@@ -28,3 +28,37 @@ export class FakeRedis extends EventEmitter {
     this.disconnects.push(reconnect)
   }
 }
+
+export class FakeTimers {
+  time = 1_000_000
+  #pending: { at: number; fn: () => void; id: number }[] = []
+  #next = 0
+
+  now = (): number => this.time
+
+  after = (ms: number, fn: () => void): (() => void) => {
+    const id = this.#next++
+    this.#pending.push({ at: this.time + ms, fn, id })
+    return () => {
+      this.#pending = this.#pending.filter((timer) => timer.id !== id)
+    }
+  }
+
+  get pending(): number {
+    return this.#pending.length
+  }
+
+  advance(ms: number): void {
+    const target = this.time + ms
+    for (;;) {
+      const due = this.#pending
+        .filter((timer) => timer.at <= target)
+        .sort((a, b) => a.at - b.at || a.id - b.id)[0]
+      if (!due) break
+      this.#pending = this.#pending.filter((timer) => timer !== due)
+      this.time = Math.max(this.time, due.at)
+      due.fn()
+    }
+    this.time = target
+  }
+}
