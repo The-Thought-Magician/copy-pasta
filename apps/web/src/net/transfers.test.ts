@@ -318,6 +318,38 @@ describe('receiving', () => {
     expect(await blobBytes(s.first()?.blob)).toEqual(content)
   })
 
+  it('keeps a chunk that was being written when the connection dropped', async () => {
+    const s = setup()
+    s.agent.stallAfter = 1
+    const content = new Uint8Array(CHUNK_SIZE * 6).map((_, i) => i % 89)
+    const id = await s.agent.offer(content, 'big')
+    await until(() => s.first() !== undefined)
+    s.transfers.accept(id)
+    await until(() => (s.first()?.progress ?? 0) === CHUNK_SIZE * 4)
+    s.transfers.handle({
+      t: 'file.chunk',
+      id,
+      offset: CHUNK_SIZE * 4,
+      data: content.slice(CHUNK_SIZE * 4, CHUNK_SIZE * 5),
+    })
+    s.transfers.pause()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(s.first()?.progress).toBe(CHUNK_SIZE * 4)
+    s.agent.stallAfter = Number.POSITIVE_INFINITY
+    const again = new FileSender({
+      id,
+      name: 'big',
+      size: content.length,
+      sha256: await sha256(content),
+      read: async (offset, length) => content.slice(offset, offset + length),
+    })
+    s.agent.senders.set(id, again)
+    s.transfers.handle(again.offer())
+    await until(() => s.first()?.status === 'done')
+    expect(s.sent).toContainEqual({ t: 'file.ack', id, offset: CHUNK_SIZE * 5 })
+    expect(await blobBytes(s.first()?.blob)).toEqual(content)
+  })
+
   it('ignores a repeated offer for a transfer that is not paused', async () => {
     const s = setup()
     const id = await s.agent.offer(new Uint8Array(5), 'x')
