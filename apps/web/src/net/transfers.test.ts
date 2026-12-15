@@ -350,6 +350,28 @@ describe('receiving', () => {
     expect(await blobBytes(s.first()?.blob)).toEqual(content)
   })
 
+  it('stays cancelled when the user cancels while a resume is waiting', async () => {
+    const s = setup()
+    s.agent.stallAfter = 1
+    const content = new Uint8Array(CHUNK_SIZE * 6)
+    const id = await s.agent.offer(content, 'big')
+    await until(() => s.first() !== undefined)
+    s.transfers.accept(id)
+    await until(() => (s.first()?.progress ?? 0) === CHUNK_SIZE * 4)
+    s.transfers.pause()
+    const again = new FileSender({
+      id,
+      name: 'big',
+      size: content.length,
+      sha256: await sha256(content),
+      read: async (offset, length) => content.slice(offset, offset + length),
+    })
+    s.transfers.handle(again.offer())
+    s.transfers.cancel(id)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(s.first()?.status).toBe('cancelled')
+  })
+
   it('ignores a repeated offer for a transfer that is not paused', async () => {
     const s = setup()
     const id = await s.agent.offer(new Uint8Array(5), 'x')

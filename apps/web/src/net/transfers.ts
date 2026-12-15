@@ -11,6 +11,7 @@ import {
   randomId,
   sha256,
 } from '@copy-pasta/protocol'
+import { createSink } from './sink.ts'
 
 export type TransferStatus = 'offered' | 'active' | 'paused' | 'done' | 'cancelled' | 'failed'
 
@@ -43,7 +44,7 @@ export class TooLargeError extends Error {
   }
 }
 
-type Sink = ReturnType<typeof memorySink>
+type Sink = ReturnType<typeof createSink>
 
 type Entry = {
   view: TransferView
@@ -53,20 +54,10 @@ type Entry = {
   offer: FileOffer | undefined
   receiver: FileReceiver | undefined
   sink: Sink | undefined
+  settled: Promise<unknown>
 }
 
 const FINISHED: TransferStatus[] = ['done', 'cancelled', 'failed']
-
-function memorySink() {
-  const chunks: Uint8Array<ArrayBuffer>[] = []
-  return {
-    chunks,
-    async write(_offset: number, data: Uint8Array) {
-      chunks.push(new Uint8Array(data))
-    },
-    hash: () => sha256(...chunks),
-  }
-}
 
 export function createTransfers(deps: {
   send(message: PhoneMessage | FileChunk): boolean
@@ -102,7 +93,13 @@ export function createTransfers(deps: {
     change(entry, { status: deps.send(sender.offer()) ? 'active' : 'paused' })
   }
 
-  async function drive(entry: Entry, message: FileMessage): Promise<void> {
+  function drive(entry: Entry, message: FileMessage): Promise<void> {
+    const run = step(entry, message)
+    entry.settled = run
+    return run
+  }
+
+  async function step(entry: Entry, message: FileMessage): Promise<void> {
     const worker = entry.sender ?? entry.receiver
     const out = await worker?.handle(message)
     if (entry.view.status !== 'active' || !worker || !out) return
@@ -116,7 +113,7 @@ export function createTransfers(deps: {
           ? worker.status
           : 'active',
       reason: worker.reason,
-      blob: finished && entry.sink ? new Blob(entry.sink.chunks) : undefined,
+      blob: finished && entry.sink ? new Blob(entry.sink.chunks()) : undefined,
     })
   }
 
@@ -138,19 +135,23 @@ export function createTransfers(deps: {
       offer,
       receiver: undefined,
       sink: undefined,
+      settled: Promise.resolve(),
     }
     entries.set(offer.id, entry)
     emit()
   }
 
-  function resumeDownload(entry: Entry, sink: Sink, offer: FileOffer): void {
+  // The old receiver may still be writing a chunk the view never counted, so wait for it and trust the sink.
+  async function resumeDownload(entry: Entry, sink: Sink, offer: FileOffer): Promise<void> {
+    await Promise.allSettled([entry.settled])
+    if (entry.view.status !== 'paused') return
     entry.receiver = new FileReceiver(sink, {
       id: offer.id,
       size: offer.size,
       sha256: fromBase64Url(offer.sha256),
-      held: entry.view.progress,
+      held: sink.held(),
     })
-    change(entry, { status: 'active' })
+    change(entry, { status: 'active', progress: sink.held() })
     void drive(entry, offer)
   }
 
@@ -183,6 +184,7 @@ export function createTransfers(deps: {
         offer: undefined,
         receiver: undefined,
         sink: undefined,
+        settled: Promise.resolve(),
       }
       entries.set(id, entry)
       start(entry, file, sha)
@@ -190,7 +192,7 @@ export function createTransfers(deps: {
     accept(id) {
       const entry = entries.get(id)
       if (!entry?.offer || entry.view.status !== 'offered') return
-      entry.sink = memorySink()
+      entry.sink = createSink()
       entry.receiver = new FileReceiver(entry.sink)
       change(entry, { status: 'active' })
       void drive(entry, entry.offer)
@@ -216,7 +218,7 @@ export function createTransfers(deps: {
         const existing = entries.get(message.id)
         if (!existing) offered(message)
         else if (existing.view.status === 'paused' && existing.sink) {
-          resumeDownload(existing, existing.sink, message)
+          void resumeDownload(existing, existing.sink, message)
         }
         return
       }
