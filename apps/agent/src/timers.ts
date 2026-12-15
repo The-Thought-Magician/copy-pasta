@@ -10,3 +10,12 @@ export const realTimers: Timers = {
     return () => clearTimeout(timer)
   },
 }
+
+export function every(timers: Timers, ms: number, fn: () => void): () => void {
+  let cancel = timers.after(ms, tick)
+  function tick(): void {
+    fn()
+    cancel = timers.after(ms, tick)
+  }
+  return () => cancel()
+}
