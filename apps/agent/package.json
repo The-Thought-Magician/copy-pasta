@@ -1,0 +1,19 @@
+{
+  "name": "@copy-pasta/agent",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "bin": { "copypasta": "./src/main.ts" },
+  "scripts": { "start": "node src/main.ts" },
+  "dependencies": {
+    "@copy-pasta/protocol": "workspace:*",
+    "@simplewebauthn/server": "14.1.0",
+    "ioredis": "6.2.0",
+    "node-pty": "1.1.0",
+    "qrcode-terminal": "0.12.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/qrcode-terminal": "0.12.2"
+  }
+}
