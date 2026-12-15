@@ -176,12 +176,43 @@ describe('unlock', () => {
     expect(rig.lines).toContain('session.end reason="too many failed unlocks" device="My Pixel"')
   })
 
-  it('does not unlock when the device was revoked during verification', async () => {
-    const { rig, phone } = await locked()
-    const pending = phone.unlock({ counter: 2 })
+  it('does not open the window when the device is revoked while the assertion is checked', async () => {
+    let reached: () => void = () => undefined
+    const arrived = new Promise<void>((resolve) => (reached = resolve))
+    let release: () => void = () => undefined
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    let verified: () => void = () => undefined
+    const checked = new Promise<void>((resolve) => (verified = resolve))
+    const rig = await makeRig({
+      wrapVerifier: (real) => ({
+        ...real,
+        authenticate: async (input) => {
+          reached()
+          await gate
+          const counter = await real.authenticate(input)
+          verified()
+          return counter
+        },
+      }),
+    })
+    const phone = await rig.addDevice()
+    await phone.handshake()
+    const { unlockChallenge } = await import('@copy-pasta/protocol')
+    const challenge = toBase64Url(await unlockChallenge(phone.transcript ?? new Uint8Array()))
+    await phone.sendMessage({
+      t: 'unlock',
+      assertion: await phone.passkey.assert(challenge, { counter: 2 }),
+    })
+    await arrived
     await rig.agent.revoke(phone.device.id)
-    await pending.catch(() => undefined)
-    expect(rig.agent.devices()).toEqual([])
+    await rig.devices.add(phone.device)
+    release()
+    await checked
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    expect(rig.devices.get(phone.device.id)?.counter).toBe(0)
+    expect(rig.agent.devices()[0]?.unlocked).toBe(false)
+    const again = phone.another()
+    expect(await again.handshake()).toMatchObject({ t: 'state', unlocked: false })
   })
 
   it('logs a failed unlock with the device name and nothing secret', async () => {

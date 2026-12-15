@@ -22,7 +22,7 @@ import { createInbox, type Inbox } from '../src/inbox.ts'
 import { makeLogger } from '../src/log.ts'
 import { openSource } from '../src/outbox.ts'
 import { type Device, type DeviceStore, openDevices } from '../src/store.ts'
-import { webauthn } from '../src/webauthn.ts'
+import { type Verifier, webauthn } from '../src/webauthn.ts'
 import { FakeTerminals, FakeTimers } from './fakes.ts'
 import { type CeremonyOptions, makePasskey, type Passkey } from './passkey.ts'
 import { scratchDir } from './scratch.ts'
@@ -62,7 +62,11 @@ export class FakePower {
 export type Rig = Awaited<ReturnType<typeof makeRig>>
 
 export async function makeRig(
-  options: { maxConnections?: number; wrapInbox?: (inbox: Inbox) => Inbox } = {},
+  options: {
+    maxConnections?: number
+    wrapInbox?: (inbox: Inbox) => Inbox
+    wrapVerifier?: (verifier: Verifier) => Verifier
+  } = {},
 ) {
   const dir = await scratchDir()
   const downloads = await scratchDir()
@@ -91,7 +95,7 @@ export async function makeRig(
     power,
     inbox,
     openSource,
-    verifier: webauthn,
+    verifier: (options.wrapVerifier ?? ((plain: Verifier) => plain))(webauthn),
     timers,
     log,
     publish: async (conn, message) => {
