@@ -1,10 +1,10 @@
 import { spawn } from 'node:child_process'
 
 export type RunOptions = {
-  input?: string
-  cwd?: string
-  env?: NodeJS.ProcessEnv
-  timeoutMs?: number
+  input?: string | undefined
+  cwd?: string | undefined
+  env?: NodeJS.ProcessEnv | undefined
+  timeoutMs?: number | undefined
 }
 export type RunResult = { code: number; stdout: string; stderr: string }
 export type Run = (
