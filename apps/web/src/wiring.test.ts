@@ -1,0 +1,217 @@
+import { generateIdentity } from '@copy-pasta/protocol'
+import { IDBFactory } from 'fake-indexeddb'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { openStore } from './storage.ts'
+import { buildAppProps, deviceName, schedule } from './wiring.ts'
+
+class FakeSocket {
+  static instances: FakeSocket[] = []
+  url: string
+  protocols: string[]
+  binaryType = ''
+  readyState = 0
+  constructor(url: string, protocols: string[]) {
+    this.url = url
+    this.protocols = protocols
+    FakeSocket.instances.push(this)
+  }
+  close() {}
+  send() {}
+}
+
+function env(
+  options: { url?: string; agent?: string; standalone?: boolean; clipboard?: boolean } = {},
+) {
+  const win = Object.create(window) as Window & typeof globalThis
+  const location = new URL(options.url ?? 'https://paste.example.com/')
+  Object.defineProperty(win, 'location', { value: location })
+  const replaceState = vi.fn()
+  Object.defineProperty(win, 'history', { value: { replaceState } })
+  Object.defineProperty(win, 'navigator', {
+    value: {
+      userAgent: options.agent ?? 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0)',
+      standalone: options.standalone ?? true,
+      mediaDevices: undefined,
+      storage: undefined,
+      clipboard: options.clipboard === false ? undefined : { readText: async () => 'clip', writeText: vi.fn(async () => {}) },
+      share: vi.fn(async () => {}),
+    },
+  })
+  Object.defineProperty(win, 'matchMedia', { value: () => ({ matches: false }) })
+  const indexedDB = new IDBFactory()
+  return { win, indexedDB, replaceState, env: { window: win, indexedDB, WebSocket: FakeSocket as unknown as typeof WebSocket } }
+}
+
+afterEach(() => {
+  FakeSocket.instances = []
+  vi.restoreAllMocks()
+})
+
+describe('buildAppProps', () => {
+  it('reads the platform, the install state and removes the pairing fragment at once', async () => {
+    const e = env({ url: 'https://paste.example.com/#pair=abc' })
+    Object.defineProperty(e.win.location, 'hash', { value: '#pair=abc', configurable: true })
+    const props = await buildAppProps(e.env)
+    expect(props.initialCode).toBe('abc')
+    expect(e.replaceState).toHaveBeenCalled()
+    expect(props.platform).toBe('ios')
+    expect(props.standalone).toBe(true)
+    expect(props.credentials).toBeUndefined()
+  })
+
+  it('has no pairing code and is not standalone in a plain tab', async () => {
+    const e = env({ standalone: false, agent: 'Mozilla/5.0 (X11; Linux)' })
+    const props = await buildAppProps(e.env)
+    expect(props.initialCode).toBeUndefined()
+    expect(props.standalone).toBe(false)
+    expect(props.platform).toBe('other')
+  })
+
+  it('asks the browser to keep its storage', async () => {
+    const e = env()
+    const persist = vi.fn(async () => true)
+    Object.defineProperty(e.win.navigator, 'storage', {
+      value: { persisted: async () => false, persist },
+    })
+    await buildAppProps(e.env)
+    expect(persist).toHaveBeenCalledOnce()
+  })
+
+  it('loads stored credentials and builds a session on demand', async () => {
+    const e = env()
+    const identity = await generateIdentity()
+    await openStore(e.indexedDB).save({
+      deviceId: 'dev1',
+      deviceKey: identity.privateKey,
+      devicePublicKey: identity.publicKey,
+      agentKey: identity.publicKey,
+      credentialId: 'c',
+      token: 'tok',
+    })
+    const props = await buildAppProps(e.env)
+    expect(props.credentials?.deviceId).toBe('dev1')
+    const services = props.startSession(props.credentials as NonNullable<typeof props.credentials>)
+    services.conn.start()
+    await vi.waitFor(() => expect(FakeSocket.instances).toHaveLength(1))
+    expect(FakeSocket.instances[0]?.url).toBe('wss://paste.example.com/api/ws')
+    expect(FakeSocket.instances[0]?.protocols).toEqual(['cp.v1', 'tok'])
+    services.conn.stop()
+    expect(await services.clipboard.readText()).toBe('clip')
+    await services.clipboard.writeText('x')
+    expect(typeof services.createTerminal).toBe('function')
+    expect(services.viewport.height()).toBeGreaterThan(0)
+    expect(services.transfers.getSnapshot()).toEqual([])
+    const cancel = services.schedule(() => {}, 1000)
+    cancel()
+  })
+
+  it('uses ws for a page served over plain http', async () => {
+    const e = env({ url: 'http://localhost:5173/' })
+    const props = await buildAppProps(e.env)
+    const identity = await generateIdentity()
+    const services = props.startSession({
+      deviceId: 'd',
+      deviceKey: identity.privateKey,
+      devicePublicKey: identity.publicKey,
+      agentKey: identity.publicKey,
+      credentialId: 'c',
+      token: 'tok',
+    })
+    services.conn.start()
+    await vi.waitFor(() => expect(FakeSocket.instances).toHaveLength(1))
+    expect(FakeSocket.instances[0]?.url).toBe('ws://localhost:5173/api/ws')
+    services.conn.stop()
+  })
+
+  it('cannot paste or copy when the browser has no clipboard', async () => {
+    const e = env({ clipboard: false })
+    const props = await buildAppProps(e.env)
+    const identity = await generateIdentity()
+    const services = props.startSession({
+      deviceId: 'd',
+      deviceKey: identity.privateKey,
+      devicePublicKey: identity.publicKey,
+      agentKey: identity.publicKey,
+      credentialId: 'c',
+      token: 'tok',
+    })
+    await expect(services.clipboard.readText()).rejects.toThrow()
+    await expect(services.clipboard.writeText('x')).rejects.toThrow()
+  })
+
+  it('forgets everything it stored', async () => {
+    const e = env()
+    const identity = await generateIdentity()
+    const store = openStore(e.indexedDB)
+    await store.save({
+      deviceId: 'dev1',
+      deviceKey: identity.privateKey,
+      devicePublicKey: identity.publicKey,
+      agentKey: identity.publicKey,
+      credentialId: 'c',
+      token: 'tok',
+    })
+    const props = await buildAppProps(e.env)
+    await props.forget()
+    expect(await store.load()).toBeUndefined()
+    expect(await props.loadCredentials()).toBeUndefined()
+  })
+
+  it('pairs through the real flow and reports a bad code', async () => {
+    const e = env()
+    const props = await buildAppProps(e.env)
+    expect(await props.pair('not a code', () => {}).done).toEqual({ ok: false, reason: 'invalid' })
+  })
+
+  it('opens the camera through the browser', async () => {
+    const e = env()
+    const props = await buildAppProps(e.env)
+    await expect(props.camera.open()).rejects.toMatchObject({ kind: 'unavailable' })
+  })
+
+  it('saves a received file through a link when sharing is not offered', async () => {
+    const e = env()
+    const props = await buildAppProps(e.env)
+    const identity = await generateIdentity()
+    const services = props.startSession({
+      deviceId: 'd',
+      deviceKey: identity.privateKey,
+      devicePublicKey: identity.publicKey,
+      agentKey: identity.publicKey,
+      credentialId: 'c',
+      token: 'tok',
+    })
+    const createObjectURL = vi.fn(() => 'blob:x')
+    Object.defineProperty(e.win, 'URL', { value: { createObjectURL, revokeObjectURL: vi.fn() } })
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    await services.save(new Blob(['x']), 'a.txt')
+    expect(createObjectURL).toHaveBeenCalled()
+    expect(click).toHaveBeenCalled()
+  })
+})
+
+describe('deviceName', () => {
+  it.each([
+    ['ios', 'iPhone'],
+    ['android', 'Android phone'],
+    ['other', 'Phone'],
+  ] as const)('names a %s device %s', (platform, name) => {
+    expect(deviceName(platform)).toBe(name)
+  })
+})
+
+describe('schedule', () => {
+  it('runs the task later and can be cancelled', () => {
+    vi.useFakeTimers()
+    const task = vi.fn()
+    const cancel = schedule(task, 100)
+    const cancelled = vi.fn()
+    schedule(cancelled, 100)()
+    vi.advanceTimersByTime(100)
+    expect(task).toHaveBeenCalledOnce()
+    expect(cancelled).not.toHaveBeenCalled()
+    cancel()
+    vi.useRealTimers()
+  })
+})
+
