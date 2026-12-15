@@ -1,0 +1,404 @@
+import {
+  type AgentHandshake,
+  type AgentMessage,
+  answerHello,
+  type Channel,
+  decodeFrame,
+  decodeMessage,
+  encodeControlFrame,
+  encodeMessage,
+  type FileChunk,
+  fromBase64Url,
+  type Identity,
+  MAX_PLAINTEXT,
+  MAX_TEXT,
+  type PhoneMessage,
+  ProtocolError,
+  parseHello,
+  signToken,
+  type ToConn,
+  toBase64Url,
+  toHex,
+  unlockChallenge,
+} from '@copy-pasta/protocol'
+import type { Clipboard } from './clipboard.ts'
+import type { Inbox } from './inbox.ts'
+import { errorCode, type Logger } from './log.ts'
+import type { openSource } from './outbox.ts'
+import { type Pairing, TOKEN_TTL_MS } from './pairing.ts'
+import type { Power } from './power.ts'
+import type { Device, DeviceStore } from './store.ts'
+import { createTermControl } from './termctl.ts'
+import type { Terminals } from './terminals.ts'
+import type { Timers } from './timers.ts'
+import { createTransfers, type Held, type SendJob } from './transfers.ts'
+import type { Verifier } from './webauthn.ts'
+import type { Windows } from './window.ts'
+
+export const HANDSHAKE_MS = 15_000
+const MAX_QUEUED_FRAMES = 256
+const MAX_QUEUED_BYTES = 5 * 1024 * 1024
+const MAX_UNLOCK_FAILURES = 5
+export function fitsMessage(text: string): boolean {
+  return (
+    Buffer.byteLength(text) <= MAX_TEXT &&
+    Buffer.byteLength(JSON.stringify(text)) <= MAX_PLAINTEXT - 256
+  )
+}
+
+const GUARDED = new Set(['term.output', 'term.opened', 'clip.value', 'file.offer', 'file.chunk'])
+const PASSIVE = new Set(['file.ack', 'file.chunk', 'file.done', 'file.cancel'])
+
+export type Live = {
+  key: string
+  device: Device
+  end(reason: string): void
+  announce(): Promise<void>
+  windowEnded(): void
+  isUnlocked(): boolean
+  unlockedAt(): number
+  sendText(text: string, secret: boolean): Promise<void>
+  sendFile(path: string): Promise<SendJob>
+  adopt(held: Held): Promise<boolean>
+}
+
+export type SessionCtx = {
+  identity: Identity
+  config: { origin: string; relaySecret: string }
+  rpId: string
+  host: string
+  devices: DeviceStore
+  windows: Windows
+  terminals: Terminals
+  clipboard: Clipboard
+  power: Power
+  inbox: Inbox
+  openSource: typeof openSource
+  pairing: Pairing
+  verifier: Verifier
+  timers: Timers
+  log: Logger
+  publish(conn: Uint8Array, message: ToConn): Promise<void>
+  ready(live: Live): void
+  unlocked(live: Live): void
+  keep(deviceId: string, held: Held[]): void
+  ended(key: string): void
+}
+
+export type Target = { kind: 'device'; device: Device } | { kind: 'pair'; id: string }
+
+export type Session = {
+  push(frame: Uint8Array): void
+  end(reason: string, tellRelay?: boolean): void
+}
+
+export function createSession(ctx: SessionCtx, conn: Uint8Array, target: Target): Session {
+  const { log, timers } = ctx
+  const key = toHex(conn)
+  const who = target.kind === 'device' ? { device: target.device.name } : {}
+  const queue: Uint8Array[] = []
+  let queuedBytes = 0
+  let draining = false
+  let closed = false
+  let cleanup: () => void = () => undefined
+  const cancelTimer = timers.after(HANDSHAKE_MS, () => end('handshake timeout'))
+  let onFrame: (frame: Uint8Array) => Promise<void> =
+    target.kind === 'device'
+      ? (frame) => onHello(target.device, frame)
+      : (frame) => onPair(target.id, frame)
+
+  const publishControl = (value: object) =>
+    ctx.publish(conn, { event: 'data', data: encodeControlFrame(value) })
+
+  function end(reason: string, tellRelay = true): void {
+    if (closed) return
+    closed = true
+    cancelTimer()
+    queue.length = 0
+    queuedBytes = 0
+    cleanup()
+    ctx.ended(key)
+    if (tellRelay) ctx.publish(conn, { event: 'close' }).catch(() => undefined)
+    log('session.end', { reason, ...who })
+  }
+
+  async function controlValue(frame: Uint8Array): Promise<unknown> {
+    const parsed = decodeFrame(frame)
+    if (parsed.kind !== 0) throw new ProtocolError('unexpected frame')
+    return parsed.value
+  }
+
+  async function onPair(id: string, frame: Uint8Array): Promise<void> {
+    const value = await controlValue(frame)
+    cancelTimer()
+    const reply = await ctx.pairing.request(id, value, () => !closed)
+    if (!reply) throw new ProtocolError('invalid pairing request')
+    await publishControl(reply)
+    end('paired')
+  }
+
+  async function onHello(device: Device, frame: Uint8Array): Promise<void> {
+    const value = await controlValue(frame)
+    const hello = parseHello(value)
+    if (hello.deviceId !== device.id) throw new ProtocolError('wrong device')
+    const handshake = await answerHello(ctx.identity, fromBase64Url(device.deviceKey), value)
+    onFrame = (next) => onFinish(device, handshake, next)
+    await publishControl(handshake.welcome)
+  }
+
+  async function onFinish(
+    device: Device,
+    handshake: AgentHandshake,
+    frame: Uint8Array,
+  ): Promise<void> {
+    const value = await controlValue(frame)
+    const done = await handshake.finish(value)
+    if (!ctx.devices.get(device.id)) throw new ProtocolError('device revoked')
+    cancelTimer()
+    const live = becomeReady(device, done.channel, done.transcript)
+    onFrame = live.onFrame
+    cleanup = live.cleanup
+    ctx.ready(live.handle)
+    log('session.ready', who)
+    await live.handle.announce()
+    if (live.handle.isUnlocked()) ctx.unlocked(live.handle)
+  }
+
+  function becomeReady(device: Device, channel: Channel, transcript: Uint8Array) {
+    let current = device
+    let unlockedAt = 0
+    let failures = 0
+    let tail: Promise<unknown> = Promise.resolve()
+
+    function post(message: AgentMessage | FileChunk): Promise<void> {
+      if (closed) return Promise.resolve()
+      if (GUARDED.has(message.t) && !ctx.windows.isOpen(current.id)) return Promise.resolve()
+      const sealed = tail.then(async () => ({
+        published: ctx.publish(conn, {
+          event: 'data',
+          data: await channel.seal(encodeMessage(message)),
+        }),
+      }))
+      tail = sealed.then(
+        () => undefined,
+        () => undefined,
+      )
+      return sealed
+        .then(({ published }) => published)
+        .catch((error: unknown) => {
+          log('session.send_failed', { code: errorCode(error) })
+          end('send failed')
+        })
+    }
+
+    const control = createTermControl({
+      terminals: ctx.terminals,
+      allowed: () => !closed && ctx.windows.isOpen(current.id),
+      post,
+    })
+    const transfers = createTransfers({
+      inbox: ctx.inbox,
+      openSource: ctx.openSource,
+      post,
+      log,
+    })
+
+    async function announce(): Promise<void> {
+      if (!ctx.windows.isOpen(current.id)) {
+        await post({ t: 'state', unlocked: false, host: ctx.host, terms: [] })
+        return
+      }
+      const token = await signToken(ctx.config.relaySecret, {
+        sub: `device:${current.id}`,
+        exp: timers.now() + TOKEN_TTL_MS,
+      })
+      await post({
+        t: 'state',
+        unlocked: true,
+        host: ctx.host,
+        terms: ctx.terminals.list(),
+        token,
+      })
+    }
+
+    async function unlock(message: Extract<PhoneMessage, { t: 'unlock' }>): Promise<void> {
+      const challenge = toBase64Url(await unlockChallenge(transcript))
+      const counter = await ctx.verifier.authenticate({
+        response: message.assertion,
+        challenge,
+        origin: ctx.config.origin,
+        rpId: ctx.rpId,
+        credential: {
+          id: current.credentialId,
+          publicKey: fromBase64Url(current.credentialPublicKey),
+          counter: current.counter,
+        },
+      })
+      if (closed || !ctx.devices.get(current.id)) return
+      if (counter === undefined) {
+        failures += 1
+        log('unlock.failed', who)
+        await post({ t: 'error', code: 'unlock_failed', message: 'unlock was refused' })
+        if (failures >= MAX_UNLOCK_FAILURES) end('too many failed unlocks')
+        return
+      }
+      await ctx.devices.setCounter(current.id, counter)
+      current = { ...current, counter }
+      failures = 0
+      ctx.windows.unlock(current.id)
+      unlockedAt = timers.now()
+      log('unlock.ok', who)
+      await announce()
+      ctx.unlocked(handle)
+    }
+
+    async function route(
+      message: Exclude<PhoneMessage, { t: 'unlock' }> | FileChunk,
+    ): Promise<void> {
+      switch (message.t) {
+        case 'lock':
+          ctx.windows.lock(current.id)
+          return
+        case 'clip.set':
+          try {
+            await ctx.clipboard.set(message.text, message.secret)
+          } catch (error) {
+            log('clip.failed', { code: errorCode(error) })
+            return post({
+              t: 'error',
+              code: 'clipboard',
+              message: 'could not write the clipboard',
+              re: message.re,
+            })
+          }
+          return post({ t: 'ok', re: message.re })
+        case 'clip.get': {
+          let value: { text: string; secret: boolean }
+          try {
+            value = await ctx.clipboard.get()
+          } catch (error) {
+            log('clip.failed', { code: errorCode(error) })
+            return post({
+              t: 'error',
+              code: 'clipboard',
+              message: 'could not read the clipboard',
+              re: message.re,
+            })
+          }
+          if (!fitsMessage(value.text)) {
+            return post({
+              t: 'error',
+              code: 'too_large',
+              message: 'the clipboard is larger than 64 KiB',
+              re: message.re,
+            })
+          }
+          return post({ t: 'clip.value', text: value.text, secret: value.secret, re: message.re })
+        }
+        case 'power': {
+          log('power.requested', { action: message.action, ...who })
+          await post({ t: 'ok', re: message.re })
+          ctx.power.perform(message.action).catch((error: unknown) => {
+            log('power.failed', { action: message.action, code: errorCode(error) })
+          })
+          return
+        }
+        case 'term.open':
+        case 'term.attach':
+        case 'term.input':
+        case 'term.resize':
+        case 'term.detach':
+        case 'term.kill':
+          return control.handle(message)
+        case 'file.offer':
+        case 'file.ack':
+        case 'file.done':
+        case 'file.cancel':
+        case 'file.chunk':
+          return transfers.handle(message)
+      }
+    }
+
+    async function dispatch(message: PhoneMessage | FileChunk): Promise<void> {
+      if (message.t === 'unlock') return unlock(message)
+      const re = 're' in message ? { re: message.re } : {}
+      if (!ctx.windows.isOpen(current.id)) {
+        return post({ t: 'error', code: 'locked', message: 'unlock first', ...re })
+      }
+      if (!PASSIVE.has(message.t)) ctx.windows.touch(current.id)
+      try {
+        await route(message)
+      } catch (error) {
+        log('session.handler_failed', { code: errorCode(error) })
+        await post({ t: 'error', code: 'internal', message: 'internal error', ...re })
+      }
+    }
+
+    function holdTransfers(): void {
+      transfers
+        .end()
+        .then((held) => ctx.keep(current.id, held))
+        .catch((error: unknown) => log('session.cleanup_failed', { code: errorCode(error) }))
+    }
+
+    const handle: Live = {
+      key,
+      device,
+      end: (reason) => end(reason),
+      announce,
+      windowEnded() {
+        control.detachAll()
+        holdTransfers()
+        announce()
+      },
+      isUnlocked: () => ctx.windows.isOpen(current.id),
+      unlockedAt: () => unlockedAt,
+      sendText: (text, secret) => post({ t: 'clip.value', text, secret }),
+      sendFile: (path) => transfers.send(path),
+      async adopt(held) {
+        if (closed) return false
+        await transfers.adopt(held)
+        return true
+      },
+    }
+
+    return {
+      handle,
+      onFrame: async (frame: Uint8Array) => {
+        const plain = await channel.open(frame)
+        await dispatch(decodeMessage(plain, 'phone'))
+      },
+      cleanup() {
+        control.detachAll()
+        holdTransfers()
+      },
+    }
+  }
+
+  async function drain(): Promise<void> {
+    draining = true
+    for (let frame = queue.shift(); frame && !closed; frame = queue.shift()) {
+      queuedBytes -= frame.length
+      try {
+        await onFrame(frame)
+      } catch (error) {
+        log('session.error', { code: errorCode(error) })
+        end('error')
+      }
+    }
+    draining = false
+  }
+
+  return {
+    push(frame) {
+      if (queue.length >= MAX_QUEUED_FRAMES || queuedBytes + frame.length > MAX_QUEUED_BYTES) {
+        end('flood')
+        return
+      }
+      queue.push(frame)
+      queuedBytes += frame.length
+      if (!draining) drain()
+    },
+    end,
+  }
+}

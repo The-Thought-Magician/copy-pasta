@@ -1,0 +1,313 @@
+import { z } from 'zod'
+import { POWERSHELL } from './clipboard.ts'
+import { errorCode, type Logger } from './log.ts'
+import type { Run } from './run.ts'
+import type { Timers } from './timers.ts'
+
+export type Shell = 'zsh' | 'powershell'
+
+export const MAX_TERMINALS = 8
+export const OUTPUT_BUDGET = 48 * 1024
+const BATCH_MS = 30
+const HIGH_WATER = 512 * 1024
+const LOW_WATER = 128 * 1024
+
+export type PtyLike = {
+  onData(listener: (data: string) => void): unknown
+  onExit(listener: () => void): unknown
+  write(data: string): void
+  resize(cols: number, rows: number): void
+  kill(): void
+  pause(): void
+  resume(): void
+}
+
+export type SpawnPty = (
+  file: string,
+  args: string[],
+  options: {
+    name: string
+    cols: number
+    rows: number
+    cwd: string
+    env: Record<string, string>
+  },
+) => PtyLike
+
+export type TermSink = {
+  output(id: string, data: string): Promise<void>
+  closed(id: string, gone: boolean): void
+}
+
+export type Attachment = {
+  write(data: string): void
+  resize(cols: number, rows: number): void
+  detach(): void
+}
+
+export type ShellCommand = { argv: string[]; cwd: string }
+
+export class TermError extends Error {
+  code: 'too_many' | 'unknown' | 'failed'
+
+  constructor(code: 'too_many' | 'unknown' | 'failed', message: string) {
+    super(message)
+    this.name = 'TermError'
+    this.code = code
+  }
+}
+
+export type Terminals = {
+  load(): Promise<void>
+  list(): { id: string; shell: Shell }[]
+  open(
+    shell: Shell,
+    cols: number,
+    rows: number,
+    sink: TermSink,
+  ): Promise<{ id: string; attachment: Attachment }>
+  attach(id: string, cols: number, rows: number, sink: TermSink): Promise<Attachment>
+  kill(id: string): Promise<void>
+}
+
+type TerminalDeps = {
+  run: Run
+  spawnPty: SpawnPty
+  timers: Timers
+  newId(): string
+  log: Logger
+  onChange(): void
+  confPath: string
+  home: string
+  env: NodeJS.ProcessEnv
+  socket?: string
+  commands?: Record<Shell, ShellCommand>
+}
+
+function jsonSize(character: string): number {
+  if (character.length === 2) return 4
+  const code = character.charCodeAt(0)
+  if (code < 0x20) return [8, 9, 10, 12, 13].includes(code) ? 2 : 6
+  if (code === 0x22 || code === 0x5c) return 2
+  if (code < 0x80) return 1
+  if (code < 0x800) return 2
+  return code >= 0xd800 && code <= 0xdfff ? 6 : 3
+}
+
+export function splitOutput(data: string, budget: number): string[] {
+  const pieces: string[] = []
+  let piece = ''
+  let used = 0
+  for (const character of data) {
+    const size = jsonSize(character)
+    if (piece !== '' && used + size > budget) {
+      pieces.push(piece)
+      piece = ''
+      used = 0
+    }
+    piece += character
+    used += size
+  }
+  return piece === '' ? pieces : [...pieces, piece]
+}
+
+const sessionLine = z.tuple([
+  z.string().regex(/^[A-Za-z0-9_-]{22}$/),
+  z.enum(['zsh', 'powershell']),
+])
+
+export function defaultCommands(home: string): Record<Shell, ShellCommand> {
+  return {
+    zsh: { argv: ['zsh', '-l'], cwd: home },
+    powershell: { argv: [POWERSHELL, '-NoLogo'], cwd: '/mnt/c' },
+  }
+}
+
+export function createTerminals(deps: TerminalDeps): Terminals {
+  const { run, spawnPty, timers, newId, log, onChange, confPath, home } = deps
+  const socket = deps.socket ?? 'copypasta'
+  const commands = deps.commands ?? defaultCommands(home)
+  const env = Object.fromEntries(
+    Object.entries(deps.env).filter(
+      (entry): entry is [string, string] => entry[0] !== 'TMUX' && typeof entry[1] === 'string',
+    ),
+  )
+  const known = new Map<string, Shell>()
+  let creating = 0
+
+  const tmux = (args: string[]) =>
+    run('tmux', ['-L', socket, '-f', confPath, ...args], { env, cwd: home, timeoutMs: 10_000 })
+
+  async function listSessions(): Promise<Map<string, Shell>> {
+    const result = await tmux(['list-sessions', '-F', '#{session_name}\t#{@cp_shell}'])
+    const sessions = new Map<string, Shell>()
+    if (result.code !== 0) {
+      if (
+        /no server running|No such file or directory|server exited unexpectedly/.test(result.stderr)
+      )
+        return sessions
+      throw new Error('tmux failed')
+    }
+    for (const line of result.stdout.split('\n')) {
+      const parsed = sessionLine.safeParse(line.split('\t'))
+      if (parsed.success) sessions.set(parsed.data[0], parsed.data[1])
+    }
+    return sessions
+  }
+
+  async function refresh(): Promise<void> {
+    const listed = await listSessions()
+    let changed = false
+    for (const id of known.keys()) {
+      if (!listed.has(id)) {
+        known.delete(id)
+        changed = true
+      }
+    }
+    if (changed) onChange()
+  }
+
+  function attachTo(
+    id: string,
+    shell: Shell,
+    cols: number,
+    rows: number,
+    sink: TermSink,
+  ): Attachment {
+    const pty = spawnPty('tmux', ['-L', socket, 'attach-session', '-t', `=${id}`], {
+      name: 'xterm-256color',
+      cols,
+      rows,
+      cwd: commands[shell].cwd,
+      env: { ...env, TERM: 'xterm-256color' },
+    })
+    let pending = ''
+    let cancelFlush: (() => void) | undefined
+    let outstanding = 0
+    let paused = false
+    let detached = false
+
+    function flush(): void {
+      cancelFlush?.()
+      cancelFlush = undefined
+      const text = pending
+      pending = ''
+      for (const piece of splitOutput(text, OUTPUT_BUDGET)) {
+        sink
+          .output(id, piece)
+          .catch(() => undefined)
+          .then(() => {
+            outstanding -= piece.length
+            if (paused && outstanding <= LOW_WATER) {
+              paused = false
+              pty.resume()
+            }
+          })
+      }
+    }
+
+    async function afterExit(): Promise<void> {
+      let gone = false
+      try {
+        await refresh()
+        gone = !known.has(id)
+      } catch (error) {
+        log('term.refresh_failed', { code: errorCode(error) })
+      }
+      sink.closed(id, gone)
+    }
+
+    pty.onData((data) => {
+      if (detached) return
+      pending += data
+      outstanding += data.length
+      if (outstanding > HIGH_WATER && !paused) {
+        paused = true
+        pty.pause()
+      }
+      cancelFlush ??= timers.after(BATCH_MS, flush)
+    })
+    pty.onExit(() => {
+      if (detached) return
+      detached = true
+      flush()
+      afterExit()
+    })
+
+    return {
+      write(data) {
+        if (!detached) pty.write(data)
+      },
+      resize(newCols, newRows) {
+        if (!detached) pty.resize(newCols, newRows)
+      },
+      detach() {
+        if (detached) return
+        detached = true
+        paused = false
+        cancelFlush?.()
+        pending = ''
+        pty.kill()
+      },
+    }
+  }
+
+  function shellOf(id: string): Shell {
+    const shell = known.get(id)
+    if (!shell) throw new TermError('unknown', 'unknown terminal')
+    return shell
+  }
+
+  return {
+    async load() {
+      known.clear()
+      for (const [id, shell] of await listSessions()) known.set(id, shell)
+    },
+    list: () => [...known].map(([id, shell]) => ({ id, shell })),
+    async open(shell, cols, rows, sink) {
+      if (known.size + creating >= MAX_TERMINALS) {
+        throw new TermError('too_many', 'too many terminals')
+      }
+      const id = newId()
+      const { argv, cwd } = commands[shell]
+      creating += 1
+      try {
+        const result = await tmux([
+          'new-session',
+          '-d',
+          '-s',
+          id,
+          '-x',
+          String(cols),
+          '-y',
+          String(rows),
+          '-c',
+          cwd,
+          ...argv,
+          ';',
+          'set-option',
+          '-t',
+          `=${id}:`,
+          '@cp_shell',
+          shell,
+        ])
+        if (result.code !== 0) throw new TermError('failed', 'tmux could not start the terminal')
+        known.set(id, shell)
+      } finally {
+        creating -= 1
+      }
+      onChange()
+      return { id, attachment: attachTo(id, shell, cols, rows, sink) }
+    },
+    async attach(id, cols, rows, sink) {
+      return attachTo(id, shellOf(id), cols, rows, sink)
+    },
+    async kill(id) {
+      shellOf(id)
+      const result = await tmux(['kill-session', '-t', `=${id}`])
+      if (result.code !== 0) throw new TermError('failed', 'tmux could not end the terminal')
+      known.delete(id)
+      onChange()
+    },
+  }
+}

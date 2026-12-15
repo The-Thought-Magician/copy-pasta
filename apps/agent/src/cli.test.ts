@@ -1,0 +1,186 @@
+import { describe, expect, it } from 'vitest'
+import { askYesNo, HELP, parseArgs, runCli } from './cli.ts'
+import type { ControlRequest, ControlResult } from './control.ts'
+
+describe('parseArgs', () => {
+  it.each([
+    [[], { kind: 'help' }],
+    [['--help'], { kind: 'help' }],
+    [['-h'], { kind: 'help' }],
+    [['help'], { kind: 'help' }],
+    [['serve'], { kind: 'serve' }],
+    [['pair'], { kind: 'request', request: { cmd: 'pair' } }],
+    [['devices'], { kind: 'request', request: { cmd: 'devices' } }],
+    [['status'], { kind: 'request', request: { cmd: 'status' } }],
+    [['revoke', 'abc'], { kind: 'request', request: { cmd: 'revoke', id: 'abc' } }],
+    [['send', 'a.txt'], { kind: 'send', path: 'a.txt' }],
+    [['send-text'], { kind: 'send-text', secret: false }],
+    [['send-text', '--secret'], { kind: 'send-text', secret: true }],
+  ])('reads %j', (argv, expected) => {
+    expect(parseArgs(argv)).toEqual(expected)
+  })
+
+  it.each([
+    [['bogus'], 'unknown command: bogus'],
+    [['serve', 'x'], 'serve takes no arguments'],
+    [['pair', 'x'], 'pair takes no arguments'],
+    [['devices', 'x'], 'devices takes no arguments'],
+    [['status', '-v'], 'status takes no arguments'],
+    [['revoke'], 'revoke needs one device id'],
+    [['revoke', 'a', 'b'], 'revoke needs one device id'],
+    [['send'], 'send needs one file'],
+    [['send', 'a', 'b'], 'send needs one file'],
+    [['send-text', 'hello'], 'send-text reads stdin; the only option is --secret'],
+    [['send-text', '--secret', '--secret'], 'send-text reads stdin; the only option is --secret'],
+  ])('refuses %j', (argv, message) => {
+    expect(parseArgs(argv)).toEqual({ kind: 'error', message })
+  })
+
+  it('does not take a text argument, so text never lands in the process list', () => {
+    expect(parseArgs(['send-text', 'password123']).kind).toBe('error')
+  })
+})
+
+describe('askYesNo', () => {
+  async function answer(reply: string | undefined): Promise<{ yes: boolean; shown: string }> {
+    let shown = ''
+    const yes = await askYesNo(
+      { name: 'Pixel', code: '123456' },
+      { write: (text) => (shown += text), readLine: async () => reply },
+    )
+    return { yes, shown }
+  }
+
+  it.each(['y', 'Y', 'yes', 'YES', ' y '])('accepts %j', async (reply) => {
+    expect((await answer(reply)).yes).toBe(true)
+  })
+
+  it.each(['', 'n', 'N', 'no', 'maybe', 'yy', 'yes please'])('refuses %j', async (reply) => {
+    expect((await answer(reply)).yes).toBe(false)
+  })
+
+  it('refuses at end of input', async () => {
+    expect((await answer(undefined)).yes).toBe(false)
+  })
+
+  it('shows the phone name and the check code and defaults to no', async () => {
+    const { shown } = await answer('n')
+    expect(shown).toContain('Pixel')
+    expect(shown).toContain('123456')
+    expect(shown).toContain('[y/N]')
+  })
+})
+
+type Setup = {
+  stdin?: string
+  result?: ControlResult
+  failure?: unknown
+  answer?: boolean
+}
+
+function rig(setup: Setup = {}) {
+  const out: string[] = []
+  const err: string[] = []
+  const requests: ControlRequest[] = []
+  let served = 0
+  const env = {
+    out: (text: string) => out.push(text),
+    err: (text: string) => err.push(text),
+    cwd: '/home/me/work',
+    readStdin: async () => setup.stdin ?? '',
+    call: async (
+      request: ControlRequest,
+      io: { out(text: string): void; ask(info: { name: string; code: string }): Promise<boolean> },
+    ) => {
+      requests.push(request)
+      if (setup.failure) throw setup.failure
+      io.out('from the agent')
+      if (request.cmd === 'pair') io.out(`asked: ${await io.ask({ name: 'P', code: '1' })}`)
+      return setup.result ?? { ok: true }
+    },
+    ask: async () => setup.answer ?? false,
+    serve: async () => {
+      served += 1
+    },
+  }
+  return { env, out, err, requests, served: () => served }
+}
+
+describe('runCli', () => {
+  it('prints help and exits 0 without contacting the agent', async () => {
+    const r = rig()
+    expect(await runCli([], r.env)).toBe(0)
+    expect(r.out.join('\n')).toBe(HELP)
+    expect(r.requests).toEqual([])
+    expect(r.served()).toBe(0)
+  })
+
+  it('prints usage on stderr and exits 2 for a bad command', async () => {
+    const r = rig()
+    expect(await runCli(['bogus'], r.env)).toBe(2)
+    expect(r.err.join('\n')).toContain('unknown command: bogus')
+    expect(r.err.join('\n')).toContain('usage: copypasta')
+    expect(r.requests).toEqual([])
+  })
+
+  it('serves', async () => {
+    const r = rig()
+    expect(await runCli(['serve'], r.env)).toBe(0)
+    expect(r.served()).toBe(1)
+  })
+
+  it('forwards simple commands and prints the output and result text', async () => {
+    const r = rig({ result: { ok: true, text: 'revoked abc' } })
+    expect(await runCli(['revoke', 'abc'], r.env)).toBe(0)
+    expect(r.requests).toEqual([{ cmd: 'revoke', id: 'abc' }])
+    expect(r.out).toEqual(['from the agent', 'revoked abc'])
+  })
+
+  it('prints a failed result on stderr and exits 1', async () => {
+    const r = rig({ result: { ok: false, text: 'no device with id zz' } })
+    expect(await runCli(['revoke', 'zz'], r.env)).toBe(1)
+    expect(r.err).toEqual(['no device with id zz'])
+  })
+
+  it('exits 1 without text when the result has none', async () => {
+    const r = rig({ result: { ok: false } })
+    expect(await runCli(['status'], r.env)).toBe(1)
+    expect(r.err).toEqual([])
+  })
+
+  it('reports an agent that is not running', async () => {
+    const r = rig({
+      failure: new Error('the agent is not running; start it with: copypasta serve'),
+    })
+    expect(await runCli(['status'], r.env)).toBe(1)
+    expect(r.err).toEqual(['the agent is not running; start it with: copypasta serve'])
+  })
+
+  it('reports a failure that is not an Error object', async () => {
+    const r = rig({ failure: 'plain' })
+    expect(await runCli(['status'], r.env)).toBe(1)
+    expect(r.err).toEqual(['failed'])
+  })
+
+  it('resolves a relative file path against the working directory', async () => {
+    const r = rig()
+    await runCli(['send', '../a b.txt'], r.env)
+    expect(r.requests).toEqual([{ cmd: 'send-file', path: '/home/me/a b.txt' }])
+  })
+
+  it('sends stdin as text exactly, with the secret flag', async () => {
+    const text = '  pass \u{1f600} "word"\r\n\n'
+    const r = rig({ stdin: text })
+    await runCli(['send-text', '--secret'], r.env)
+    expect(r.requests).toEqual([{ cmd: 'send-text', text, secret: true }])
+    const plain = rig({ stdin: '' })
+    await runCli(['send-text'], plain.env)
+    expect(plain.requests).toEqual([{ cmd: 'send-text', text: '', secret: false }])
+  })
+
+  it.each([true, false])('asks the owner during pairing and passes %s on', async (yes) => {
+    const r = rig({ answer: yes })
+    await runCli(['pair'], r.env)
+    expect(r.out).toContain(`asked: ${yes}`)
+  })
+})
