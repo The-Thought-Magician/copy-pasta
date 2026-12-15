@@ -1,1 +1,78 @@
-export {}
+export type { ToAgent, ToConn } from './bus.ts'
+export {
+  AGENT_CHANNEL,
+  connChannel,
+  decodeToAgent,
+  decodeToConn,
+  encodeToAgent,
+  encodeToConn,
+} from './bus.ts'
+export {
+  bytesEqual,
+  fromBase64Url,
+  fromUtf8,
+  randomBytes,
+  randomId,
+  sha256,
+  toBase64Url,
+  toHex,
+  utf8,
+} from './bytes.ts'
+export type { Channel } from './channel.ts'
+export { ProtocolError } from './errors.ts'
+export type {
+  FileAck,
+  FileCancel,
+  FileDone,
+  FileMessage,
+  FileOffer,
+  FileSink,
+  FileSource,
+  ReceiverStatus,
+  ResumeState,
+  SenderStatus,
+} from './files.ts'
+export { FileReceiver, FileSender } from './files.ts'
+export type { Frame } from './frame.ts'
+export { decodeFrame, encodeControlFrame } from './frame.ts'
+export type {
+  AgentHandshake,
+  FinishMessage,
+  HelloMessage,
+  PhoneHandshake,
+  WelcomeMessage,
+} from './handshake.ts'
+export { answerHello, parseHello, startPhone, unlockChallenge } from './handshake.ts'
+export type { Identity, IdentityJwk } from './keys.ts'
+export { exportIdentity, generateIdentity, importIdentity } from './keys.ts'
+export {
+  CHUNK_SIZE,
+  MAX_FILE_SIZE,
+  MAX_FRAME,
+  MAX_PLAINTEXT,
+  MAX_TEXT,
+  WINDOW,
+} from './limits.ts'
+export type { FileChunk } from './messages.ts'
+export { AgentMessage, decodeMessage, encodeMessage, PhoneMessage } from './messages.ts'
+export type {
+  AgentPairing,
+  Offer,
+  PairedMessage,
+  PairMessage,
+  PairReply,
+  PairRequest,
+  PhonePairing,
+} from './pairing.ts'
+export {
+  agentPairing,
+  encodeOffer,
+  pairChallenge,
+  pairCode,
+  parseOffer,
+  phonePairing,
+} from './pairing.ts'
+export type { TokenClaims } from './token.ts'
+export { signToken, verifyToken } from './token.ts'
+export type { Assertion, Registration } from './webauthn.ts'
+export { assertionSchema, registrationSchema } from './webauthn.ts'
