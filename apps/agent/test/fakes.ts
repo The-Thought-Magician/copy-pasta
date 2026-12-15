@@ -1,4 +1,6 @@
 import { EventEmitter } from 'node:events'
+import type { Run, RunOptions, RunResult } from '../src/run.ts'
+import type { PtyLike, SpawnPty } from '../src/terminals.ts'
 
 export class FakeRedis extends EventEmitter {
   subscribed: string[] = []
@@ -63,8 +65,6 @@ export class FakeTimers {
   }
 }
 
-import type { Run, RunOptions, RunResult } from '../src/run.ts'
-
 export type RunCall = { file: string; args: readonly string[]; options: RunOptions }
 
 export class FakeRun {
@@ -77,5 +77,61 @@ export class FakeRun {
     const next = this.results.shift() ?? this.fallback
     if (next instanceof Error) throw next
     return next
+  }
+}
+
+export class FakePty implements PtyLike {
+  written: string[] = []
+  resizes: [number, number][] = []
+  kills = 0
+  pauses = 0
+  resumes = 0
+  #data: ((data: string) => void)[] = []
+  #exit: (() => void)[] = []
+
+  onData(listener: (data: string) => void): void {
+    this.#data.push(listener)
+  }
+
+  onExit(listener: () => void): void {
+    this.#exit.push(listener)
+  }
+
+  write(data: string): void {
+    this.written.push(data)
+  }
+
+  resize(cols: number, rows: number): void {
+    this.resizes.push([cols, rows])
+  }
+
+  kill(): void {
+    this.kills += 1
+  }
+
+  pause(): void {
+    this.pauses += 1
+  }
+
+  resume(): void {
+    this.resumes += 1
+  }
+
+  emitData(data: string): void {
+    for (const listener of this.#data) listener(data)
+  }
+
+  emitExit(): void {
+    for (const listener of this.#exit) listener()
+  }
+}
+
+export class FakeSpawn {
+  spawned: { file: string; args: string[]; options: Parameters<SpawnPty>[2]; pty: FakePty }[] = []
+
+  spawn: SpawnPty = (file, args, options) => {
+    const pty = new FakePty()
+    this.spawned.push({ file, args, options, pty })
+    return pty
   }
 }
