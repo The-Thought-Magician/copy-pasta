@@ -79,11 +79,13 @@ describe('sending', () => {
     await expect(s.transfers.sendFile(edge as unknown as File)).rejects.toThrow('stop')
   })
 
-  it('does not list a file it could not read', async () => {
+  it('shows a file it could not read as failed, and moves on to the next', async () => {
     const s = setup()
     const broken = { name: 'x', size: 3, arrayBuffer: () => Promise.reject(new Error('read')) }
-    await expect(s.transfers.sendFile(broken as unknown as File)).rejects.toThrow('read')
-    expect(s.transfers.getSnapshot()).toEqual([])
+    await s.transfers.sendFile(broken as unknown as File)
+    expect(s.first()).toMatchObject({ name: 'x', status: 'failed', reason: 'io' })
+    await s.transfers.sendFile(fileOf(3, 'next').file)
+    await until(() => s.transfers.getSnapshot()[1]?.status === 'done')
   })
 
   it('cancels and tells the laptop, ignoring late acknowledgements', async () => {
@@ -213,6 +215,103 @@ describe('sending', () => {
     s.transfers.cancel('unknown')
     s.transfers.pause()
     expect(listener.mock.calls).toHaveLength(calls)
+  })
+})
+
+describe('the upload queue', () => {
+  // Acknowledgements are ignored, so a started upload stays active until the test ends it.
+  function stalled() {
+    const s = setup()
+    s.agent.stallAfter = 0
+    const files = ['a', 'b', 'c', 'd'].map((name) => {
+      const { file } = fileOf(10, name)
+      return { file, hashed: vi.spyOn(file, 'arrayBuffer') }
+    })
+    const status = () => s.transfers.getSnapshot().map((item) => item.status)
+    return { s, files, status }
+  }
+
+  it('sends two at a time and keeps the rest waiting without reading them', async () => {
+    const { s, files, status } = stalled()
+    for (const { file } of files) await s.transfers.sendFile(file)
+    expect(status()).toEqual(['active', 'active', 'waiting', 'waiting'])
+    expect(files.map((f) => f.hashed.mock.calls.length)).toEqual([1, 1, 0, 0])
+    expect(s.sent.filter((m) => m.t === 'file.offer')).toHaveLength(2)
+  })
+
+  it('starts the next file by itself when one ends, in the order picked', async () => {
+    const { s, files, status } = stalled()
+    for (const { file } of files) await s.transfers.sendFile(file)
+    const first = s.transfers.getSnapshot()[0]?.id ?? ''
+    s.transfers.handle({ t: 'file.cancel', id: first, reason: 'busy' })
+    await until(() => status()[2] === 'active')
+    expect(status()).toEqual(['cancelled', 'active', 'active', 'waiting'])
+    expect(files.map((f) => f.hashed.mock.calls.length)).toEqual([1, 1, 1, 0])
+  })
+
+  it('frees the place when the user cancels an upload that is running', async () => {
+    const { s, status } = stalled()
+    for (const name of ['a', 'b', 'c']) await s.transfers.sendFile(fileOf(10, name).file)
+    s.transfers.cancel(s.transfers.getSnapshot()[1]?.id ?? '')
+    await until(() => status()[2] === 'active')
+  })
+
+  it('cancels a waiting file without telling the laptop or ever reading it', async () => {
+    const { s, files, status } = stalled()
+    for (const { file } of files) await s.transfers.sendFile(file)
+    const sentBefore = s.sent.length
+    s.transfers.cancel(s.transfers.getSnapshot()[2]?.id ?? '')
+    expect(status()[2]).toBe('cancelled')
+    expect(s.sent).toHaveLength(sentBefore)
+    s.transfers.handle({
+      t: 'file.cancel',
+      id: s.transfers.getSnapshot()[0]?.id ?? '',
+      reason: 'busy',
+    })
+    await until(() => status()[3] === 'active')
+    expect(files[2]?.hashed).not.toHaveBeenCalled()
+    expect(status()).toEqual(['cancelled', 'active', 'cancelled', 'active'])
+  })
+
+  it('does not start a file that was cancelled while it was being read', async () => {
+    const s = setup()
+    s.agent.stallAfter = 0
+    let release: (bytes: ArrayBuffer) => void = () => {}
+    const slow = {
+      name: 'slow',
+      size: 3,
+      arrayBuffer: () => new Promise<ArrayBuffer>((resolve) => (release = resolve)),
+    }
+    const sending = s.transfers.sendFile(slow as unknown as File)
+    await until(() => s.first() !== undefined)
+    s.transfers.cancel(s.first()?.id ?? '')
+    release(new ArrayBuffer(3))
+    await sending
+    expect(s.first()?.status).toBe('cancelled')
+    expect(s.sent).toEqual([])
+  })
+
+  it('keeps places while disconnected, and starts the waiting file once a place is free', async () => {
+    const s = setup()
+    s.state.connected = false
+    for (const name of ['a', 'b', 'c']) await s.transfers.sendFile(fileOf(10, name).file)
+    expect(s.transfers.getSnapshot().map((item) => item.status)).toEqual([
+      'paused',
+      'paused',
+      'waiting',
+    ])
+    s.state.connected = true
+    s.transfers.resume()
+    await until(() => s.transfers.getSnapshot().every((item) => item.status === 'done'))
+  })
+
+  it('sends every file when many are picked at once', async () => {
+    const s = setup()
+    await Promise.all(
+      ['a', 'b', 'c', 'd', 'e'].map((name) => s.transfers.sendFile(fileOf(CHUNK_SIZE + 1, name).file)),
+    )
+    await until(() => s.transfers.getSnapshot().every((item) => item.status === 'done'))
+    expect(s.transfers.getSnapshot()).toHaveLength(5)
   })
 })
 
@@ -370,6 +469,56 @@ describe('receiving', () => {
     s.transfers.cancel(id)
     await new Promise((resolve) => setTimeout(resolve, 0))
     expect(s.first()?.status).toBe('cancelled')
+  })
+
+  it('declines an offer again for a download the user cancelled, and does not list it twice', async () => {
+    const s = setup()
+    s.agent.stallAfter = 1
+    const content = new Uint8Array(CHUNK_SIZE * 6)
+    const id = await s.agent.offer(content, 'big')
+    await until(() => s.first() !== undefined)
+    s.transfers.accept(id)
+    await until(() => (s.first()?.progress ?? 0) === CHUNK_SIZE * 4)
+    s.transfers.pause()
+    s.state.connected = false
+    s.transfers.cancel(id)
+    s.state.connected = true
+    const again = new FileSender({
+      id,
+      name: 'big',
+      size: content.length,
+      sha256: await sha256(content),
+      read: async (offset, length) => content.slice(offset, offset + length),
+    })
+    const before = s.sent.length
+    s.transfers.handle(again.offer())
+    expect(s.sent.slice(before)).toEqual([{ t: 'file.cancel', id, reason: 'declined' }])
+    expect(s.transfers.getSnapshot()).toHaveLength(1)
+    expect(s.first()?.status).toBe('cancelled')
+  })
+
+  it('resumes a paused download on the laptop offering it again, without asking to accept', async () => {
+    const s = setup()
+    s.agent.stallAfter = 1
+    const content = new Uint8Array(CHUNK_SIZE * 6).map((_, i) => i % 13)
+    const id = await s.agent.offer(content, 'big')
+    await until(() => s.first() !== undefined)
+    s.transfers.accept(id)
+    await until(() => (s.first()?.progress ?? 0) === CHUNK_SIZE * 4)
+    s.transfers.pause()
+    s.agent.stallAfter = Number.POSITIVE_INFINITY
+    const again = new FileSender({
+      id,
+      name: 'big',
+      size: content.length,
+      sha256: await sha256(content),
+      read: async (offset, length) => content.slice(offset, offset + length),
+    })
+    s.agent.senders.set(id, again)
+    s.transfers.handle(again.offer())
+    expect(s.first()?.status).not.toBe('offered')
+    await until(() => s.first()?.status === 'done')
+    expect(s.transfers.getSnapshot()).toHaveLength(1)
   })
 
   it('ignores a repeated offer for a transfer that is not paused', async () => {
