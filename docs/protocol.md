@@ -23,6 +23,7 @@ Frames over 300 KiB are rejected before parsing.
 The HMAC covers `copypasta token v1` and the encoded JSON.
 `sub` is `device:<id>` or `pair:<id>`; `exp` is in milliseconds.
 `verifyToken(secret, token, now)` returns the claims, or `null` when the token is malformed, altered or expired.
+`secret` is at least 32 bytes.
 It compares MACs with `crypto.subtle.verify`.
 
 ## Relay bus
@@ -34,6 +35,27 @@ The relay gives each WebSocket a random `conn` id.
 
 `encodeToAgent`, `decodeToAgent`, `encodeToConn` and `decodeToConn` do this packing.
 Decoders throw `ProtocolError` on bad input.
+
+## Relay socket
+
+The phone opens `wss://<host>/api/ws` with subprotocols `["cp.v1", <relay token>]`, and the relay answers `cp.v1`.
+Before the upgrade it returns 403 for a wrong `Origin` and 401 for a bad token.
+Each frame goes to Redis in order: one publish finishes before the next starts.
+The relay sends WebSocket pings every 25 seconds, and these never reach Redis.
+
+| Close code | Meaning | Phone does |
+|---|---|---|
+| `1012` | the function is about to reach its time limit | reconnects at once |
+| `4400` | bad or oversized frame | reconnects with backoff |
+| `4404` | no agent is listening (`PUBLISH` reached nobody) | shows the laptop as offline, retries with backoff |
+| `4410` | the agent closed the session | reconnects with backoff |
+
+The relay reads `REDIS_URL`, `RELAY_SECRET` and `APP_ORIGIN` from its environment.
+
+The agent treats everything from the bus as hostile.
+It drops a `data` message for an unknown connection and answers it with `close`.
+A connection whose `sub` is `pair:<id>` may only pair with that id, and one whose `sub` is `device:<id>` may only send a handshake for that device.
+A connection that has not finished its handshake in 15 seconds is closed.
 
 ## Pairing
 
