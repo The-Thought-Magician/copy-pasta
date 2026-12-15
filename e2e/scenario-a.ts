@@ -139,7 +139,10 @@ export async function scenarioA(chrome: Chrome): Promise<void> {
 
     await page.getByRole('button', { name: 'Unlock' }).click()
     await connected(page, host)
-    assert.ok((await phone.signCount())[0] > (unlocked[0] ?? 0), 'unlock did not use the passkey')
+    assert.ok(
+      ((await phone.signCount())[0] ?? 0) > (unlocked[0] ?? 0),
+      'unlock did not use the passkey',
+    )
     const listed = await copypasta(stack, ['devices'])
     const id = listed.out.trim().split(/\s+/)[0] ?? ''
     phone.outage.open = true

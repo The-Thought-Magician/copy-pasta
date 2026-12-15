@@ -6,6 +6,7 @@ import { stopAll } from './lib/procs.ts'
 import { repo, scratch, shortLink } from './lib/stack.ts'
 import { availableMb } from './lib/util.ts'
 import { scenarioA } from './scenario-a.ts'
+import { scenarioB } from './scenario-b.ts'
 
 const MIN_MB = 3072
 const only = process.argv[2]
@@ -40,6 +41,10 @@ async function main(): Promise<void> {
     if (!only || only === 'a') {
       console.log('run A: the real laptop program')
       await scenarioA(chrome)
+    }
+    if (!only || only === 'b') {
+      console.log('run B: the agent modules with a fake Windows')
+      await scenarioB(chrome)
     }
   } finally {
     clearInterval(sampler)

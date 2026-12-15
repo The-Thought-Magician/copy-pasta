@@ -1,0 +1,149 @@
+import { hostname } from 'node:os'
+import { join } from 'node:path'
+import { randomBytes, toBase64Url } from '@copy-pasta/protocol'
+import { Redis } from 'ioredis'
+import { createAgent } from '../apps/agent/src/agent.ts'
+import { createBus, retryDelay } from '../apps/agent/src/bus.ts'
+import { createClipboard, POWERSHELL } from '../apps/agent/src/clipboard.ts'
+import { createDownloadsFinder } from '../apps/agent/src/downloads.ts'
+import { createInbox } from '../apps/agent/src/inbox.ts'
+import { makeLogger } from '../apps/agent/src/log.ts'
+import { openSource } from '../apps/agent/src/outbox.ts'
+import { createPower } from '../apps/agent/src/power.ts'
+import type { Run } from '../apps/agent/src/run.ts'
+import { loadConfig, loadIdentity, openDevices, rpIdOf } from '../apps/agent/src/store.ts'
+import type { Terminals } from '../apps/agent/src/terminals.ts'
+import { realTimers } from '../apps/agent/src/timers.ts'
+import { webauthn } from '../apps/agent/src/webauthn.ts'
+
+// The real agent modules with Windows replaced: the clipboard lives in memory, power commands are recorded,
+// and the Downloads folder is a temporary one. Terminals are not part of this run.
+const dir = join(process.env.HOME ?? '', '.config', 'copy-pasta')
+const downloadsDir = process.env.DOWNLOADS ?? ''
+const log = makeLogger((line) => process.stderr.write(`${line}\n`))
+
+let clip = { text: '', secret: false }
+const power: { file: string; args: readonly string[]; input?: string }[] = []
+const done = { code: 0, stdout: '', stderr: '' }
+
+const run: Run = async (file, args, options) => {
+  const input = options?.input ?? ''
+  if (file === POWERSHELL) {
+    if (input.includes('shell:Downloads')) return { ...done, stdout: 'C:\\Users\\e2e\\Downloads\n' }
+    if (input.includes('ContainsText()')) {
+      const body = Buffer.from(clip.text).toString('base64')
+      return { ...done, stdout: `${clip.secret ? 1 : 0}\n${body}\n` }
+    }
+    const set = input.match(/FromBase64String\('([A-Za-z0-9+/=]*)'\)/)
+    if (set?.[1] !== undefined && input.includes('SetDataObject')) {
+      const secret = input.includes("'ExcludeClipboardContentFromMonitorProcessing'")
+      clip = { text: Buffer.from(set[1], 'base64').toString('utf8'), secret }
+      return done
+    }
+    if (input.includes('SendMessage')) {
+      power.push({ file, args, input })
+      return done
+    }
+  }
+  if (file === '/usr/bin/wslpath') return { ...done, stdout: `${downloadsDir}\n` }
+  if (file.endsWith('/shutdown.exe') || file.endsWith('/rundll32.exe')) {
+    power.push({ file, args })
+    return done
+  }
+  throw new Error(`unexpected command ${file}`)
+}
+
+const noTerminals: Terminals = {
+  load: async () => undefined,
+  list: () => [],
+  open: () => Promise.reject(new Error('no terminals in this run')),
+  attach: () => Promise.reject(new Error('no terminals in this run')),
+  kill: () => Promise.reject(new Error('no terminals in this run')),
+}
+
+const config = await loadConfig(dir)
+const devices = await openDevices(dir)
+const identity = await loadIdentity(dir)
+const send = (message: object) => process.send?.(message)
+let agent: ReturnType<typeof createAgent> | undefined
+const bus = createBus({
+  timers: realTimers,
+  createRedis: (role) =>
+    new Redis(config.redisUrl, {
+      enableOfflineQueue: role === 'sub',
+      autoResubscribe: false,
+      maxRetriesPerRequest: role === 'sub' ? null : 0,
+      retryStrategy: retryDelay,
+      connectTimeout: 10_000,
+    }),
+  log,
+  onMessage: (message) => agent?.onBus(message),
+  onDrop: () => agent?.onDrop(),
+})
+const downloads = createDownloadsFinder(run, [downloadsDir])
+const inbox = createInbox({ downloads, timers: realTimers, log })
+agent = createAgent({
+  identity,
+  config,
+  rpId: rpIdOf(config),
+  host: hostname(),
+  devices,
+  terminals: noTerminals,
+  clipboard: createClipboard(run),
+  power: createPower({ run, wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)) }),
+  inbox,
+  openSource,
+  verifier: webauthn,
+  timers: realTimers,
+  log,
+  publish: (conn, message) => bus.send(conn, message),
+  newId: () => toBase64Url(randomBytes(16)),
+  maxConnections: 16,
+})
+inbox.start()
+bus.start()
+
+type Request = { id: number; op: string; text?: string; secret?: boolean; path?: string }
+
+async function handle(request: Request): Promise<unknown> {
+  switch (request.op) {
+    case 'pair': {
+      await agent?.pair({
+        show: (offer) => send({ event: 'offer', code: offer.code }),
+        async confirm(info) {
+          send({ event: 'confirm', ...info })
+          return true
+        },
+      })
+      return null
+    }
+    case 'clip.set':
+      clip = { text: request.text ?? '', secret: request.secret ?? false }
+      return null
+    case 'clip.get':
+      return clip
+    case 'power':
+      return power
+    case 'send-file': {
+      const job = await agent?.sendFile(request.path ?? '')
+      void job?.done.then((result) => send({ event: 'file', name: job.name, result }))
+      return { name: job?.name }
+    }
+    default:
+      throw new Error(`unknown op ${request.op}`)
+  }
+}
+
+process.on('message', (request: Request) => {
+  handle(request).then(
+    (value) => send({ id: request.id, ok: true, value }),
+    (error: Error) => send({ id: request.id, ok: false, error: error.message }),
+  )
+})
+const stop = () => {
+  agent?.stop()
+  void bus.stop().finally(() => process.exit(0))
+}
+process.once('SIGTERM', stop)
+process.once('SIGINT', stop)
+send({ event: 'ready' })
