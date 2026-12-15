@@ -27,6 +27,14 @@ describe('downloads folder', () => {
     expect(fake.calls[1]?.args).toEqual(['-u', 'C:\\Users\\me\\Downloads'])
   })
 
+  it('uses a script that exits 1 on any failing line', async () => {
+    const { dir, fake, find } = await setup()
+    fake.results.push({ code: 0, stdout: 'C:\\Users\\me\\Downloads\r\n', stderr: '' })
+    fake.results.push({ code: 0, stdout: `${dir}\n`, stderr: '' })
+    await find()
+    expect(fake.calls[0]?.options.input).toMatch(/^try \{ [^\n]* \} catch \{ exit 1 \}; exit 0\n$/)
+  })
+
   it('looks only once', async () => {
     const { dir, fake, find } = await setup()
     fake.results.push({ code: 0, stdout: 'C:\\Users\\me\\Downloads\r\n', stderr: '' })

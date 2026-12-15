@@ -17,7 +17,22 @@ function setup() {
   return { fake, clipboard: createClipboard(fake.run) }
 }
 
+const GUARDED = /^try \{ [^\n]* \} catch \{ exit 1 \}; exit 0\n$/
+
 describe('clipboard.set', () => {
+  it('wraps every script so that any failing line exits 1 and success exits 0', async () => {
+    const fake = new FakeRun()
+    fake.results.push({ code: 0, stdout: '0\n\n', stderr: '' })
+    for (let i = 0; i < 3; i++) fake.results.push({ code: 0, stdout: '', stderr: '' })
+    const clipboard = createClipboard(fake.run)
+    await clipboard.get()
+    await clipboard.set('x', false)
+    await clipboard.set('x', true)
+    await clipboard.set('', false)
+    expect(fake.calls).toHaveLength(4)
+    for (const call of fake.calls) expect(call.options.input).toMatch(GUARDED)
+  })
+
   it('runs PowerShell with the script on stdin and nothing in the arguments', async () => {
     const { fake, clipboard } = setup()
     await clipboard.set('hello', false)

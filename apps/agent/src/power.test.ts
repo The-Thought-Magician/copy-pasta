@@ -34,6 +34,12 @@ describe('power actions', () => {
     expect(fake.calls[0]?.options.input).toBeUndefined()
   })
 
+  it('sleep script exits 1 on any failing line and 0 on success', async () => {
+    const { fake, power } = setup()
+    await power.perform('sleep')
+    expect(fake.calls[0]?.options.input).toMatch(/^try \{ [^\n]* \} catch \{ exit 1 \}; exit 0\n$/)
+  })
+
   it('sleep turns the monitor off through a PowerShell script on stdin', async () => {
     const { fake, power } = setup()
     await power.perform('sleep')
