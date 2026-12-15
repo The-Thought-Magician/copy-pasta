@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { safeFileName, saveBlob } from './save.ts'
+import { browserSaveDeps, safeFileName, saveBlob } from './save.ts'
 
 describe('safeFileName', () => {
   it.each([
@@ -78,5 +78,29 @@ describe('saveBlob', () => {
     const e = env({ canShare: true, shareFails: 'NotAllowedError' })
     await saveBlob(blob, 'a.txt', e.deps)
     expect(e.clicks).toHaveLength(1)
+  })
+})
+
+describe('browserSaveDeps', () => {
+  it('clicks a temporary link and removes it', () => {
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
+      this: HTMLAnchorElement,
+    ) {
+      expect(this.download).toBe('a.txt')
+      expect(this.href).toBe('blob:abc')
+      expect(document.body.contains(this)).toBe(true)
+    })
+    const url = { createObjectURL: () => 'blob:abc', revokeObjectURL: vi.fn() }
+    const timers: (() => void)[] = []
+    const deps = browserSaveDeps(document, { share: vi.fn() }, url, (task) => timers.push(task))
+    deps.click({ href: 'blob:abc', download: 'a.txt' })
+    expect(click).toHaveBeenCalledOnce()
+    expect(document.querySelector('a')).toBeNull()
+    expect(deps.createObjectURL(new Blob([]))).toBe('blob:abc')
+    deps.revokeObjectURL('blob:abc')
+    expect(url.revokeObjectURL).toHaveBeenCalledWith('blob:abc')
+    deps.schedule(() => {})
+    expect(timers).toHaveLength(1)
+    click.mockRestore()
   })
 })
