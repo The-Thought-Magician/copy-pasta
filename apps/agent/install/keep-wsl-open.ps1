@@ -12,8 +12,8 @@ param(
 $ErrorActionPreference = 'Stop'
 
 $action = New-ScheduledTaskAction `
-    -Execute 'wsl.exe' `
-    -Argument "-d $Distro --exec sleep infinity"
+    -Execute 'conhost.exe' `
+    -Argument "--headless wsl.exe -d `"$Distro`" --exec sleep infinity"
 $trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
 $settings = New-ScheduledTaskSettingsSet `
     -Hidden `

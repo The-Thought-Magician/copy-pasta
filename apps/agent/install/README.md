@@ -24,6 +24,7 @@ mkdir -p ~/.config/systemd/user
 sed -e "s|@NODE@|$(command -v node)|" -e "s|@REPO@|$HOME/path/to/copy-pasta|" \
   apps/agent/install/copypasta.service > ~/.config/systemd/user/copypasta.service
 systemctl --user daemon-reload
+loginctl enable-linger "$USER"
 systemctl --user enable --now copypasta
 ```
 
@@ -37,7 +38,7 @@ From a normal PowerShell on Windows:
 .\keep-wsl-open.ps1 -Distro Ubuntu
 ```
 
-This registers a hidden sign-in task that runs `wsl.exe -d <distro> --exec sleep infinity` and restarts it on failure.
+This registers a sign-in task that runs `wsl.exe -d <distro> --exec sleep infinity` in a headless console, so no window shows, and restarts it on failure.
 
 ## 4. Pair a phone
 

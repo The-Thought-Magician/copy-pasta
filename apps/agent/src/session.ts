@@ -224,6 +224,7 @@ export function createSession(ctx: SessionCtx, conn: Uint8Array, target: Target)
           counter: current.counter,
         },
       })
+      if (closed || !ctx.devices.get(current.id)) return
       if (counter === undefined) {
         failures += 1
         log('unlock.failed', who)
