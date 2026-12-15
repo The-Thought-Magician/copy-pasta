@@ -9,6 +9,13 @@ export class FakeTerminal implements TerminalHandle {
   focused = 0
   disposed = false
 
+  pasted: string[] = []
+
+  paste(text: string): void {
+    this.pasted.push(text)
+    this.type(text)
+  }
+
   async write(data: string): Promise<void> {
     this.written.push(data)
   }

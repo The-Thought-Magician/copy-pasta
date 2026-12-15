@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { applyCtrl, KEY_ROW } from './keys.ts'
+import { applyCtrl, KEY_ROW, splitInput } from './keys.ts'
 
 describe('applyCtrl', () => {
   it.each([
@@ -50,5 +50,36 @@ describe('KEY_ROW', () => {
       Tilde: '~',
       Dash: '-',
     })
+  })
+})
+
+describe('splitInput', () => {
+  const size = (text: string) => new TextEncoder().encode(text).length
+
+  it('leaves short input whole', () => {
+    expect(splitInput('ls\r')).toEqual(['ls\r'])
+    expect(splitInput('')).toEqual([])
+  })
+
+  it('cuts long input into pieces under the limit that join back to the original', () => {
+    const text = 'a'.repeat(70_000)
+    const pieces = splitInput(text)
+    expect(pieces.map(size)).toEqual([32_768, 32_768, 4_464])
+    expect(pieces.join('')).toBe(text)
+  })
+
+  it('never cuts a surrogate pair, and counts bytes rather than characters', () => {
+    const text = '\u{1F600}'.repeat(20_000) + 'é'.repeat(20_000) + '\u20ac'.repeat(20_000)
+    const pieces = splitInput(text)
+    expect(pieces.join('')).toBe(text)
+    for (const piece of pieces) {
+      expect(size(piece)).toBeLessThanOrEqual(32_768)
+      expect(piece.isWellFormed()).toBe(true)
+    }
+    expect(pieces.length).toBeGreaterThan(3)
+  })
+
+  it('keeps a lone surrogate in one piece', () => {
+    expect(splitInput('a\ud800b')).toEqual(['a\ud800b'])
   })
 })
