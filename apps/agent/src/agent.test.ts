@@ -1,5 +1,5 @@
 import { randomBytes, toHex } from '@copy-pasta/protocol'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { makeRig, type Phone, type Rig } from '../test/rig.ts'
 
 const SECOND = 1000
@@ -170,6 +170,14 @@ describe('connections', () => {
     expect(rig.published.filter((p) => p.conn === toHex(first))).toHaveLength(2)
   })
 
+  it('still refuses an unknown connection when the close cannot be published', async () => {
+    const rig = await makeRig()
+    rig.failPublish(true)
+    rig.agent.onBus({ event: 'data', conn: randomBytes(16), data: new Uint8Array([1]) })
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(rig.lines).toContain('conn.closed reason="unknown connection"')
+  })
+
   it('does not echo a close back when the relay closes a connection', async () => {
     const rig = await makeRig()
     const phone = await rig.addDevice()
@@ -254,8 +262,7 @@ describe('connections', () => {
     const { startPhone } = await import('@copy-pasta/protocol')
     const hs = await startPhone(phone.identity, rig.identity.publicKey, phone.device.id)
     phone.sendControl(hs.hello)
-    for (let turn = 0; turn < 50; turn++) await new Promise((resolve) => setImmediate(resolve))
-    expect(rig.agent.status().sessions).toBe(0)
+    await vi.waitFor(() => expect(rig.agent.status().sessions).toBe(0))
     expect(rig.lines).toContain('session.end reason=error device="My Pixel"')
   })
 })
@@ -372,12 +379,15 @@ describe('sending from the laptop', () => {
     expect(await phone.next()).toEqual({ t: 'clip.value', text: 'hunter2', secret: true })
   })
 
-  it('refuses text over 64 KiB', async () => {
+  it('refuses text over 64 KiB, or text that grows past the frame limit once escaped', async () => {
     const rig = await makeRig()
     const phone = await rig.addDevice()
     await phone.ready()
     await expect(rig.agent.sendText('x'.repeat(64 * 1024 + 1), false)).rejects.toThrow(
-      'text is larger than 64 KiB',
+      'text is too large to send',
+    )
+    await expect(rig.agent.sendText('\u0001'.repeat(60 * 1024), false)).rejects.toThrow(
+      'text is too large to send',
     )
   })
 
@@ -509,9 +519,7 @@ describe('pairing connections', () => {
       conn,
       data: new TextEncoder().encode(`\u0000${JSON.stringify(phone.message)}`),
     })
-    for (let turn = 0; turn < 500 && asked.length === 0; turn++) {
-      await new Promise((resolve) => setImmediate(resolve))
-    }
+    await vi.waitFor(() => expect(asked).toHaveLength(1))
     rig.timers.advance(60 * SECOND)
     expect(closes(rig, toHex(conn))).toBe(0)
     release(true)
@@ -521,7 +529,7 @@ describe('pairing connections', () => {
   it('saves nothing when the phone disconnects while the owner decides', async () => {
     const rig = await makeRig()
     let release: (yes: boolean) => void = () => undefined
-    const { offer, asked } = await offering(
+    const { job, offer, asked } = await offering(
       rig,
       new Promise<boolean>((resolve) => (release = resolve)),
     )
@@ -537,12 +545,10 @@ describe('pairing connections', () => {
       conn,
       data: new TextEncoder().encode(`\u0000${JSON.stringify(phone.message)}`),
     })
-    for (let turn = 0; turn < 500 && asked.length === 0; turn++) {
-      await new Promise((resolve) => setImmediate(resolve))
-    }
+    await vi.waitFor(() => expect(asked).toHaveLength(1))
     rig.agent.onBus({ event: 'close', conn })
     release(true)
-    for (let turn = 0; turn < 50; turn++) await new Promise((resolve) => setImmediate(resolve))
+    expect((await job.result).ok).toBe(false)
     expect(rig.devices.list()).toEqual([])
   })
 

@@ -18,7 +18,7 @@ import {
   unlockChallenge,
 } from '@copy-pasta/protocol'
 import { type Agent, createAgent } from '../src/agent.ts'
-import { createInbox } from '../src/inbox.ts'
+import { createInbox, type Inbox } from '../src/inbox.ts'
 import { makeLogger } from '../src/log.ts'
 import { openSource } from '../src/outbox.ts'
 import { type Device, type DeviceStore, openDevices } from '../src/store.ts'
@@ -61,7 +61,9 @@ export class FakePower {
 
 export type Rig = Awaited<ReturnType<typeof makeRig>>
 
-export async function makeRig(options: { maxConnections?: number } = {}) {
+export async function makeRig(
+  options: { maxConnections?: number; wrapInbox?: (inbox: Inbox) => Inbox } = {},
+) {
   const dir = await scratchDir()
   const downloads = await scratchDir()
   const identity = await generateIdentity()
@@ -72,7 +74,9 @@ export async function makeRig(options: { maxConnections?: number } = {}) {
   const power = new FakePower()
   const lines: string[] = []
   const log = makeLogger((line) => lines.push(line))
-  const inbox = createInbox({ downloads: async () => downloads, timers, log })
+  const inbox = (options.wrapInbox ?? ((plain: Inbox) => plain))(
+    createInbox({ downloads: async () => downloads, timers, log }),
+  )
   const published: { conn: string; message: ToConn }[] = []
   const listeners: (() => void)[] = []
   let failPublish = false

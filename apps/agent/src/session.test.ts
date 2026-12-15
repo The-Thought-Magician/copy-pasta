@@ -8,7 +8,7 @@ import {
   toBase64Url,
   verifyToken,
 } from '@copy-pasta/protocol'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { makeRig, type Phone, type Rig, SECRET } from '../test/rig.ts'
 import { TOKEN_TTL_MS } from './pairing.ts'
 import { TermError } from './terminals.ts'
@@ -282,6 +282,13 @@ describe('clipboard', () => {
     expect(rig.lines).toContain('clip.failed code=EBUSY')
   })
 
+  it('answers an error when the clipboard grows past the frame limit once escaped', async () => {
+    const { rig, phone } = await unlocked()
+    rig.clipboard.value = { text: '\u0001'.repeat(60 * 1024), secret: false }
+    await phone.sendMessage({ t: 'clip.get', re: 'ctl' })
+    expect(await phone.next()).toMatchObject({ t: 'error', code: 'too_large', re: 'ctl' })
+  })
+
   it('answers an error when the laptop clipboard is larger than 64 KiB', async () => {
     const { rig, phone } = await unlocked()
     rig.clipboard.value = { text: 'x'.repeat(64 * 1024 + 1), secret: false }
@@ -322,8 +329,7 @@ describe('power', () => {
     await phone.sendMessage({ t: 'power', re: 'p', action: 'sleep' })
     await phone.next()
     await rig.power.done.catch(() => undefined)
-    for (let turn = 0; turn < 10; turn++) await new Promise((resolve) => setImmediate(resolve))
-    expect(rig.lines).toContain('power.failed action=sleep code=Error')
+    await vi.waitFor(() => expect(rig.lines).toContain('power.failed action=sleep code=Error'))
     expect(closed(rig, phone)).toBe(false)
   })
 })
@@ -431,6 +437,36 @@ describe('files', () => {
   })
 })
 
+describe('cleanup', () => {
+  it('logs a code when releasing a part file fails while the session ends', async () => {
+    const rig = await makeRig({
+      wrapInbox: (inbox) => ({
+        ...inbox,
+        open: async (offer) => ({
+          ...(await inbox.open(offer)),
+          release: async () => {
+            throw Object.assign(new Error('close failed'), { code: 'EIO' })
+          },
+        }),
+      }),
+    })
+    const phone = await rig.addDevice()
+    await phone.ready()
+    const content = new TextEncoder().encode('abc')
+    const id = randomId()
+    await phone.sendMessage({
+      t: 'file.offer',
+      id,
+      name: 'c.txt',
+      size: 3,
+      sha256: toBase64Url(await sha256(content)),
+    })
+    await phone.nextOfKind('file.ack')
+    phone.close()
+    await vi.waitFor(() => expect(rig.lines).toContain('session.cleanup_failed code=EIO'))
+  })
+})
+
 describe('bad input from an authenticated phone', () => {
   it('ends the session on a tampered frame', async () => {
     const { rig, phone } = await unlocked()
@@ -483,8 +519,7 @@ describe('bad input from an authenticated phone', () => {
       )
     }
     for (const frame of frames) phone.sendRaw(frame)
-    for (let turn = 0; turn < 20; turn++) await new Promise((resolve) => setImmediate(resolve))
-    expect(closed(rig, phone)).toBe(true)
+    await vi.waitFor(() => expect(closed(rig, phone)).toBe(true))
     expect(rig.lines).toContain('session.end reason=flood device="My Pixel"')
   })
 
@@ -502,9 +537,17 @@ describe('bad input from an authenticated phone', () => {
     const { rig, phone } = await unlocked()
     rig.failPublish(true)
     await phone.sendMessage({ t: 'clip.get', re: 'x' })
-    for (let turn = 0; turn < 20; turn++) await new Promise((resolve) => setImmediate(resolve))
-    expect(rig.agent.status().sessions).toBe(0)
+    await vi.waitFor(() => expect(rig.agent.status().sessions).toBe(0))
     expect(rig.lines).toContain('session.send_failed code=Error')
+  })
+
+  it('ends the session when a message cannot be encoded', async () => {
+    const { rig, phone } = await unlocked()
+    await phone.sendMessage({ t: 'term.open', re: 't', shell: 'zsh', cols: 80, rows: 24 })
+    await phone.nextOfKind('term.opened')
+    await rig.terminals.sinks[0]?.output('not-an-id', 'x')
+    expect(rig.lines).toContain('session.send_failed code=ProtocolError')
+    expect(closed(rig, phone)).toBe(true)
   })
 
   it('does nothing for a message that arrives after the session ended', async () => {
