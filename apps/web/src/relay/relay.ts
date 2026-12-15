@@ -13,6 +13,9 @@ import { type RawData, WebSocket, WebSocketServer } from 'ws'
 import type { RelayConfig } from './config.ts'
 import type { Bus } from './redis.ts'
 
+// Three files at once can have four 256 KiB chunks each in flight, and terminal output comes on top.
+export const DEFAULT_MAX_BUFFERED = 5 * 1024 * 1024
+
 export type RelayOptions = {
   config: RelayConfig
   bus: Bus
@@ -49,13 +52,17 @@ export function createRelay(options: RelayOptions): http.Server {
   const pingMs = options.pingMs ?? 25_000
   const lifetimeMs = options.lifetimeMs ?? MAX_DURATION_MS - EARLY_CLOSE_MS
   const maxPending = options.maxPending ?? 64
-  const maxBuffered = options.maxBuffered ?? 4 * MAX_FRAME
+  const maxBuffered = options.maxBuffered ?? DEFAULT_MAX_BUFFERED
 
   const wss = new WebSocketServer({
     noServer: true,
     maxPayload: MAX_FRAME,
     perMessageDeflate: false,
     handleProtocols: () => SUBPROTOCOL,
+  })
+
+  bus.onLost(() => {
+    for (const ws of wss.clients) ws.close(INTERNAL_ERROR)
   })
 
   function attach(ws: WebSocket, sub: string): void {
