@@ -410,6 +410,49 @@ describe('terminals', () => {
   })
 })
 
+describe('a window that ends while work is pending', () => {
+  it('detaches a terminal that tmux finished opening after the lock', async () => {
+    const { rig, phone } = await unlocked()
+    let release: () => void = () => undefined
+    rig.terminals.gate = new Promise<void>((resolve) => (release = resolve))
+    await phone.sendMessage({ t: 'term.open', re: 't', shell: 'zsh', cols: 80, rows: 24 })
+    await vi.waitFor(() => expect(rig.terminals.calls).toContain('open zsh 80x24'))
+    rig.timers.advance(15 * MIN)
+    expect(await phone.nextOfKind('state')).toMatchObject({ unlocked: false })
+    release()
+    await vi.waitFor(() => expect(rig.terminals.attachments[0]?.detaches).toBeGreaterThan(0))
+    expect(await phone.nextOfKind('error')).toMatchObject({ code: 'locked', re: 't' })
+    await rig.terminals.sinks[0]?.output(rig.terminals.nextId, 'secret output')
+    await phone.sendMessage({ t: 'clip.get', re: 'x' })
+    expect(await phone.next()).toMatchObject({ t: 'error', code: 'locked', re: 'x' })
+  })
+
+  it('never sends terminal output once the window is closed', async () => {
+    const { rig, phone } = await unlocked()
+    await phone.sendMessage({ t: 'term.open', re: 't', shell: 'zsh', cols: 80, rows: 24 })
+    await phone.nextOfKind('term.opened')
+    await phone.sendMessage({ t: 'lock' })
+    await phone.nextOfKind('state')
+    const before = rig.published.length
+    await rig.terminals.sinks[0]?.output(rig.terminals.nextId, 'late output')
+    for (let i = 0; i < 10; i++) await new Promise((resolve) => setImmediate(resolve))
+    expect(rig.published.slice(before)).toEqual([])
+  })
+
+  it('never sends the clipboard that was read before the window ended', async () => {
+    const { rig, phone } = await unlocked()
+    let release: () => void = () => undefined
+    rig.clipboard.gate = new Promise<void>((resolve) => (release = resolve))
+    await phone.sendMessage({ t: 'clip.get', re: 'g' })
+    await vi.waitFor(() => expect(rig.clipboard.reads).toBe(1))
+    rig.timers.advance(15 * MIN)
+    expect(await phone.next()).toMatchObject({ t: 'state', unlocked: false })
+    release()
+    await phone.sendMessage({ t: 'clip.get', re: 'after' })
+    expect(await phone.next()).toMatchObject({ t: 'error', code: 'locked', re: 'after' })
+  })
+})
+
 describe('files', () => {
   it('receives a file from the phone into Downloads', async () => {
     const { rig, phone } = await unlocked()

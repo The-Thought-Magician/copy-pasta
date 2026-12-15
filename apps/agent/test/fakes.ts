@@ -169,6 +169,7 @@ export class FakeTerminals implements Terminals {
   sinks: TermSink[] = []
   calls: string[] = []
   failure: Error | undefined
+  gate: Promise<void> | undefined
   nextId = 'AAAAAAAAAAAAAAAAAAAAAA'
 
   async load(): Promise<void> {
@@ -181,6 +182,7 @@ export class FakeTerminals implements Terminals {
 
   async open(shell: Shell, cols: number, rows: number, sink: TermSink) {
     this.calls.push(`open ${shell} ${cols}x${rows}`)
+    await this.gate
     if (this.failure) throw this.failure
     const attachment = new FakeAttachment()
     this.attachments.push(attachment)
@@ -191,6 +193,7 @@ export class FakeTerminals implements Terminals {
 
   async attach(id: string, cols: number, rows: number, sink: TermSink): Promise<Attachment> {
     this.calls.push(`attach ${id} ${cols}x${rows}`)
+    await this.gate
     if (this.failure) throw this.failure
     const attachment = new FakeAttachment()
     this.attachments.push(attachment)

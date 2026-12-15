@@ -10,13 +10,15 @@ const OTHER = 'BBBBBBBBBBBBBBBBBBBBBB'
 function setup() {
   const terminals = new FakeTerminals()
   const sent: AgentMessage[] = []
+  const state = { allowed: true }
   const control = createTermControl({
     terminals,
+    allowed: () => state.allowed,
     post: async (message) => {
       sent.push(message)
     },
   })
-  return { terminals, sent, control }
+  return { terminals, sent, control, state }
 }
 
 describe('term.open', () => {
@@ -169,5 +171,51 @@ describe('term.kill', () => {
     expect(sent).toEqual([
       { t: 'error', code: 'failed', message: 'tmux could not end the terminal' },
     ])
+  })
+})
+
+describe('a session that locks while tmux is busy', () => {
+  function held(terminals: FakeTerminals): () => void {
+    let release: () => void = () => undefined
+    terminals.gate = new Promise<void>((resolve) => (release = resolve))
+    return release
+  }
+
+  it('detaches a terminal that was opened after the window ended', async () => {
+    const { terminals, sent, control, state } = setup()
+    const release = held(terminals)
+    const pending = control.handle({ t: 'term.open', re: 'r1', shell: 'zsh', cols: 80, rows: 24 })
+    state.allowed = false
+    release()
+    await pending
+    expect(terminals.attachments[0]?.detaches).toBe(1)
+    expect(sent).toEqual([
+      { t: 'error', code: 'locked', message: 'locked while opening', re: 'r1' },
+    ])
+    control.detachAll()
+    expect(terminals.attachments[0]?.detaches).toBe(1)
+  })
+
+  it('detaches a terminal that was attached after the window ended', async () => {
+    const { terminals, sent, control, state } = setup()
+    const release = held(terminals)
+    const pending = control.handle({ t: 'term.attach', re: 'r2', id: ID, cols: 80, rows: 24 })
+    state.allowed = false
+    release()
+    await pending
+    expect(terminals.attachments[0]?.detaches).toBe(1)
+    expect(sent).toEqual([
+      { t: 'error', code: 'locked', message: 'locked while opening', re: 'r2' },
+    ])
+  })
+
+  it('keeps a terminal opened while the session is still allowed', async () => {
+    const { terminals, sent, control } = setup()
+    const release = held(terminals)
+    const pending = control.handle({ t: 'term.open', re: 'r1', shell: 'zsh', cols: 80, rows: 24 })
+    release()
+    await pending
+    expect(terminals.attachments[0]?.detaches).toBe(0)
+    expect(sent).toEqual([{ t: 'term.opened', re: 'r1', id: ID }])
   })
 })

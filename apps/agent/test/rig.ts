@@ -35,8 +35,12 @@ export class FakeClipboard {
   writes: { text: string; secret: boolean }[] = []
   value = { text: 'from the laptop', secret: false }
   failure: Error | undefined
+  gate: Promise<void> | undefined
+  reads = 0
 
   async get() {
+    this.reads += 1
+    await this.gate
     if (this.failure) throw this.failure
     return this.value
   }
