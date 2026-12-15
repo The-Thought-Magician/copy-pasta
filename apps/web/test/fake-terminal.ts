@@ -1,0 +1,78 @@
+import type { CreateTerminal, TerminalHandle } from '../src/terminal/xterm.ts'
+import type { Viewport } from '../src/viewport.ts'
+
+export class FakeTerminal implements TerminalHandle {
+  written: string[] = []
+  listeners = new Set<(data: string) => void>()
+  size = { cols: 80, rows: 24 }
+  fits = 0
+  focused = 0
+  disposed = false
+
+  async write(data: string): Promise<void> {
+    this.written.push(data)
+  }
+
+  type(data: string): void {
+    for (const listener of [...this.listeners]) listener(data)
+  }
+
+  fit(): { cols: number; rows: number } {
+    this.fits += 1
+    return { ...this.size }
+  }
+
+  onData(listener: (data: string) => void): () => void {
+    this.listeners.add(listener)
+    return () => {
+      this.listeners.delete(listener)
+    }
+  }
+
+  focus(): void {
+    this.focused += 1
+  }
+
+  dispose(): void {
+    this.disposed = true
+  }
+}
+
+export function fakeTerminals() {
+  const created: FakeTerminal[] = []
+  const create: CreateTerminal = () => {
+    const terminal = new FakeTerminal()
+    created.push(terminal)
+    return terminal
+  }
+  return {
+    created,
+    create,
+    get last(): FakeTerminal {
+      const terminal = created.at(-1)
+      if (!terminal) throw new Error('no terminal')
+      return terminal
+    },
+  }
+}
+
+export class FakeViewport implements Viewport {
+  listeners = new Set<() => void>()
+  value = 700
+
+  height(): number {
+    return this.value
+  }
+
+  subscribe(listener: () => void): () => void {
+    this.listeners.add(listener)
+    return () => {
+      this.listeners.delete(listener)
+    }
+  }
+
+  change(height: number): void {
+    this.value = height
+    for (const listener of [...this.listeners]) listener()
+  }
+}
