@@ -40,8 +40,7 @@ export class AgentSession {
     if (!this.channel) return this.handshakeStep(bytes)
     const message = decodeMessage(await this.channel.open(bytes), 'phone')
     this.received.push(message)
-    this.agent.onMessage?.(message, this)
-    this.defaults(message)
+    if (!this.agent.onMessage?.(message, this)) this.defaults(message)
   }
 
   private async handshakeStep(bytes: Uint8Array): Promise<void> {
@@ -114,7 +113,7 @@ export class FakeAgent {
   host = 'LAPTOP'
   terms: { id: string; shell: 'zsh' | 'powershell' }[] = []
   tokens = 0
-  onMessage: ((message: Received, session: AgentSession) => void) | undefined
+  onMessage: ((message: Received, session: AgentSession) => boolean | undefined) | undefined
   failOpen = false
 
   constructor(identity: Identity, deviceKey: Uint8Array) {
@@ -149,7 +148,11 @@ export class FakeAgent {
   }
 }
 
-export async function newAgent(): Promise<{ agent: FakeAgent; phone: Identity; agentIdentity: Identity }> {
+export async function newAgent(): Promise<{
+  agent: FakeAgent
+  phone: Identity
+  agentIdentity: Identity
+}> {
   const agentIdentity = await generateIdentity()
   const phone = await generateIdentity()
   return { agent: new FakeAgent(agentIdentity, phone.publicKey), phone, agentIdentity }

@@ -1,4 +1,9 @@
-import { type AgentMessage, generateIdentity, randomId, unlockChallenge } from '@copy-pasta/protocol'
+import {
+  type AgentMessage,
+  generateIdentity,
+  randomId,
+  unlockChallenge,
+} from '@copy-pasta/protocol'
 import { describe, expect, it, vi } from 'vitest'
 import { type FakeAgent, newAgent } from '../../test/fake-agent.ts'
 import { assertion } from '../../test/fixtures.ts'
@@ -53,6 +58,15 @@ async function setup(options: { unlocked?: boolean; wrongAgent?: boolean } = {})
 
 type World = Awaited<ReturnType<typeof setup>>
 
+const retries = (w: World) => w.scheduler.pending.filter((job) => job.ms !== 15_000)
+
+async function fireRetry(w: World): Promise<number> {
+  await until(() => retries(w).length === 1)
+  const ms = retries(w)[0]?.ms ?? 0
+  w.scheduler.fireMs(ms)
+  return ms
+}
+
 async function connected(options: { unlocked?: boolean } = {}): Promise<World> {
   const world = await setup({ unlocked: true, ...options })
   world.conn.start()
@@ -79,7 +93,7 @@ describe('handshake and state', () => {
     const w = await connected()
     expect(w.saveToken).toHaveBeenCalledWith('token-1')
     w.agent.last.closeWith(1006)
-    await until(() => w.scheduler.pending.length > 0)
+    await until(() => retries(w).length > 0)
     w.scheduler.fire()
     await until(() => w.agent.opened.length === 2)
     expect(w.agent.opened[1]?.token).toBe('token-1')
@@ -134,7 +148,11 @@ describe('handshake and state', () => {
 
   it('drops the connection and retries when the agent sends garbage', async () => {
     const w = await connected()
-    w.agent.last.sendRaw(new Uint8Array([1, 0, 0, 0, 0, 0, 0, 0, 9, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17]))
+    w.agent.last.sendRaw(
+      new Uint8Array([
+        1, 0, 0, 0, 0, 0, 0, 0, 9, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17,
+      ]),
+    )
     await until(() => w.status() === 'connecting')
     expect(w.agent.last.closed).toBe(true)
     expect(w.scheduler.pending.some((job) => job.ms === 1000)).toBe(true)
@@ -145,7 +163,7 @@ describe('handshake and state', () => {
     w.agent.autoState = false
     w.conn.start()
     await until(() => w.agent.opened.length === 1)
-    w.agent.last.sendRaw(new Uint8Array([1, 0, 0]))
+    w.agent.last.sendRaw(new Uint8Array(30).fill(1, 0, 1))
     await until(() => w.agent.last.closed)
     expect(w.status()).toBe('connecting')
   })
@@ -186,8 +204,9 @@ describe('unlock', () => {
     await w.conn.unlock()
     expect(w.passkeys.assert).not.toHaveBeenCalled()
     const locked = await connected({ unlocked: false })
-    void locked.conn.unlock()
+    const first = locked.conn.unlock()
     await locked.conn.unlock()
+    await first
     expect(locked.passkeys.assert).toHaveBeenCalledOnce()
   })
 
@@ -236,7 +255,9 @@ describe('unlock', () => {
   it('clears the unlocking flag when the agent refuses', async () => {
     const w = await connected({ unlocked: false })
     w.agent.onMessage = (message, session) => {
-      if (message.t === 'unlock') void session.send({ t: 'error', code: 'bad', message: 'Passkey refused' })
+      if (message.t !== 'unlock') return false
+      void session.send({ t: 'error', code: 'bad', message: 'Passkey refused' })
+      return true
     }
     await w.conn.unlock()
     await until(() => w.conn.getSnapshot().problem?.kind === 'agent')
@@ -256,27 +277,24 @@ describe('reconnect', () => {
     const w = await connected()
     w.agent.failOpen = true
     w.agent.last.closeWith(1006)
-    await until(() => w.scheduler.pending.length === 1)
-    expect(w.status()).toBe('connecting')
-    expect(w.scheduler.fire()).toBe(1000)
-    await until(() => w.scheduler.pending.length === 1)
-    expect(w.scheduler.fire()).toBe(2000)
-    await until(() => w.scheduler.pending.length === 1)
+    expect(await fireRetry(w)).toBe(1000)
+    expect(await fireRetry(w)).toBe(2000)
+    await until(() => retries(w).length === 1)
     w.agent.failOpen = false
-    expect(w.scheduler.fire()).toBe(4000)
+    expect(await fireRetry(w)).toBe(4000)
     await until(() => w.status() === 'connected')
     expect(w.conn.getSnapshot().epoch).toBe(2)
     w.agent.last.closeWith(1006)
-    await until(() => w.scheduler.pending.length === 1)
-    expect(w.scheduler.pending[0]?.ms).toBe(1000)
+    await until(() => retries(w).length === 1)
+    expect(retries(w)[0]?.ms).toBe(1000)
   })
 
   it('reconnects at once on 1012', async () => {
     const w = await connected()
     w.agent.last.closeWith(1012)
     await until(() => w.agent.opened.length === 2)
-    expect(w.scheduler.pending).toEqual([])
     await until(() => w.status() === 'connected')
+    expect(w.scheduler.pending).toEqual([])
   })
 
   it('shows the laptop as offline on 4404 and backs off', async () => {
@@ -284,13 +302,13 @@ describe('reconnect', () => {
     w.agent.last.closeWith(4404)
     await until(() => w.status() === 'offline')
     expect(w.conn.getSnapshot().host).toBe('LAPTOP')
-    expect(w.scheduler.pending[0]?.ms).toBe(1000)
+    expect(retries(w)[0]?.ms).toBe(1000)
   })
 
   it.each([4400, 4410])('backs off on %s', async (code) => {
     const w = await connected()
     w.agent.last.closeWith(code)
-    await until(() => w.scheduler.pending.length === 1)
+    await until(() => retries(w).length === 1)
     expect(w.status()).toBe('connecting')
   })
 
@@ -300,8 +318,8 @@ describe('reconnect', () => {
     await until(() => w.status() === 'offline')
     w.wake()
     await until(() => w.agent.opened.length === 2)
-    expect(w.scheduler.pending).toEqual([])
     await until(() => w.status() === 'connected')
+    expect(w.scheduler.pending).toEqual([])
   })
 
   it('ignores a wake while connected or while a connection is being made', async () => {
@@ -310,7 +328,7 @@ describe('reconnect', () => {
     expect(w.agent.opened).toHaveLength(1)
     w.agent.autoState = false
     w.agent.last.closeWith(1006)
-    await until(() => w.scheduler.pending.length === 1)
+    await until(() => retries(w).length === 1)
     w.wake()
     await until(() => w.agent.opened.length === 2)
     w.wake()
@@ -338,7 +356,7 @@ describe('reconnect', () => {
   it('cancels a waiting retry on stop', async () => {
     const w = await connected()
     w.agent.last.closeWith(1006)
-    await until(() => w.scheduler.pending.length === 1)
+    await until(() => retries(w).length === 1)
     w.conn.stop()
     expect(w.scheduler.pending).toEqual([])
   })
@@ -349,11 +367,28 @@ describe('reconnect', () => {
     expect(w.agent.opened).toHaveLength(0)
   })
 
+  it('ignores messages that arrive after the connection ended', async () => {
+    const w = await connected()
+    const session = w.agent.last
+    await session.send({ t: 'state', unlocked: false, host: 'OTHER', terms: [] })
+    session.handlers.onClose(4404)
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    expect(w.conn.getSnapshot()).toMatchObject({ status: 'offline', host: 'LAPTOP' })
+  })
+
+  it('does not connect when stopped while it was getting ready', async () => {
+    const w = await setup()
+    w.conn.start()
+    w.conn.stop()
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    expect(w.agent.opened).toHaveLength(0)
+  })
+
   it('ignores late events from a connection it already dropped', async () => {
     const w = await connected()
     const old = w.agent.last
     old.closeWith(1006)
-    await until(() => w.scheduler.pending.length === 1)
+    await until(() => retries(w).length === 1)
     old.handlers.onOpen()
     old.handlers.onMessage(new Uint8Array([0]))
     old.handlers.onClose(1012)
@@ -420,17 +455,16 @@ describe('requests', () => {
     expect(await pending.catch((e: unknown) => e)).toBeInstanceOf(ConnectionLostError)
   })
 
-  it('ignores a reply to a request it does not know', async () => {
+  it('passes on a reply nobody asked for without failing', async () => {
     const w = await connected()
+    const seen: string[] = []
+    w.conn.onMessage((m) => {
+      seen.push(m.t === 'ok' ? 'ok' : m.t === 'clip.value' ? m.text : m.t)
+    })
     await w.agent.last.send({ t: 'ok', re: 'unknown' })
     await w.agent.last.send({ t: 'clip.value', text: 'pushed', secret: false })
-    const seen: AgentMessage[] = []
-    w.conn.onMessage((m) => {
-      if (m.t !== 'file.chunk') seen.push(m)
-    })
-    await w.agent.last.send({ t: 'clip.value', text: 'again', secret: true })
-    await until(() => seen.length === 1)
-    expect(seen[0]).toMatchObject({ text: 'again' })
+    await until(() => seen.length === 2)
+    expect(seen).toEqual(['ok', 'pushed'])
   })
 })
 
@@ -445,7 +479,9 @@ describe('sending and listening', () => {
 
   it('sends file chunks', async () => {
     const w = await connected()
-    expect(w.conn.send({ t: 'file.chunk', id: randomId(), offset: 0, data: new Uint8Array([1]) })).toBe(true)
+    expect(
+      w.conn.send({ t: 'file.chunk', id: randomId(), offset: 0, data: new Uint8Array([1]) }),
+    ).toBe(true)
     await until(() => w.agent.last.received.length === 1)
     expect(w.agent.last.received[0]?.t).toBe('file.chunk')
   })
