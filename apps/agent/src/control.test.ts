@@ -259,8 +259,11 @@ describe('control socket', () => {
         },
       )
       expect(asked).toEqual({ name: 'Pixel', code: '123456' })
-      expect(out.join('\n')).toContain('QR[https://x.example/#pair=abc]')
-      expect(out.join('\n')).toContain('https://x.example/#pair=abc')
+      expect(out).toContain('QR[https://x.example/#pair=abc]')
+      expect(out.join('\n')).toContain('abc')
+      expect(out.filter((line) => line.includes('https://'))).toEqual([
+        'QR[https://x.example/#pair=abc]',
+      ])
       expect(result).toEqual({ ok: true, text: 'paired Pixel (d1)' })
       await server.close()
     })
