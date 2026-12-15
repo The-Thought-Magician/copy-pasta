@@ -15,7 +15,9 @@ const base: Snapshot = {
 
 describe('StatePanel', () => {
   it('shows nothing while connected', () => {
-    const { container } = render(<StatePanel snapshot={{ ...base, status: 'connected' }} onUnlock={() => {}} />)
+    const { container } = render(
+      <StatePanel snapshot={{ ...base, status: 'connected' }} onUnlock={() => {}} />,
+    )
     expect(container).toBeEmptyDOMElement()
   })
 
@@ -34,7 +36,10 @@ describe('StatePanel', () => {
 
   it.each([
     [{ kind: 'cancelled', message: '' }, 'Unlock was cancelled. Tap Unlock to try again.'],
-    [{ kind: 'unsupported', message: '' }, 'This browser cannot use passkeys. Open copy-pasta from the home screen.'],
+    [
+      { kind: 'unsupported', message: '' },
+      'This browser cannot use passkeys. Open copy-pasta from the home screen.',
+    ],
     [{ kind: 'failed', message: '' }, 'The passkey did not work. Tap Unlock to try again.'],
     [{ kind: 'agent', message: 'Not allowed' }, 'The laptop said: Not allowed'],
   ] as const)('explains %j', (problem, text) => {
