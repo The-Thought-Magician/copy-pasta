@@ -23,3 +23,26 @@ export function applyCtrl(data: string): string {
   if (code >= LOWER_A && code <= LOWER_Z) code -= CASE_GAP
   return code >= AT && code <= UNDERSCORE ? String.fromCharCode(code - AT) : data
 }
+
+const PIECE_BYTES = 32_768
+
+const encoder = new TextEncoder()
+
+// One message may carry 64 KiB of UTF-8, so long input goes out in pieces that never split a surrogate pair.
+export function splitInput(data: string): string[] {
+  const pieces: string[] = []
+  let piece = ''
+  let size = 0
+  for (const character of data) {
+    const bytes = encoder.encode(character).length
+    if (size + bytes > PIECE_BYTES) {
+      pieces.push(piece)
+      piece = ''
+      size = 0
+    }
+    piece += character
+    size += bytes
+  }
+  if (piece) pieces.push(piece)
+  return pieces
+}

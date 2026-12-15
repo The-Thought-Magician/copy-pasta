@@ -1,6 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import { applyCtrl, KEY_ROW, splitInput } from './keys.ts'
 
+// encodeURIComponent throws on a lone surrogate.
+function wellFormed(text: string): boolean {
+  try {
+    encodeURIComponent(text)
+    return true
+  } catch {
+    return false
+  }
+}
+
 describe('applyCtrl', () => {
   it.each([
     ['c', '\u0003'],
@@ -74,7 +84,7 @@ describe('splitInput', () => {
     expect(pieces.join('')).toBe(text)
     for (const piece of pieces) {
       expect(size(piece)).toBeLessThanOrEqual(32_768)
-      expect(piece.isWellFormed()).toBe(true)
+      expect(wellFormed(piece)).toBe(true)
     }
     expect(pieces.length).toBeGreaterThan(3)
   })

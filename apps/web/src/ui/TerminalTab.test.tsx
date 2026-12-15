@@ -39,6 +39,16 @@ async function openNew(s: ReturnType<typeof setup>, shell = 'zsh') {
 const inputs = (conn: FakeConnection) =>
   conn.sent.flatMap((m) => (m.t === 'term.input' ? [m.data] : []))
 
+// encodeURIComponent throws on a lone surrogate.
+function wellFormed(text: string): boolean {
+  try {
+    encodeURIComponent(text)
+    return true
+  } catch {
+    return false
+  }
+}
+
 describe('the list', () => {
   it('offers both shells and lists running sessions', () => {
     setup({
@@ -287,7 +297,7 @@ describe('the key row', () => {
     expect(sent.length).toBeGreaterThan(1)
     for (const piece of sent) {
       expect(new TextEncoder().encode(piece).length).toBeLessThanOrEqual(MAX_TEXT)
-      expect(piece.isWellFormed()).toBe(true)
+      expect(wellFormed(piece)).toBe(true)
     }
   })
 

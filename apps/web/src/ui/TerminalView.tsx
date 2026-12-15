@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { Connection } from '../net/connection.ts'
-import { applyCtrl, KEY_ROW } from '../terminal/keys.ts'
+import { applyCtrl, KEY_ROW, splitInput } from '../terminal/keys.ts'
 import type { CreateTerminal, TerminalHandle } from '../terminal/xterm.ts'
 import type { Viewport } from '../viewport.ts'
 import { ConfirmDialog } from './ConfirmDialog.tsx'
@@ -18,8 +18,6 @@ type Props = {
   onLeave(): void
 }
 
-const PASTE_PIECE = 16_384
-
 export function TerminalView({
   conn,
   createTerminal,
@@ -34,6 +32,7 @@ export function TerminalView({
   const handle = useRef<TerminalHandle | undefined>(undefined)
   const idRef = useRef<string | undefined>(target.kind === 'attach' ? target.id : undefined)
   const ctrlRef = useRef(false)
+  const pasting = useRef(false)
   const size = useRef({ cols: 0, rows: 0 })
   const attachedEpoch = useRef(snapshot.epoch)
   const [id, setId] = useState(idRef.current)
@@ -45,10 +44,13 @@ export function TerminalView({
   function sendInput(data: string) {
     const current = idRef.current
     if (!current) return
-    const out = ctrlRef.current ? applyCtrl(data) : data
-    ctrlRef.current = false
-    setCtrl(false)
-    conn.send({ t: 'term.input', id: current, data: out })
+    let out = data
+    if (!pasting.current && ctrlRef.current) {
+      out = applyCtrl(data)
+      ctrlRef.current = false
+      setCtrl(false)
+    }
+    for (const piece of splitInput(out)) conn.send({ t: 'term.input', id: current, data: piece })
   }
 
   const send = useRef(sendInput)
@@ -127,7 +129,11 @@ export function TerminalView({
       setProblem('Could not read the clipboard. Allow pasting and try again.')
       return
     }
-    for (let at = 0; at < text.length; at += PASTE_PIECE) press(text.slice(at, at + PASTE_PIECE))
+    // The terminal adds the bracketed-paste markers when the shell supports them; Ctrl must not touch the text.
+    pasting.current = true
+    handle.current?.paste(text)
+    pasting.current = false
+    handle.current?.focus()
   }
 
   function leave() {

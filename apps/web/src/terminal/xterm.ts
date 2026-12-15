@@ -4,6 +4,7 @@ import { type ILinkHandler, Terminal } from '@xterm/xterm'
 export type TerminalHandle = {
   write(data: string): Promise<void>
   type(data: string): void
+  paste(text: string): void
   fit(): { cols: number; rows: number }
   onData(listener: (data: string) => void): () => void
   focus(): void
@@ -33,6 +34,7 @@ export const createXterm: CreateTerminal = (container) => {
   return {
     write: (data) => new Promise((resolve) => term.write(data, resolve)),
     type: (data) => term.input(data),
+    paste: (text) => term.paste(text),
     fit() {
       fitAddon.fit()
       return { cols: term.cols, rows: term.rows }
