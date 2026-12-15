@@ -1,6 +1,6 @@
+import { randomId } from '@copy-pasta/protocol'
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { randomId } from '@copy-pasta/protocol'
 import { describe, expect, it, vi } from 'vitest'
 import { FakeConnection } from '../../test/fake-connection.ts'
 import { FakeViewport, fakeTerminals } from '../../test/fake-terminal.ts'
@@ -17,13 +17,21 @@ function setup(options: { terms?: { id: string; shell: 'zsh' | 'powershell' }[] 
   const viewport = new FakeViewport()
   const clipboard = { readText: vi.fn(async () => 'pasted text') }
   const view = render(
-    <TerminalTab conn={conn} createTerminal={terminals.create} viewport={viewport} clipboard={clipboard} visible />,
+    <TerminalTab
+      conn={conn}
+      createTerminal={terminals.create}
+      viewport={viewport}
+      clipboard={clipboard}
+      visible
+    />,
   )
   return { conn, terminals, viewport, clipboard, view, user: userEvent.setup() }
 }
 
 async function openNew(s: ReturnType<typeof setup>, shell = 'zsh') {
-  await s.user.click(screen.getByRole('button', { name: shell === 'zsh' ? 'New zsh' : 'New PowerShell' }))
+  await s.user.click(
+    screen.getByRole('button', { name: shell === 'zsh' ? 'New zsh' : 'New PowerShell' }),
+  )
   await act(async () => s.conn.last.resolve({ t: 'term.opened', re: 'r1', id: ID }))
   await screen.findByRole('toolbar', { name: 'Terminal keys' })
 }
@@ -33,7 +41,12 @@ const inputs = (conn: FakeConnection) =>
 
 describe('the list', () => {
   it('offers both shells and lists running sessions', () => {
-    setup({ terms: [{ id: ID, shell: 'zsh' }, { id: OTHER, shell: 'powershell' }] })
+    setup({
+      terms: [
+        { id: ID, shell: 'zsh' },
+        { id: OTHER, shell: 'powershell' },
+      ],
+    })
     expect(screen.getByRole('button', { name: 'New zsh' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'New PowerShell' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Open zsh 1' })).toBeInTheDocument()
@@ -48,7 +61,9 @@ describe('the list', () => {
   it('closes a session only after confirmation', async () => {
     const s = setup({ terms: [{ id: ID, shell: 'zsh' }] })
     await s.user.click(screen.getByRole('button', { name: 'Close zsh 1' }))
-    expect(screen.getByRole('alertdialog', { name: 'Close this terminal?' })).toHaveTextContent('Programs running in it stop')
+    expect(screen.getByRole('alertdialog', { name: 'Close this terminal?' })).toHaveTextContent(
+      'Programs running in it stop',
+    )
     await s.user.click(screen.getByRole('button', { name: 'Cancel' }))
     expect(s.conn.sent).toEqual([])
     await s.user.click(screen.getByRole('button', { name: 'Close zsh 1' }))
@@ -62,10 +77,29 @@ describe('opening and using a terminal', () => {
   it('opens a shell at the screen size and shows the key row', async () => {
     const s = setup()
     await openNew(s, 'powershell')
-    expect(s.conn.waiting[0]?.message).toEqual({ t: 'term.open', re: 'r1', shell: 'powershell', cols: 80, rows: 24 })
+    expect(s.conn.waiting[0]?.message).toEqual({
+      t: 'term.open',
+      re: 'r1',
+      shell: 'powershell',
+      cols: 80,
+      rows: 24,
+    })
     expect(s.terminals.created).toHaveLength(1)
     const bar = screen.getByRole('toolbar', { name: 'Terminal keys' })
-    for (const name of ['Esc', 'Tab', 'Ctrl', 'Up', 'Down', 'Left', 'Right', 'Pipe', 'Slash', 'Tilde', 'Dash', 'Paste']) {
+    for (const name of [
+      'Esc',
+      'Tab',
+      'Ctrl',
+      'Up',
+      'Down',
+      'Left',
+      'Right',
+      'Pipe',
+      'Slash',
+      'Tilde',
+      'Dash',
+      'Paste',
+    ]) {
       expect(within(bar).getByRole('button', { name })).toBeInTheDocument()
     }
   })
@@ -194,10 +228,10 @@ describe('the key row', () => {
     expect(ctrl).toHaveAttribute('aria-pressed', 'false')
     await s.user.click(ctrl)
     expect(ctrl).toHaveAttribute('aria-pressed', 'true')
-    s.terminals.last.type('c')
+    act(() => s.terminals.last.type('c'))
     expect(inputs(s.conn)).toEqual(['\u0003'])
     expect(ctrl).toHaveAttribute('aria-pressed', 'false')
-    s.terminals.last.type('c')
+    act(() => s.terminals.last.type('c'))
     expect(inputs(s.conn)).toEqual(['\u0003', 'c'])
   })
 
@@ -235,7 +269,9 @@ describe('the key row', () => {
     await openNew(s)
     s.clipboard.readText.mockRejectedValueOnce(new Error('denied'))
     await s.user.click(screen.getByRole('button', { name: 'Paste' }))
-    expect(await screen.findByRole('alert')).toHaveTextContent('Could not read the clipboard. Allow pasting and try again.')
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Could not read the clipboard. Allow pasting and try again.',
+    )
   })
 })
 
@@ -266,13 +302,25 @@ describe('size and connection', () => {
     const viewport = new FakeViewport()
     const clipboard = { readText: async () => '' }
     const view = render(
-      <TerminalTab conn={conn} createTerminal={terminals.create} viewport={viewport} clipboard={clipboard} visible={false} />,
+      <TerminalTab
+        conn={conn}
+        createTerminal={terminals.create}
+        viewport={viewport}
+        clipboard={clipboard}
+        visible={false}
+      />,
     )
     await userEvent.setup().click(screen.getByRole('button', { name: 'New zsh' }))
     const fitsHidden = terminals.last.fits
     expect(viewport.listeners.size).toBe(0)
     view.rerender(
-      <TerminalTab conn={conn} createTerminal={terminals.create} viewport={viewport} clipboard={clipboard} visible />,
+      <TerminalTab
+        conn={conn}
+        createTerminal={terminals.create}
+        viewport={viewport}
+        clipboard={clipboard}
+        visible
+      />,
     )
     expect(terminals.last.fits).toBeGreaterThan(fitsHidden)
     expect(viewport.listeners.size).toBe(1)
