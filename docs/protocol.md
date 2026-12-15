@@ -43,12 +43,12 @@ Before the upgrade it returns 403 for a wrong `Origin` and 401 for a bad token.
 Each frame goes to Redis in order: one publish finishes before the next starts.
 The relay sends WebSocket pings every 25 seconds, and these never reach Redis.
 
-| Close code | Meaning | Phone does |
-|---|---|---|
-| `1012` | the function is about to reach its time limit | reconnects at once |
-| `4400` | bad or oversized frame | reconnects with backoff |
-| `4404` | no agent is listening (`PUBLISH` reached nobody) | shows the laptop as offline, retries with backoff |
-| `4410` | the agent closed the session | reconnects with backoff |
+| Close code | Meaning                                          | Phone does                                        |
+| ---------- | ------------------------------------------------ | ------------------------------------------------- |
+| `1012`     | the function is about to reach its time limit    | reconnects at once                                |
+| `4400`     | bad or oversized frame                           | reconnects with backoff                           |
+| `4404`     | no agent is listening (`PUBLISH` reached nobody) | shows the laptop as offline, retries with backoff |
+| `4410`     | the agent closed the session                     | reconnects with backoff                           |
 
 The relay reads `REDIS_URL`, `RELAY_SECRET` and `APP_ORIGIN` from its environment.
 
