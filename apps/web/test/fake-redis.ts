@@ -4,7 +4,7 @@ export class Hub {
   subscribers = new Map<string, Set<FakeRedis>>()
   published: { channel: string; message: Uint8Array }[] = []
   failPublish = false
-  holdPublish: Promise<void> | undefined
+  publishDelay: ((channel: string, message: Uint8Array) => number) | undefined
 }
 
 type Listener = (channel: Buffer, message: Buffer) => void
@@ -30,7 +30,8 @@ export class FakeRedis {
 
   async publish(channel: string, message: Buffer): Promise<number> {
     const hub = FakeRedis.hub
-    if (hub.holdPublish) await hub.holdPublish
+    const delay = hub.publishDelay?.(channel, new Uint8Array(message)) ?? 0
+    if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay))
     if (hub.failPublish) throw new Error('redis down')
     hub.published.push({ channel, message: new Uint8Array(message) })
     const targets = hub.subscribers.get(channel) ?? new Set()
