@@ -4,7 +4,9 @@ import { registerServiceWorker } from './register.ts'
 function setup(supported = true) {
   const update = vi.fn(async () => {})
   const register = vi.fn(async () => ({ update }))
-  const doc = Object.assign(new EventTarget(), { visibilityState: 'visible' as DocumentVisibilityState })
+  const doc = Object.assign(new EventTarget(), {
+    visibilityState: 'visible' as DocumentVisibilityState,
+  })
   const nav = supported ? { serviceWorker: { register } } : {}
   return { update, register, doc, done: registerServiceWorker(nav, doc) }
 }
@@ -36,6 +38,8 @@ describe('registerServiceWorker', () => {
     const register = vi.fn(async () => {
       throw new Error('blocked')
     })
-    await expect(registerServiceWorker({ serviceWorker: { register } }, new EventTarget() as never)).resolves.toBeUndefined()
+    await expect(
+      registerServiceWorker({ serviceWorker: { register } }, new EventTarget() as never),
+    ).resolves.toBeUndefined()
   })
 })

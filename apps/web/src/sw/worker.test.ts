@@ -3,7 +3,9 @@ import { installWorker } from './worker.ts'
 
 type Handler = (event: never) => void
 
-function setup(options: { cached?: Record<string, string>; networkFails?: boolean; oldCaches?: string[] } = {}) {
+function setup(
+  options: { cached?: Record<string, string>; networkFails?: boolean; oldCaches?: string[] } = {},
+) {
   const handlers = new Map<string, Handler>()
   const store = new Map<string, Map<string, string>>()
   const names = options.oldCaches ?? []
@@ -57,7 +59,11 @@ function setup(options: { cached?: Record<string, string>; networkFails?: boolea
   const request = (url: string, init: { method?: string; mode?: string } = {}) => {
     let response: Promise<Response> | undefined
     const event = {
-      request: { url: `https://paste.example.com${url}`, method: init.method ?? 'GET', mode: init.mode ?? 'no-cors' },
+      request: {
+        url: `https://paste.example.com${url}`,
+        method: init.method ?? 'GET',
+        mode: init.mode ?? 'no-cors',
+      },
       respondWith: (p: Promise<Response>) => (response = p),
     }
     handlers.get('fetch')?.(event as never)
@@ -86,7 +92,7 @@ describe('installWorker', () => {
     await waitFor('install')
     await waitFor('activate')
     expect(scope.clients.claim).toHaveBeenCalled()
-    expect([...store.keys()]).toEqual(['copy-pasta-v7', 'other-app'])
+    expect([...store.keys()].sort()).toEqual(['copy-pasta-v7', 'other-app'])
   })
 
   it('answers precached files from the cache', async () => {
@@ -103,6 +109,11 @@ describe('installWorker', () => {
     const offline = setup({ networkFails: true })
     await offline.waitFor('install')
     expect(await text(offline.request('/pair', { mode: 'navigate' }))).toBe('cached:/')
+  })
+
+  it('fails the page plainly when offline with nothing cached', async () => {
+    const { request } = setup({ networkFails: true })
+    expect((await request('/', { mode: 'navigate' }))?.type).toBe('error')
   })
 
   it('never touches API traffic, other methods or other origins', async () => {
