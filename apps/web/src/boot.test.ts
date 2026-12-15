@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { isStandalone, takePairingCode } from './boot.ts'
+import { detectPlatform, isStandalone, takePairingCode } from './boot.ts'
 
 describe('takePairingCode', () => {
   it('returns the code and removes the fragment from the address bar at once', () => {
@@ -38,5 +38,16 @@ describe('isStandalone', () => {
   it('is false in a browser tab', () => {
     expect(isStandalone(win(false, false))).toBe(false)
     expect(isStandalone(win(undefined, false))).toBe(false)
+  })
+})
+
+describe('detectPlatform', () => {
+  it.each([
+    ['Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15', 'ios'],
+    ['Mozilla/5.0 (iPad; CPU OS 17_0 like Mac OS X) AppleWebKit/605.1.15', 'ios'],
+    ['Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/126 Mobile', 'android'],
+    ['Mozilla/5.0 (X11; Linux x86_64) Gecko/20100101 Firefox/130.0', 'other'],
+  ] as const)('reads %s as %s', (agent, platform) => {
+    expect(detectPlatform(agent)).toBe(platform)
   })
 })
