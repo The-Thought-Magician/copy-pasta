@@ -14,8 +14,12 @@ describe('takePairingCode', () => {
 
   it('leaves other addresses alone', () => {
     const replaceState = vi.fn()
-    expect(takePairingCode({ hash: '', pathname: '/', search: '' }, { replaceState })).toBeUndefined()
-    expect(takePairingCode({ hash: '#other', pathname: '/', search: '' }, { replaceState })).toBeUndefined()
+    expect(
+      takePairingCode({ hash: '', pathname: '/', search: '' }, { replaceState }),
+    ).toBeUndefined()
+    expect(
+      takePairingCode({ hash: '#other', pathname: '/', search: '' }, { replaceState }),
+    ).toBeUndefined()
     expect(replaceState).not.toHaveBeenCalled()
   })
 })
