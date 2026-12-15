@@ -57,9 +57,9 @@ describe('relay to agent', () => {
     const over = new Uint8Array(17 + MAX_FRAME + 1)
     over[0] = 1
     expect(() => decodeToAgent(over)).toThrow(ProtocolError)
-    expect(() => encodeToAgent({ event: 'data', conn, data: new Uint8Array(MAX_FRAME + 1) })).toThrow(
-      ProtocolError,
-    )
+    expect(() =>
+      encodeToAgent({ event: 'data', conn, data: new Uint8Array(MAX_FRAME + 1) }),
+    ).toThrow(ProtocolError)
   })
 
   it.each([

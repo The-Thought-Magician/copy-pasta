@@ -19,12 +19,12 @@ describe('control frames', () => {
   })
 
   it('accept a frame of exactly 300 KiB and reject one byte more', () => {
-    const body = (n: number) => JSON.stringify('a'.repeat(n - 2))
-    const edge = new Uint8Array(MAX_FRAME)
-    edge.set(utf8(body(MAX_FRAME - 1)), 1)
-    expect(decodeFrame(edge)).toEqual({ kind: 0, value: 'a'.repeat(MAX_FRAME - 3) })
-    expect(() => encodeControlFrame('a'.repeat(MAX_FRAME - 2))).toThrow(ProtocolError)
-    expect(encodeControlFrame('a'.repeat(MAX_FRAME - 3))).toHaveLength(MAX_FRAME)
+    const edge = encodeControlFrame({ a: 'a'.repeat(MAX_FRAME - 9) })
+    expect(edge).toHaveLength(MAX_FRAME)
+    expect(decodeFrame(edge)).toEqual({ kind: 0, value: { a: 'a'.repeat(MAX_FRAME - 9) } })
+    expect(() => encodeControlFrame({ a: 'a'.repeat(MAX_FRAME - 8) })).toThrow(ProtocolError)
+    const over = new Uint8Array(MAX_FRAME + 1)
+    expect(() => decodeFrame(over)).toThrow(ProtocolError)
   })
 
   it('reject invalid JSON and invalid UTF-8', () => {
