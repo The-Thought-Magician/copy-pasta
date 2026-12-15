@@ -229,7 +229,7 @@ describe('connections', () => {
     const rig = await makeRig()
     const phone = await rig.addDevice()
     phone.open()
-    for (let i = 0; i < 10; i++) phone.sendRaw(new Uint8Array(290 * 1024).fill(0))
+    for (let i = 0; i < 20; i++) phone.sendRaw(new Uint8Array(290 * 1024).fill(0))
     expect(await phone.nextRaw()).toEqual({ event: 'close' })
     expect(rig.lines).toContain('session.end reason=flood device="My Pixel"')
   })

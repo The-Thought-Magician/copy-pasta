@@ -554,6 +554,25 @@ describe('bad input from an authenticated phone', () => {
     expect(rig.lines).toContain('session.end reason=flood device="My Pixel"')
   })
 
+  it('accepts three full upload windows queued at once', async () => {
+    const { rig, phone } = await unlocked()
+    const frames: Uint8Array[] = []
+    for (let i = 0; i < 12; i++) {
+      const chunk = {
+        t: 'file.chunk' as const,
+        id: ID,
+        offset: i * 256 * 1024,
+        data: new Uint8Array(256 * 1024),
+      }
+      frames.push((await phone.channel?.seal(encodeMessage(chunk))) ?? new Uint8Array())
+    }
+    const queued = frames.reduce((sum, frame) => sum + frame.length, 0)
+    expect(queued).toBeGreaterThan(3 * 1024 * 1024)
+    for (const frame of frames) phone.sendRaw(frame)
+    for (let i = 0; i < 12; i++) expect((await phone.nextOfKind('file.cancel')).id).toBe(ID)
+    expect(closed(rig, phone)).toBe(false)
+  })
+
   it('answers messages in the order they were sent', async () => {
     const { phone } = await unlocked()
     for (const re of ['a', 'b', 'c']) await phone.sendMessage({ t: 'clip.get', re })
