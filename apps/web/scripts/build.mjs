@@ -77,7 +77,7 @@ await build({
     ssr: join(root, 'api/ws.ts'),
     outDir: func,
     emptyOutDir: true,
-    target: 'node22',
+    target: 'node24',
     minify: false,
     rollupOptions: {
       external: ['bufferutil', 'utf-8-validate'],
@@ -89,7 +89,7 @@ await writeFile(
   join(func, '.vc-config.json'),
   `${JSON.stringify(
     {
-      runtime: 'nodejs22.x',
+      runtime: 'nodejs24.x',
       handler: 'index.mjs',
       launcherType: 'Nodejs',
       shouldAddHelpers: false,

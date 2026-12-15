@@ -3,7 +3,6 @@
   "regions": ["bom1"],
   "buildCommand": "pnpm --filter @copy-pasta/web build",
   "outputDirectory": "dist",
-  "functions": { "api/ws.ts": { "maxDuration": 800 } },
   "headers": [
     {
       "source": "/(.*)",

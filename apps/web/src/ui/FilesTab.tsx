@@ -60,6 +60,19 @@ function Row({
           </div>
         </>
       )}
+      {item.status === 'waiting' && (
+        <>
+          <p>Waiting for its turn. It starts by itself.</p>
+          <button
+            type="button"
+            className="btn"
+            aria-label={`Cancel ${item.name}`}
+            onClick={() => transfers.cancel(item.id)}
+          >
+            Cancel
+          </button>
+        </>
+      )}
       {(item.status === 'active' || item.status === 'paused') && (
         <>
           <p>
