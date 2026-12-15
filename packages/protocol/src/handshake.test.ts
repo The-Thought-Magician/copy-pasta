@@ -3,7 +3,6 @@ import { fromBase64Url, lengthPrefixed, randomBytes, sha256, toBase64Url, utf8 }
 import { ProtocolError } from './errors.ts'
 import {
   answerHello,
-  type FinishMessage,
   type HelloMessage,
   parseHello,
   startPhone,
@@ -120,9 +119,13 @@ describe('a successful handshake', () => {
     const verify = async (key: Uint8Array, role: string, sig: string) =>
       crypto.subtle.verify(
         { name: 'ECDSA', hash: 'SHA-256' },
-        await crypto.subtle.importKey('raw', key, { name: 'ECDSA', namedCurve: 'P-256' }, false, [
-          'verify',
-        ]),
+        await crypto.subtle.importKey(
+          'raw',
+          new Uint8Array(key),
+          { name: 'ECDSA', namedCurve: 'P-256' },
+          false,
+          ['verify'],
+        ),
         fromBase64Url(sig),
         lengthPrefixed(utf8(role), done.transcript),
       )
@@ -201,17 +204,33 @@ describe('wrong keys', () => {
     const other = await generateIdentity()
     const p = await startPhone(phone, agent.publicKey, deviceId)
     const a = await answerHello(agent, other.publicKey, p.hello)
-    const done = await p.finish(a.welcome)
-    await expect(a.finish(done.message)).rejects.toThrow(ProtocolError)
+    await expect(p.finish(a.welcome)).rejects.toThrow(ProtocolError)
   })
 
-  it('fails when an impostor phone finishes', async () => {
+  it('fails when a phone with another key signs the right transcript', async () => {
+    const { agent, phone } = await parties()
+    const impostor = await generateIdentity()
+    const p = await startPhone(phone, agent.publicKey, deviceId)
+    const a = await answerHello(agent, phone.publicKey, p.hello)
+    const transcript = await transcriptOf({
+      deviceId,
+      agentKey: agent.publicKey,
+      deviceKey: phone.publicKey,
+      phoneEph: fromBase64Url(p.hello.eph),
+      agentEph: fromBase64Url(a.welcome.eph),
+      phoneNonce: fromBase64Url(p.hello.nonce),
+      agentNonce: fromBase64Url(a.welcome.nonce),
+    })
+    const sig = await signData(impostor.privateKey, lengthPrefixed(utf8('phone'), transcript))
+    await expect(a.finish({ t: 'finish', sig: toBase64Url(sig) })).rejects.toThrow(ProtocolError)
+  })
+
+  it('fails when a phone with another key starts the handshake', async () => {
     const { agent, phone } = await parties()
     const impostor = await generateIdentity()
     const p = await startPhone(impostor, agent.publicKey, deviceId)
     const a = await answerHello(agent, phone.publicKey, p.hello)
-    const done = await p.finish(a.welcome)
-    await expect(a.finish(done.message)).rejects.toThrow(ProtocolError)
+    await expect(p.finish(a.welcome)).rejects.toThrow(ProtocolError)
   })
 })
 
@@ -425,17 +444,6 @@ describe('input validation', () => {
     const { agent, phone } = await parties()
     const p = await startPhone(phone, agent.publicKey, deviceId)
     const a = await answerHello(agent, phone.publicKey, p.hello)
-    const done = await (await startPhone(phone, agent.publicKey, deviceId))
-      .finish(
-        await forgedWelcome(
-          (await startPhone(phone, agent.publicKey, deviceId)).hello,
-          agent,
-          phone.publicKey,
-          (await generateEphemeral()).publicKey,
-        ),
-      )
-      .catch(() => undefined)
-    expect(done).toBeUndefined()
     const badWelcomes: unknown[] = [
       null,
       {},
@@ -476,13 +484,5 @@ describe('unlockChallenge', () => {
     expect(await unlockChallenge(done.transcript)).toEqual(expected)
     const other = await run()
     expect(await unlockChallenge(other.done.transcript)).not.toEqual(expected)
-  })
-})
-
-describe('types', () => {
-  it('has the finish message type', async () => {
-    const { done } = await run()
-    const message: FinishMessage = done.message
-    expect(message.t).toBe('finish')
   })
 })

@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { fromBase64Url } from './bytes.ts'
+import { ProtocolError } from './errors.ts'
 
 export function b64uSchema(byteLength?: number) {
   return z.string().refine((text) => {
@@ -15,3 +16,9 @@ export function b64uSchema(byteLength?: number) {
 export const idSchema = b64uSchema(16)
 
 export const deviceIdSchema = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/)
+
+export function parseOrThrow<T extends z.ZodType>(schema: T, value: unknown): z.infer<T> {
+  const parsed = schema.safeParse(value)
+  if (!parsed.success) throw new ProtocolError('invalid message')
+  return parsed.data
+}
