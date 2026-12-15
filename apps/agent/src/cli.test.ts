@@ -74,7 +74,7 @@ describe('askYesNo', () => {
 type Setup = {
   stdin?: string
   result?: ControlResult
-  failure?: Error
+  failure?: unknown
   answer?: boolean
 }
 
@@ -119,7 +119,7 @@ describe('runCli', () => {
     const r = rig()
     expect(await runCli(['bogus'], r.env)).toBe(2)
     expect(r.err.join('\n')).toContain('unknown command: bogus')
-    expect(r.err.join('\n')).toContain('copypasta serve')
+    expect(r.err.join('\n')).toContain('usage: copypasta')
     expect(r.requests).toEqual([])
   })
 
@@ -154,6 +154,12 @@ describe('runCli', () => {
     })
     expect(await runCli(['status'], r.env)).toBe(1)
     expect(r.err).toEqual(['the agent is not running; start it with: copypasta serve'])
+  })
+
+  it('reports a failure that is not an Error object', async () => {
+    const r = rig({ failure: 'plain' })
+    expect(await runCli(['status'], r.env)).toBe(1)
+    expect(r.err).toEqual(['failed'])
   })
 
   it('resolves a relative file path against the working directory', async () => {

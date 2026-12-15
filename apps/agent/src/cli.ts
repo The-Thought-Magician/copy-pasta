@@ -1,0 +1,114 @@
+import { resolve } from 'node:path'
+import type { ControlIo, ControlRequest, ControlResult } from './control.ts'
+
+export const HELP = [
+  'usage: copypasta <command>',
+  '',
+  'commands:',
+  '  serve              run the agent in the foreground',
+  '  pair               pair a new phone (the agent must be running)',
+  '  devices            list paired phones',
+  '  revoke <id>        forget a phone and end its session at once',
+  '  send <file>        send a file to the unlocked phone',
+  '  send-text          send standard input as text to the unlocked phone',
+  '                     --secret  mark it as a password',
+  '  status             show phones, unlock state and terminals',
+  '  help               show this text',
+].join('\n')
+
+export type Parsed =
+  | { kind: 'help' }
+  | { kind: 'serve' }
+  | { kind: 'request'; request: ControlRequest }
+  | { kind: 'send'; path: string }
+  | { kind: 'send-text'; secret: boolean }
+  | { kind: 'error'; message: string }
+
+const fail = (message: string): Parsed => ({ kind: 'error', message })
+
+export function parseArgs(argv: readonly string[]): Parsed {
+  const [command, ...rest] = argv
+  const bare = (parsed: Parsed): Parsed =>
+    rest.length === 0 ? parsed : fail(`${command} takes no arguments`)
+  switch (command) {
+    case undefined:
+    case '--help':
+    case '-h':
+    case 'help':
+      return { kind: 'help' }
+    case 'serve':
+      return bare({ kind: 'serve' })
+    case 'pair':
+    case 'devices':
+    case 'status':
+      return bare({ kind: 'request', request: { cmd: command } })
+    case 'revoke': {
+      const [id] = rest
+      return id !== undefined && rest.length === 1
+        ? { kind: 'request', request: { cmd: 'revoke', id } }
+        : fail('revoke needs one device id')
+    }
+    case 'send': {
+      const [path] = rest
+      return path !== undefined && rest.length === 1
+        ? { kind: 'send', path }
+        : fail('send needs one file')
+    }
+    case 'send-text':
+      if (rest.length === 0) return { kind: 'send-text', secret: false }
+      return rest.length === 1 && rest[0] === '--secret'
+        ? { kind: 'send-text', secret: true }
+        : fail('send-text reads stdin; the only option is --secret')
+    default:
+      return fail(`unknown command: ${command}`)
+  }
+}
+
+export async function askYesNo(
+  info: { name: string; code: string },
+  io: { write(text: string): void; readLine(): Promise<string | undefined> },
+): Promise<boolean> {
+  io.write(`phone "${info.name}" shows check code ${info.code}. Pair it? [y/N] `)
+  const reply = (await io.readLine())?.trim().toLowerCase()
+  return reply === 'y' || reply === 'yes'
+}
+
+export type CliEnv = {
+  out(text: string): void
+  err(text: string): void
+  cwd: string
+  readStdin(): Promise<string>
+  call(request: ControlRequest, io: ControlIo): Promise<ControlResult>
+  ask(info: { name: string; code: string }): Promise<boolean>
+  serve(): Promise<void>
+}
+
+export async function runCli(argv: readonly string[], env: CliEnv): Promise<number> {
+  const parsed = parseArgs(argv)
+  if (parsed.kind === 'help') {
+    env.out(HELP)
+    return 0
+  }
+  if (parsed.kind === 'error') {
+    env.err(`${parsed.message}\n${HELP}`)
+    return 2
+  }
+  if (parsed.kind === 'serve') {
+    await env.serve()
+    return 0
+  }
+  const request: ControlRequest =
+    parsed.kind === 'send'
+      ? { cmd: 'send-file', path: resolve(env.cwd, parsed.path) }
+      : parsed.kind === 'send-text'
+        ? { cmd: 'send-text', text: await env.readStdin(), secret: parsed.secret }
+        : parsed.request
+  try {
+    const result = await env.call(request, { out: env.out, ask: env.ask })
+    if (result.text !== undefined) (result.ok ? env.out : env.err)(result.text)
+    return result.ok ? 0 : 1
+  } catch (error) {
+    env.err(error instanceof Error ? error.message : 'failed')
+    return 1
+  }
+}
