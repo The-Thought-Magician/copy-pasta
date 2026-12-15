@@ -93,32 +93,38 @@ export function startPairing(
     })
     deps.onCode(await pairCode(offer.id, offer.agentKey, identity.publicKey))
     cancelExpiry = deps.schedule(() => fail('expired'), Math.max(0, offer.exp - deps.now()))
+    let handling: Promise<void> = Promise.resolve()
+    const handle = async (bytes: Uint8Array): Promise<void> => {
+      try {
+        const frame = decodeFrame(bytes)
+        if (frame.kind !== 0) throw new Error('unexpected frame')
+        const reply = await pairing.accept(frame.value)
+        if (!reply.ok) return fail('refused')
+        await deps.store
+          .save({
+            deviceId: reply.deviceId,
+            deviceKey: identity.privateKey,
+            devicePublicKey: identity.publicKey,
+            agentKey: offer.agentKey,
+            credentialId: passkey.id,
+            token: reply.token,
+          })
+          .catch(() => {
+            throw new StorageError()
+          })
+        finish({ ok: true })
+      } catch (error) {
+        fail(error instanceof StorageError ? 'storage' : 'failed')
+      }
+    }
     transport = deps.open(offer.token, {
       onOpen: () => transport?.send(encodeControlFrame(request)),
-      async onMessage(bytes) {
-        try {
-          const frame = decodeFrame(bytes)
-          if (frame.kind !== 0) throw new Error('unexpected frame')
-          const reply = await pairing.accept(frame.value)
-          if (!reply.ok) return fail('refused')
-          await deps.store
-            .save({
-              deviceId: reply.deviceId,
-              deviceKey: identity.privateKey,
-              devicePublicKey: identity.publicKey,
-              agentKey: offer.agentKey,
-              credentialId: passkey.id,
-              token: reply.token,
-            })
-            .catch(() => {
-              throw new StorageError()
-            })
-          finish({ ok: true })
-        } catch (error) {
-          fail(error instanceof StorageError ? 'storage' : 'failed')
-        }
+      onMessage(bytes) {
+        handling = handling.then(() => handle(bytes))
       },
-      onClose: (code) => fail(code === NO_AGENT ? 'offline' : 'connection'),
+      // The laptop closes right after its reply, which may still be being stored.
+      onClose: (code) =>
+        void handling.then(() => fail(code === NO_AGENT ? 'offline' : 'connection')),
     })
   }
 

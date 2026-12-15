@@ -70,7 +70,6 @@ export type Phone = {
   sockets: { opened: number }
   /** Console errors from a failed WebSocket are expected while the relay is down. */
   outage: { open: boolean }
-  signCount(): Promise<number[]>
   close(): Promise<void>
 }
 
@@ -86,7 +85,7 @@ export async function openPhone(chrome: Chrome, origin: string): Promise<Phone> 
   const page = await context.newPage()
   const cdp = await context.newCDPSession(page)
   await cdp.send('WebAuthn.enable')
-  const { authenticatorId } = await cdp.send('WebAuthn.addVirtualAuthenticator', {
+  await cdp.send('WebAuthn.addVirtualAuthenticator', {
     options: {
       protocol: 'ctap2',
       transport: 'internal',
@@ -123,10 +122,6 @@ export async function openPhone(chrome: Chrome, origin: string): Promise<Phone> 
     errors,
     sockets,
     outage,
-    async signCount() {
-      const { credentials } = await cdp.send('WebAuthn.getCredentials', { authenticatorId })
-      return credentials.map((credential) => credential.signCount)
-    },
     async close() {
       await context.close()
     },

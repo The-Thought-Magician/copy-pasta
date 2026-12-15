@@ -2,11 +2,12 @@ import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { copypasta, host, startAgent, startPair } from './lib/agent.ts'
 import { browserHealth, laptopShows, noBrowserErrors } from './lib/checks.ts'
-import { type Chrome, openPhone } from './lib/phone.ts'
+import { type Chrome, openPhone, type Phone } from './lib/phone.ts'
 import { type Proc, stop } from './lib/procs.ts'
 import { startStack } from './lib/stack.ts'
 import {
   connected,
+  diagnose,
   heading,
   lineAppears,
   phoneCheckCode,
@@ -26,9 +27,11 @@ function tamper(code: string): string {
 export async function scenarioA(chrome: Chrome): Promise<void> {
   const stack = await startStack('a')
   let agent: Proc | undefined
+  let opened: Phone | undefined
   try {
     agent = await startAgent(stack)
     const phone = await openPhone(chrome, stack.web.origin)
+    opened = phone
     const { page } = phone
     await heading(page, 'Add copy-pasta to your home screen')
     await shot(phone, 'install')
@@ -72,7 +75,8 @@ export async function scenarioA(chrome: Chrome): Promise<void> {
 
     await page.getByRole('button', { name: 'Unlock' }).click()
     await connected(page, host)
-    const unlocked = await phone.signCount()
+    const unlocks = () => (agent?.output().match(/unlock\.ok/g) ?? []).length
+    assert.equal(unlocks(), 1)
     await shot(phone, 'clipboard')
     await page.getByRole('tab', { name: 'Files' }).click()
     await shot(phone, 'files')
@@ -83,6 +87,9 @@ export async function scenarioA(chrome: Chrome): Promise<void> {
     step('unlocked with the passkey')
 
     await page.getByRole('button', { name: 'New zsh' }).click()
+    await until('the zsh prompt', 30_000, async () =>
+      /\w%/.test(await page.locator('.xterm-rows').innerText()),
+    )
     await typeLine(page, 'echo $((6*7))')
     await lineAppears(page, '42')
     await laptopShows(stack, '42')
@@ -107,11 +114,7 @@ export async function scenarioA(chrome: Chrome): Promise<void> {
     await until('a new socket', 40_000, () => phone.sockets.opened > sockets)
     await connected(page, host, 60_000)
     phone.outage.open = false
-    assert.deepEqual(
-      await phone.signCount(),
-      unlocked,
-      'the passkey was used again after the reconnect',
-    )
+    assert.equal(unlocks(), 1, 'the passkey was used again after the reconnect')
     await typeLine(page, 'echo $((7*8))')
     await lineAppears(page, '56')
     await laptopShows(stack, '56')
@@ -120,7 +123,7 @@ export async function scenarioA(chrome: Chrome): Promise<void> {
     await page.reload()
     await connected(page, host)
     assert.equal(await page.getByRole('heading', { name: 'Pair with your laptop' }).count(), 0)
-    assert.deepEqual(await phone.signCount(), unlocked)
+    assert.equal(unlocks(), 1)
     step('a reload needs no new pairing and no new unlock')
 
     await page.getByRole('button', { name: 'Lock', exact: true }).click()
@@ -139,10 +142,7 @@ export async function scenarioA(chrome: Chrome): Promise<void> {
 
     await page.getByRole('button', { name: 'Unlock' }).click()
     await connected(page, host)
-    assert.ok(
-      ((await phone.signCount())[0] ?? 0) > (unlocked[0] ?? 0),
-      'unlock did not use the passkey',
-    )
+    assert.equal(unlocks(), 2, 'unlock did not use the passkey')
     const listed = await copypasta(stack, ['devices'])
     const id = listed.out.trim().split(/\s+/)[0] ?? ''
     phone.outage.open = true
@@ -156,6 +156,7 @@ export async function scenarioA(chrome: Chrome): Promise<void> {
     noBrowserErrors(phone)
     await phone.close()
   } catch (error) {
+    await diagnose(opened, 'a')
     console.error(`agent output:\n${agent?.output()}`)
     throw error
   } finally {

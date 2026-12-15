@@ -148,6 +148,16 @@ describe('startPairing', () => {
     expect(await s.run().done).toEqual({ ok: false, reason: 'connection' })
   })
 
+  it('finishes a reply that is still being stored when the laptop closes the connection', async () => {
+    const s = await setup()
+    const pairing = s.run()
+    await until(() => s.agent.code !== undefined)
+    await s.agent.reply({ ok: true, deviceId: 'dev9', token: 'device-token' })
+    s.agent.handlers?.onClose(4410)
+    expect(await pairing.done).toEqual({ ok: true })
+    expect((await s.store.load())?.deviceId).toBe('dev9')
+  })
+
   it.each([
     ['unreadable JSON', new Uint8Array([0, 123])],
     ['an encrypted data frame', new Uint8Array(30).fill(1, 0, 1)],

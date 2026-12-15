@@ -65,3 +65,14 @@ export async function lineAppears(page: Page, wanted: string, ms = WAIT): Promis
     (await screenLines(page)).some((line) => line.trim() === wanted),
   )
 }
+
+export async function diagnose(phone: Phone | undefined, name: string): Promise<void> {
+  if (!phone) return
+  mkdirSync(SHOTS, { recursive: true })
+  await phone.page.screenshot({ path: join(SHOTS, `failure-${name}.png`) }).catch(() => undefined)
+  const text = await phone.page
+    .locator('body')
+    .innerText()
+    .catch(() => '')
+  console.error(`phone shows:\n${text}\nbrowser errors: ${JSON.stringify(phone.errors)}`)
+}

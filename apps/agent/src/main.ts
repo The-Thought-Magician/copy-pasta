@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 import { homedir, hostname } from 'node:os'
 import { join } from 'node:path'
-import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
 import { randomBytes, toBase64Url } from '@copy-pasta/protocol'
 import { Redis } from 'ioredis'
@@ -17,6 +16,7 @@ import { createInbox } from './inbox.ts'
 import { makeLogger } from './log.ts'
 import { openSource } from './outbox.ts'
 import { createPower } from './power.ts'
+import { readLine } from './readline.ts'
 import { run } from './run.ts'
 import { ensureDir, loadConfig, loadIdentity, openDevices, rpIdOf } from './store.ts'
 import { createTerminals, type SpawnPty } from './terminals.ts'
@@ -28,17 +28,6 @@ const socketPath = join(dir, 'control.sock')
 const MAX_CONNECTIONS = 16
 
 const log = makeLogger((line) => process.stderr.write(`${new Date().toISOString()} ${line}\n`))
-
-function readLine(): Promise<string | undefined> {
-  return new Promise((resolve) => {
-    const lines = createInterface({ input: process.stdin })
-    lines.once('line', (line) => {
-      lines.close()
-      resolve(line)
-    })
-    lines.once('close', () => resolve(undefined))
-  })
-}
 
 async function readStdin(): Promise<string> {
   const chunks: Buffer[] = []
@@ -134,7 +123,11 @@ const code = await runCli(process.argv.slice(2), {
   cwd: process.cwd(),
   readStdin,
   call: (request, io) => callControl(socketPath, request, io),
-  ask: (info) => askYesNo(info, { write: (text) => process.stdout.write(text), readLine }),
+  ask: (info) =>
+    askYesNo(info, {
+      write: (text) => process.stdout.write(text),
+      readLine: () => readLine(process.stdin),
+    }),
   serve,
 })
 process.exit(code)

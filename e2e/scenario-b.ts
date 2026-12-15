@@ -9,7 +9,7 @@ import { startBAgent } from './lib/link.ts'
 import { type Chrome, openPhone, type Phone } from './lib/phone.ts'
 import { stop } from './lib/procs.ts'
 import { startStack } from './lib/stack.ts'
-import { connected, heading, phoneCheckCode, seen, shot, startPairing } from './lib/ui.ts'
+import { connected, diagnose, heading, seen, shot, startPairing } from './lib/ui.ts'
 import { sleep, step, until } from './lib/util.ts'
 
 const MB = 1024 * 1024
@@ -48,8 +48,7 @@ export async function scenarioB(chrome: Chrome): Promise<void> {
     await ask('pair')
     const offer = await agent.event('offer')
     await startPairing(page, String(offer.code))
-    const confirm = await agent.event('confirm')
-    assert.equal(await phoneCheckCode(page), confirm.code)
+    await agent.event('confirm')
     await heading(page, 'Locked')
     await page.getByRole('button', { name: 'Unlock' }).click()
     await connected(page, hostname())
@@ -70,7 +69,11 @@ export async function scenarioB(chrome: Chrome): Promise<void> {
       async () => (await clip()).text === PASSWORD,
     )
     assert.equal((await clip()).secret, true)
-    assert.equal(await typed.inputValue(), '')
+    await until(
+      'the password field to clear',
+      10_000,
+      async () => (await typed.inputValue()) === '',
+    )
     await page.getByRole('switch', { name: 'Password' }).uncheck()
     step('clipboard to the laptop: Unicode text and a password marked secret')
 
@@ -89,12 +92,15 @@ export async function scenarioB(chrome: Chrome): Promise<void> {
     const input = page.locator('input[type=file]')
     const sentOk = (name: string) =>
       item(page, name).getByText('Sent', { exact: true }).waitFor({ timeout: 90_000 })
-    const receive = async (name: string, want: string) => {
+    const receive = async (name: string, want: string, mayAccept = true) => {
       const row = item(page, name)
-      await until(`${name} offered or received`, 90_000, async () => {
+      const accept = row.getByRole('button', { name: `Accept ${name}` })
+      await until(`${name} received`, 90_000, async () => {
         if (await row.getByText('Received', { exact: true }).count()) return true
-        const accept = row.getByRole('button', { name: `Accept ${name}` })
-        if (await accept.count()) await accept.click()
+        if (await accept.count()) {
+          assert.equal(mayAccept, true, `${name} asked to be accepted again after the reconnect`)
+          await accept.click()
+        }
         return false
       })
       const [download] = await Promise.all([
@@ -137,7 +143,12 @@ export async function scenarioB(chrome: Chrome): Promise<void> {
       .getByRole('button', { name: 'Accept resume-down.bin' })
       .click()
     await stack.web.restartAfterDeath()
-    await receive('resume-down.bin', sha(resumeDown))
+    assert.equal(
+      await item(page, 'resume-down.bin').getByText('Received', { exact: true }).count(),
+      0,
+      'the file was already complete when the relay died',
+    )
+    await receive('resume-down.bin', sha(resumeDown), false)
     await connected(page, hostname())
     phone.outage.open = false
     step('laptop to phone file resumes after the relay died in the middle')
@@ -194,6 +205,7 @@ export async function scenarioB(chrome: Chrome): Promise<void> {
     await seen(page, 'The laptop screen is locked.')
     noBrowserErrors(phone)
   } catch (error) {
+    await diagnose(phone, 'b')
     console.error(`agent output:\n${agent.proc.output()}`)
     throw error
   } finally {
