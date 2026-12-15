@@ -61,11 +61,21 @@ body,
 }
 
 .panel,
-.stack {
+.stack,
+.tab {
   display: flex;
   flex-direction: column;
   gap: 12px;
   padding: 12px;
+}
+
+.app .panel,
+.app .tab {
+  padding-inline: 0;
+}
+
+.app .stack {
+  padding: 0;
 }
 
 .row {
@@ -77,8 +87,16 @@ body,
 
 h1,
 h2 {
-  margin: 0 0 4px;
+  margin: 0;
   font-size: 1.2rem;
+}
+
+.tab h2:not(:first-child) {
+  margin-top: 12px;
+}
+
+p {
+  margin: 0;
 }
 
 .hint {
@@ -88,8 +106,8 @@ h2 {
 
 .btn,
 .tab-button,
-input,
-textarea,
+input:not(.xterm-helper-textarea),
+textarea:not(.xterm-helper-textarea),
 select {
   min-height: 44px;
   min-width: 44px;
@@ -99,6 +117,18 @@ select {
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: 8px;
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
+
+.btn.block,
+.stack .btn {
+  width: 100%;
 }
 
 .btn.primary {
@@ -130,11 +160,14 @@ select {
 
 .tabs {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
 }
 
 .tab-button {
-  flex: 1;
+  flex: 1 1 auto;
+  padding-inline: 8px;
+  white-space: nowrap;
 }
 
 .statusbar {
@@ -145,7 +178,11 @@ select {
 }
 
 .status {
+  min-width: 0;
+  overflow: hidden;
   font-weight: 600;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .status.connected {
@@ -163,9 +200,72 @@ select {
   gap: 4px;
 }
 
-textarea {
+textarea:not(.xterm-helper-textarea) {
   min-height: 120px;
   width: 100%;
+}
+
+.field input[type="password"] {
+  width: 100%;
+}
+
+.switch {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+}
+
+.switch input {
+  appearance: none;
+  position: relative;
+  flex: none;
+  width: 52px;
+  min-width: 0;
+  height: 32px;
+  min-height: 0;
+  padding: 0;
+  margin: 0;
+  border-radius: 16px;
+}
+
+.switch input::before {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+
+.switch input:checked {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.switch input:checked::before {
+  left: 23px;
+  background: var(--on-accent);
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+.visually-hidden:focus-visible + .btn {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .code {
@@ -201,6 +301,9 @@ textarea {
 }
 
 .dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
   position: relative;
   max-width: 420px;
   padding: 20px;
@@ -231,20 +334,28 @@ textarea {
   background: #000000;
   border-radius: 8px;
   overflow: hidden;
+  touch-action: none;
 }
 
 .keys {
   display: flex;
   gap: 6px;
   overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.keys::-webkit-scrollbar {
+  display: none;
 }
 
 .btn.key {
+  flex: none;
   padding-inline: 10px;
 }
 
 .transfers {
   list-style: none;
+  margin: 0;
   padding: 0;
   display: flex;
   flex-direction: column;
@@ -255,4 +366,17 @@ textarea {
   min-height: 44px;
   display: flex;
   align-items: center;
+}
+
+.field {
+  position: relative;
+}
+
+.transfer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
 }

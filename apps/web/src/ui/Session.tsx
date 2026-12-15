@@ -49,7 +49,7 @@ export function Session({ services }: { services: SessionServices }) {
 
   return (
     <div className="app" style={{ height: `${height}px` }}>
-      <StatusBar snapshot={snapshot} onLock={() => conn.lock()} />
+      {connected && <StatusBar snapshot={snapshot} onLock={() => conn.lock()} />}
       <StatePanel
         snapshot={snapshot}
         onUnlock={() => void conn.unlock()}

@@ -144,9 +144,9 @@ export function FilesTab({ transfers, save }: Props) {
     <section className="tab">
       <h2>Files</h2>
       <div className="field">
-        <label htmlFor={inputId}>Send files to laptop</label>
         <input
           id={inputId}
+          className="visually-hidden"
           type="file"
           multiple
           onChange={(event) => {
@@ -155,6 +155,9 @@ export function FilesTab({ transfers, save }: Props) {
             void pick(files)
           }}
         />
+        <label htmlFor={inputId} className="btn block">
+          Choose files
+        </label>
         <p className="hint">Up to 100 MB each.</p>
       </div>
       {problem && <p role="alert">{problem}</p>}

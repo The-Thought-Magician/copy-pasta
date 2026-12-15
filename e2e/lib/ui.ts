@@ -1,15 +1,59 @@
+import assert from 'node:assert/strict'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Page } from 'playwright-core'
 import type { Phone } from './phone.ts'
 import { scratch } from './stack.ts'
-import { until } from './util.ts'
+import { sleep, until } from './util.ts'
 
 const SHOTS = join(scratch, 'screens')
 const WAIT = 30_000
 
+async function problems(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const found: string[] = []
+    const wide = innerWidth
+    if (document.documentElement.scrollWidth > wide) found.push('the page scrolls sideways')
+    const skip = '.keys, .xterm, .visually-hidden, [hidden]'
+    for (const element of document.body.querySelectorAll('*')) {
+      const box = element.getBoundingClientRect()
+      if (box.width === 0 || element.closest(skip)) continue
+      if (box.right > wide + 1)
+        found.push(`<${element.tagName.toLowerCase()}> ends at ${Math.round(box.right)} of ${wide}`)
+    }
+    for (const button of document.querySelectorAll('button, label.btn, summary')) {
+      if (button.closest(skip)) continue
+      if (button.scrollWidth > button.clientWidth + 1) {
+        found.push(`the text of "${button.textContent}" is wider than its button`)
+      }
+    }
+    return found
+  })
+}
+
+async function layout(phone: Phone, name: string): Promise<void> {
+  const { page } = phone
+  const checks: [number, string | undefined][] = [
+    [390, undefined],
+    [320, undefined],
+  ]
+  if (name === 'clipboard') checks.push([320, '24px'])
+  for (const [width, size] of checks) {
+    await page.setViewportSize({ width, height: 844 })
+    if (size)
+      await page.evaluate((px) => document.documentElement.style.setProperty('font-size', px), size)
+    await sleep(150)
+    const found = await problems(page)
+    if (size) await page.evaluate(() => document.documentElement.style.removeProperty('font-size'))
+    assert.deepEqual(found, [], `${name} at ${width} px${size ? ` with ${size} text` : ''}`)
+  }
+  await page.setViewportSize({ width: 390, height: 844 })
+  await sleep(150)
+}
+
 export async function shot(phone: Phone, name: string): Promise<void> {
   mkdirSync(SHOTS, { recursive: true })
+  await layout(phone, name)
   for (const scheme of ['light', 'dark'] as const) {
     await phone.page.emulateMedia({ colorScheme: scheme })
     await phone.page.screenshot({ path: join(SHOTS, `${name}-${scheme}.png`) })
@@ -75,4 +119,46 @@ export async function diagnose(phone: Phone | undefined, name: string): Promise<
     .innerText()
     .catch(() => '')
   console.error(`phone shows:\n${text}\nbrowser errors: ${JSON.stringify(phone.errors)}`)
+}
+
+export async function terminalLooksRight(page: Page): Promise<void> {
+  const helper = page.locator('.xterm-helper-textarea')
+  const shows = await helper.evaluate((e) => getComputedStyle(e).opacity !== '0')
+  assert.equal(shows && (await helper.isVisible()), false, 'the helper textarea shows as a box')
+  assert.equal(
+    await page.locator('.xterm-char-measure-element').first().isVisible(),
+    false,
+    'the measuring row shows',
+  )
+  const term = await page.locator('.term').boundingBox()
+  const row = await page.locator('.xterm-rows > div').first().boundingBox()
+  assert.ok(
+    term && row && Math.abs(row.y - term.y) <= 4,
+    `the first row is not at the top: ${row?.y} vs ${term?.y}`,
+  )
+}
+
+async function numbers(page: Page): Promise<number[]> {
+  return (await screenLines(page))
+    .filter((line) => /^\d+$/.test(line.trim()))
+    .map((line) => Number(line))
+}
+
+export async function swipeBack(phone: Phone): Promise<void> {
+  const box = await phone.page.locator('.term').boundingBox()
+  assert.ok(box)
+  const x = box.x + box.width / 2
+  for (let swipe = 0; swipe < 12; swipe += 1) {
+    const send = (type: 'touchStart' | 'touchMove' | 'touchEnd', y?: number) =>
+      phone.cdp.send('Input.dispatchTouchEvent', {
+        type,
+        touchPoints: y === undefined ? [] : [{ x, y }],
+      })
+    await send('touchStart', box.y + 20)
+    for (let y = box.y + 20; y < box.y + box.height - 20; y += 20) await send('touchMove', y)
+    await send('touchEnd')
+  }
+  await until('an early line after swiping up', 5000, async () =>
+    (await numbers(phone.page)).some((n) => n < 60),
+  )
 }

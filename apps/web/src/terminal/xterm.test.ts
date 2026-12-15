@@ -1,3 +1,4 @@
+import { Terminal } from '@xterm/xterm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createXterm, linkHandler } from './xterm.ts'
 
@@ -82,6 +83,39 @@ describe('createXterm', () => {
     await handle.write('\u001b]52;c;aGVsbG8=\u0007')
     expect(write).not.toHaveBeenCalled()
     handle.dispose()
+  })
+
+  describe('finger scrolling', () => {
+    function touch(container: HTMLElement, type: string, ...ys: number[]) {
+      const event = new Event(type, { bubbles: true })
+      Object.defineProperty(event, 'touches', { value: ys.map((clientY) => ({ clientY })) })
+      container.dispatchEvent(event)
+    }
+
+    it('scrolls back when a finger swipes down, and forward when it swipes up', () => {
+      const scroll = vi.spyOn(Terminal.prototype, 'scrollLines')
+      const { container, handle } = setup()
+      touch(container, 'touchstart', 100)
+      touch(container, 'touchmove', 100 + 17 * 5 + 3)
+      expect(scroll).toHaveBeenLastCalledWith(-5)
+      touch(container, 'touchmove', 100 + 17 * 5 - 17 * 2)
+      expect(scroll).toHaveBeenLastCalledWith(2)
+      expect(scroll).toHaveBeenCalledTimes(2)
+      handle.dispose()
+    })
+
+    it('ignores a move that did not start on the terminal, a tiny move and a lifted finger', () => {
+      const scroll = vi.spyOn(Terminal.prototype, 'scrollLines')
+      const { container, handle } = setup()
+      touch(container, 'touchmove', 500)
+      touch(container, 'touchstart', 100)
+      touch(container, 'touchmove', 105)
+      touch(container, 'touchmove')
+      touch(container, 'touchend')
+      touch(container, 'touchmove', 500)
+      expect(scroll).not.toHaveBeenCalled()
+      handle.dispose()
+    })
   })
 
   it('never opens a link', () => {

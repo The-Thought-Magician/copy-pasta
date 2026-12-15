@@ -30,7 +30,7 @@ describe('picking files', () => {
     const s = setup()
     const a = new File(['a'], 'a.txt')
     const b = new File(['b'], 'b.txt')
-    await s.user.upload(screen.getByLabelText('Send files to laptop'), [a, b])
+    await s.user.upload(screen.getByLabelText('Choose files'), [a, b])
     expect(s.transfers.sendFile).toHaveBeenCalledTimes(2)
     expect(s.transfers.sendFile).toHaveBeenCalledWith(a)
     expect(s.transfers.sendFile).toHaveBeenCalledWith(b)
@@ -39,7 +39,7 @@ describe('picking files', () => {
   it('names a file that is over 100 MB and sends the rest', async () => {
     const s = setup()
     vi.mocked(s.transfers.sendFile).mockRejectedValueOnce(new TooLargeError())
-    await s.user.upload(screen.getByLabelText('Send files to laptop'), [
+    await s.user.upload(screen.getByLabelText('Choose files'), [
       new File(['x'], 'big.iso'),
       new File(['y'], 'small.txt'),
     ])
@@ -52,13 +52,13 @@ describe('picking files', () => {
   it('names a file it could not read', async () => {
     const s = setup()
     vi.mocked(s.transfers.sendFile).mockRejectedValueOnce(new Error('read'))
-    await s.user.upload(screen.getByLabelText('Send files to laptop'), new File(['x'], 'gone.txt'))
+    await s.user.upload(screen.getByLabelText('Choose files'), new File(['x'], 'gone.txt'))
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not read gone.txt.')
   })
 
   it('ignores a change that carries no files', () => {
     const s = setup()
-    const input = screen.getByLabelText('Send files to laptop')
+    const input = screen.getByLabelText('Choose files')
     Object.defineProperty(input, 'files', { value: null, configurable: true })
     fireEvent.change(input)
     expect(s.transfers.sendFile).not.toHaveBeenCalled()
@@ -66,7 +66,7 @@ describe('picking files', () => {
 
   it('lets the same file be picked again', async () => {
     const s = setup()
-    const input = screen.getByLabelText('Send files to laptop') as HTMLInputElement
+    const input = screen.getByLabelText('Choose files') as HTMLInputElement
     await s.user.upload(input, new File(['x'], 'a.txt'))
     expect(input.value).toBe('')
   })

@@ -129,7 +129,7 @@ export function ClipboardTab({ conn, clipboard, schedule }: Props) {
         />
         Password
       </label>
-      <button type="button" className="btn primary" disabled={busy || !text} onClick={send}>
+      <button type="button" className="btn primary block" disabled={busy || !text} onClick={send}>
         {busy ? 'Sending' : 'Send to laptop'}
       </button>
 

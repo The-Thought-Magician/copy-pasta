@@ -44,10 +44,10 @@ describe('Session', () => {
     expect(screen.getByRole('tabpanel', { name: 'Power' })).toBeInTheDocument()
     expect(screen.queryByRole('tabpanel', { name: 'Clipboard' })).toBeNull()
     await user.click(screen.getByRole('tab', { name: 'Files' }))
-    expect(screen.getByLabelText('Send files to laptop')).toBeInTheDocument()
+    expect(screen.getByLabelText('Choose files')).toBeInTheDocument()
   })
 
-  it('always shows the state, and Lock locks', async () => {
+  it('shows the connected state with a Lock button, and Lock locks', async () => {
     const { conn, user } = setup()
     expect(screen.getByRole('status')).toHaveTextContent('Connected to LAPTOP')
     await user.click(screen.getByRole('button', { name: 'Lock' }))
@@ -57,6 +57,8 @@ describe('Session', () => {
   it('shows one Unlock button instead of the tabs while locked', async () => {
     const { conn, user } = setup()
     act(() => conn.set({ status: 'locked' }))
+    expect(screen.queryByRole('status')).toBeNull()
+    expect(screen.getAllByText('Locked')).toHaveLength(1)
     expect(screen.queryByRole('tab')).toBeNull()
     expect(screen.queryByRole('tabpanel')).toBeNull()
     expect(conn.unlocks).toBe(0)

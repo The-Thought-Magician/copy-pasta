@@ -14,6 +14,8 @@ export type TerminalHandle = {
 export type CreateTerminal = (container: HTMLElement) => TerminalHandle
 
 const OSC_CLIPBOARD = 52
+// xterm.js does not scroll on touch, and a row is about this tall at the 14 px font.
+const ROW_PX = 17
 
 export const linkHandler: ILinkHandler = {
   activate() {},
@@ -31,6 +33,21 @@ export const createXterm: CreateTerminal = (container) => {
   term.loadAddon(fitAddon)
   term.parser.registerOscHandler(OSC_CLIPBOARD, () => true)
   term.open(container)
+  let fingerY: number | undefined
+  container.addEventListener('touchstart', (event) => {
+    fingerY = event.touches[0]?.clientY
+  })
+  container.addEventListener('touchmove', (event) => {
+    const touch = event.touches[0]
+    if (fingerY === undefined || !touch) return
+    const rows = Math.trunc((fingerY - touch.clientY) / ROW_PX)
+    if (rows === 0) return
+    fingerY -= rows * ROW_PX
+    term.scrollLines(rows)
+  })
+  container.addEventListener('touchend', () => {
+    fingerY = undefined
+  })
   return {
     write: (data) => new Promise((resolve) => term.write(data, resolve)),
     type: (data) => term.input(data),

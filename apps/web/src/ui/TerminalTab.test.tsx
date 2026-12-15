@@ -375,6 +375,18 @@ describe('size and connection', () => {
     expect(s.conn.waiting).toHaveLength(2)
   })
 
+  it('clears an earlier problem when it attaches again', async () => {
+    const s = setup({ terms: [{ id: ID, shell: 'zsh' }] })
+    await s.user.click(screen.getByRole('button', { name: 'Open zsh 1' }))
+    await act(async () =>
+      s.conn.last.reject(new RequestError('lost', 'The laptop is not connected.')),
+    )
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    act(() => s.conn.set({ epoch: 2 }))
+    await act(async () => s.conn.last.resolve({ t: 'ok', re: 'r2' }))
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
   it('shows why re-attaching failed', async () => {
     const s = setup()
     await openNew(s)

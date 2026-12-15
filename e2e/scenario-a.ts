@@ -11,9 +11,12 @@ import {
   heading,
   lineAppears,
   phoneCheckCode,
+  screenLines,
   seen,
   shot,
   startPairing,
+  swipeBack,
+  terminalLooksRight,
   typeLine,
 } from './lib/ui.ts'
 import { step, until } from './lib/util.ts'
@@ -95,6 +98,25 @@ export async function scenarioA(chrome: Chrome): Promise<void> {
     await laptopShows(stack, '42')
     await shot(phone, 'terminal-zsh')
     step('zsh prints 42 on the phone and on the laptop')
+    await terminalLooksRight(page)
+    step('the terminal is styled: no helper box, no measuring row, first row on top')
+
+    await typeLine(page, 'for i in $(seq 1 200); do echo $i; sleep 0.02; done')
+    await lineAppears(page, '200')
+    await swipeBack(phone)
+    step('a finger swipe scrolls back to an early line of 200')
+    await typeLine(page, 'seq 1 100 | less')
+    await until('less', 15_000, async () =>
+      (await screenLines(page)).some((line) => line.trim() === ':'),
+    )
+    await page.keyboard.press('G')
+    await until('the end of less', 15_000, async () =>
+      (await screenLines(page)).some((line) => line.trim() === '(END)'),
+    )
+    await page.keyboard.press('q')
+    await typeLine(page, 'echo $((9*9))')
+    await lineAppears(page, '81')
+    step('less still works as a full-screen program')
 
     await page.getByRole('button', { name: 'Back' }).click()
     await page.getByRole('button', { name: 'New PowerShell' }).click()

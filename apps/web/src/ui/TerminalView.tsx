@@ -105,6 +105,7 @@ export function TerminalView({
     const { cols, rows } = size.current
     conn
       .request((re) => ({ t: 'term.attach', re, id, cols, rows }))
+      .then(() => setProblem(undefined))
       .catch((error: unknown) => setProblem(errorText(error)))
   }, [conn, id, snapshot.status, snapshot.epoch])
 
