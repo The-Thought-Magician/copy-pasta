@@ -1,4 +1,4 @@
-import { generateIdentity, pairChallenge, toBase64Url } from '@copy-pasta/protocol'
+import { generateIdentity, type Identity, pairChallenge, toBase64Url } from '@copy-pasta/protocol'
 import { IDBFactory } from 'fake-indexeddb'
 import { describe, expect, it, vi } from 'vitest'
 import { FakePairAgent, newOffer } from '../../test/fake-pair-agent.ts'
@@ -6,12 +6,18 @@ import { registration } from '../../test/fixtures.ts'
 import { FakeScheduler } from '../../test/scheduler.ts'
 import { until } from '../../test/until.ts'
 import { openStore } from '../storage.ts'
-import { PasskeyError } from './passkey.ts'
 import { startPairing } from './pairing.ts'
+import { PasskeyError } from './passkey.ts'
 
 const NOW = 1_000_000
 
-async function setup(options: { exp?: number; text?: (text: string) => string } = {}) {
+async function setup(
+  options: {
+    exp?: number
+    text?: (text: string) => string
+    identity?: () => Promise<Identity>
+  } = {},
+) {
   const { offer, text } = await newOffer(options.exp ?? NOW + 300_000)
   const agent = new FakePairAgent(offer)
   const store = openStore(new IDBFactory())
@@ -26,7 +32,7 @@ async function setup(options: { exp?: number; text?: (text: string) => string } 
       store,
       schedule: scheduler.schedule,
       deviceName: 'My phone',
-      generateIdentity: () => generateIdentity(),
+      generateIdentity: options.identity ?? (() => generateIdentity()),
       onCode,
     })
   return { agent, store, scheduler, passkeys, onCode, offer, text, run }
@@ -42,7 +48,11 @@ describe('startPairing', () => {
     expect(s.agent.token).toBe('pair-token')
     expect(s.agent.request?.name).toBe('My phone')
     expect(s.agent.request?.passkey).toEqual(registration)
-    const challenge = await pairChallenge(s.offer.id, s.offer.agentKey, s.agent.request?.deviceKey ?? new Uint8Array())
+    const challenge = await pairChallenge(
+      s.offer.id,
+      s.offer.agentKey,
+      s.agent.request?.deviceKey ?? new Uint8Array(),
+    )
     expect(s.passkeys.register).toHaveBeenCalledWith(challenge, 'My phone')
 
     await s.agent.reply({ ok: true, deviceId: 'dev9', token: 'device-token' })
@@ -121,6 +131,11 @@ describe('startPairing', () => {
     expect(await s.run().done).toEqual({ ok: false, reason: 'passkey-failed' })
   })
 
+  it('reports an unexpected failure while preparing', async () => {
+    const s = await setup({ identity: () => Promise.reject(new Error('no crypto')) })
+    expect(await s.run().done).toEqual({ ok: false, reason: 'failed' })
+  })
+
   it('says the laptop is offline on close code 4404', async () => {
     const s = await setup()
     s.agent.failOpen = 4404
@@ -133,11 +148,14 @@ describe('startPairing', () => {
     expect(await s.run().done).toEqual({ ok: false, reason: 'connection' })
   })
 
-  it('reports a reply that cannot be read as a failure', async () => {
+  it.each([
+    ['unreadable JSON', new Uint8Array([0, 123])],
+    ['an encrypted data frame', new Uint8Array(30).fill(1, 0, 1)],
+  ])('reports %s as a failure', async (_name, bytes) => {
     const s = await setup()
     const pairing = s.run()
     await until(() => s.agent.code !== undefined)
-    s.agent.handlers?.onMessage(new Uint8Array([0, 123]))
+    s.agent.handlers?.onMessage(bytes)
     expect(await pairing.done).toEqual({ ok: false, reason: 'failed' })
   })
 

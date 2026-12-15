@@ -6,8 +6,8 @@ import {
   encodeOffer,
   generateIdentity,
   type Offer,
-  pairCode,
   type PairRequest,
+  pairCode,
   randomBytes,
   randomId,
 } from '@copy-pasta/protocol'
