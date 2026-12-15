@@ -13,10 +13,11 @@ export type TermControl = {
 
 type TermControlDeps = {
   terminals: Terminals
+  allowed(): boolean
   post(message: AgentMessage): Promise<void>
 }
 
-export function createTermControl({ terminals, post }: TermControlDeps): TermControl {
+export function createTermControl({ terminals, allowed, post }: TermControlDeps): TermControl {
   const attached = new Map<string, Attachment>()
 
   const sink: TermSink = {
@@ -33,6 +34,11 @@ export function createTermControl({ terminals, post }: TermControlDeps): TermCon
     else await post({ t: 'error', code: 'not_attached', message: 'terminal is not attached' })
   }
 
+  function refuse(attachment: Attachment, re: string): Promise<void> {
+    attachment.detach()
+    return post({ t: 'error', code: 'locked', message: 'locked while opening', re })
+  }
+
   async function run(message: TermMessage): Promise<void> {
     switch (message.t) {
       case 'term.open': {
@@ -42,15 +48,15 @@ export function createTermControl({ terminals, post }: TermControlDeps): TermCon
           message.rows,
           sink,
         )
+        if (!allowed()) return refuse(attachment, message.re)
         attached.set(id, attachment)
         return post({ t: 'term.opened', re: message.re, id })
       }
       case 'term.attach': {
         attached.get(message.id)?.detach()
-        attached.set(
-          message.id,
-          await terminals.attach(message.id, message.cols, message.rows, sink),
-        )
+        const attachment = await terminals.attach(message.id, message.cols, message.rows, sink)
+        if (!allowed()) return refuse(attachment, message.re)
+        attached.set(message.id, attachment)
         return post({ t: 'ok', re: message.re })
       }
       case 'term.input':

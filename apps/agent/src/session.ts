@@ -46,6 +46,7 @@ export function fitsMessage(text: string): boolean {
   )
 }
 
+const GUARDED = new Set(['term.output', 'term.opened', 'clip.value', 'file.offer', 'file.chunk'])
 const PASSIVE = new Set(['file.ack', 'file.chunk', 'file.done', 'file.cancel'])
 
 export type Live = {
@@ -167,6 +168,7 @@ export function createSession(ctx: SessionCtx, conn: Uint8Array, target: Target)
 
     function post(message: AgentMessage | FileChunk): Promise<void> {
       if (closed) return Promise.resolve()
+      if (GUARDED.has(message.t) && !ctx.windows.isOpen(current.id)) return Promise.resolve()
       const sealed = tail.then(async () => ({
         published: ctx.publish(conn, {
           event: 'data',
@@ -185,7 +187,11 @@ export function createSession(ctx: SessionCtx, conn: Uint8Array, target: Target)
         })
     }
 
-    const control = createTermControl({ terminals: ctx.terminals, post })
+    const control = createTermControl({
+      terminals: ctx.terminals,
+      allowed: () => !closed && ctx.windows.isOpen(current.id),
+      post,
+    })
     const transfers = createTransfers({
       inbox: ctx.inbox,
       openSource: ctx.openSource,
