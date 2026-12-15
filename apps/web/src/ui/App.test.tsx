@@ -3,8 +3,8 @@ import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { FakeConnection } from '../../test/fake-connection.ts'
-import { fakeTransfers } from '../../test/fake-transfers.ts'
 import { FakeViewport, fakeTerminals } from '../../test/fake-terminal.ts'
+import { fakeTransfers } from '../../test/fake-transfers.ts'
 import { FakeScheduler } from '../../test/scheduler.ts'
 import type { Credentials } from '../storage.ts'
 import { App } from './App.tsx'
@@ -56,7 +56,9 @@ async function setup(
       platform="ios"
       initialCode={options.initialCode}
       credentials={options.paired ? creds : undefined}
-      camera={{ open: async () => ({ stream: {} as MediaStream, read: () => undefined, stop: () => {} }) }}
+      camera={{
+        open: async () => ({ stream: {} as MediaStream, read: () => undefined, stop: () => {} }),
+      }}
       pair={pair}
       loadCredentials={loadCredentials}
       startSession={startSession}
@@ -79,7 +81,9 @@ async function setup(
 describe('App', () => {
   it('asks the user to add it to the home screen first, with a way to carry on', async () => {
     const s = await setup({ standalone: false })
-    expect(screen.getByRole('heading', { name: 'Add copy-pasta to your home screen' })).toBeInTheDocument()
+    expect(
+      screen.getByRole('heading', { name: 'Add copy-pasta to your home screen' }),
+    ).toBeInTheDocument()
     await s.user.click(screen.getByRole('button', { name: 'Continue in the browser' }))
     expect(screen.getByRole('heading', { name: 'Pair with your laptop' })).toBeInTheDocument()
   })
@@ -118,7 +122,9 @@ describe('App', () => {
     await s.user.click(screen.getByText('Settings'))
     await s.user.click(screen.getByRole('button', { name: 'Forget this laptop' }))
     await s.user.click(screen.getByRole('button', { name: 'Forget' }))
-    await waitFor(() => expect(screen.getByRole('heading', { name: 'Pair with your laptop' })).toBeInTheDocument())
+    await waitFor(() =>
+      expect(screen.getByRole('heading', { name: 'Pair with your laptop' })).toBeInTheDocument(),
+    )
     expect(s.forget).toHaveBeenCalledOnce()
     expect(s.stop).toHaveBeenCalled()
   })
