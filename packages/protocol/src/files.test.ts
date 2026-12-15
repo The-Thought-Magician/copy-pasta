@@ -83,7 +83,7 @@ async function transfer(
   return run
 }
 
-function pattern(length: number): Uint8Array {
+function pattern(length: number): Uint8Array<ArrayBuffer> {
   return new Uint8Array(length).map((_, i) => (i * 31 + 7) % 251)
 }
 
@@ -572,8 +572,14 @@ describe('cancel', () => {
     ).toEqual([])
   })
 
-  it('has nothing to cancel before an offer', () => {
-    expect(new FileReceiver(memorySink()).cancel('x')).toEqual([])
+  it('has nothing to send when cancelled before an offer', async () => {
+    const receiver = new FileReceiver(memorySink())
+    expect(receiver.cancel('x')).toEqual([])
+    expect(receiver.status).toBe('waiting')
+    const sender = new FileSender(await source(pattern(5)))
+    expect(sender.cancel('x')).toEqual([])
+    expect(sender.status).toBe('cancelled')
+    expect(() => sender.offer()).toThrow(ProtocolError)
   })
 
   it('does nothing after a transfer is done', async () => {

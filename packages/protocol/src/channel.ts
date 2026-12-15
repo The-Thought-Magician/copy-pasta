@@ -1,6 +1,7 @@
 import { ProtocolError } from './errors.ts'
 import { decodeFrame, encodeDataFrame } from './frame.ts'
 import { MAX_PLAINTEXT } from './limits.ts'
+import { serial } from './queue.ts'
 
 export type Channel = {
   seal(bytes: Uint8Array): Promise<Uint8Array<ArrayBuffer>>
@@ -17,15 +18,6 @@ function nonce(counter: bigint): Uint8Array<ArrayBuffer> {
   const out = new Uint8Array(12)
   out.set(counterBytes(counter), 4)
   return out
-}
-
-function serial(): <T>(task: () => Promise<T>) => Promise<T> {
-  let tail: Promise<unknown> = Promise.resolve()
-  return (task) => {
-    const next = tail.then(task)
-    tail = next.catch(() => undefined)
-    return next
-  }
 }
 
 export function createChannel(sendKey: CryptoKey, recvKey: CryptoKey): Channel {
