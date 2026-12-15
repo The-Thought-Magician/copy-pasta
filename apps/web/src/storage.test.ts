@@ -1,5 +1,5 @@
 import { generateIdentity } from '@copy-pasta/protocol'
-import { IDBFactory } from 'fake-indexeddb'
+import { IDBFactory, IDBObjectStore } from 'fake-indexeddb'
 import { describe, expect, it, vi } from 'vitest'
 import { type Credentials, openStore, requestPersistence } from './storage.ts'
 
@@ -26,8 +26,8 @@ describe('store', () => {
     await store.save(creds)
     const back = await store.load()
     expect(back?.deviceId).toBe('dev1')
-    expect(back?.agentKey).toEqual(creds.agentKey)
-    expect(back?.devicePublicKey).toEqual(creds.devicePublicKey)
+    expect([...(back?.agentKey ?? [])]).toEqual([...creds.agentKey])
+    expect([...(back?.devicePublicKey ?? [])]).toEqual([...creds.devicePublicKey])
     expect(back?.credentialId).toBe('AQIDBA')
     expect(back?.token).toBe('tok1')
     expect(back?.deviceKey.type).toBe('private')
@@ -71,7 +71,21 @@ describe('store', () => {
     await expect(openStore(idb).load()).rejects.toThrow('denied')
   })
 
-  it('reports a failed transaction', async () => {
+  it('reports an aborted transaction', async () => {
+    const put = IDBObjectStore.prototype.put
+    vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (
+      this: IDBObjectStore,
+      ...args
+    ) {
+      const request = put.apply(this, args)
+      this.transaction.abort()
+      return request
+    })
+    await expect(openStore(new IDBFactory()).save(await sample())).rejects.toBeDefined()
+    vi.restoreAllMocks()
+  })
+
+  it('reports a value that cannot be stored', async () => {
     const idb = new IDBFactory()
     const store = openStore(idb)
     await store.save(await sample())
