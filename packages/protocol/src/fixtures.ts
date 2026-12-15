@@ -1,4 +1,6 @@
-export const registration = {
+import type { Assertion, Registration } from './webauthn.ts'
+
+export const registration: Registration = {
   id: 'AQIDBA',
   rawId: 'AQIDBA',
   type: 'public-key',
@@ -9,9 +11,9 @@ export const registration = {
     attestationObject: 'o2NmbXRkbm9uZQ',
     transports: ['internal'],
   },
-} as const
+}
 
-export const assertion = {
+export const assertion: Assertion = {
   id: 'AQIDBA',
   rawId: 'AQIDBA',
   type: 'public-key',
@@ -21,4 +23,4 @@ export const assertion = {
     authenticatorData: 'SZYN5YgOjGh0NBcPZHZgW4_krrmihjLHmVzzuoMdl2M',
     signature: 'MEUCIQDx',
   },
-} as const
+}

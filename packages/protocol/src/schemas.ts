@@ -13,3 +13,5 @@ export function b64uSchema(byteLength?: number) {
 }
 
 export const idSchema = b64uSchema(16)
+
+export const deviceIdSchema = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/)
