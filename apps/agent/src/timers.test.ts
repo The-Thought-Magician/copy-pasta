@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { realTimers } from './timers.ts'
+import { FakeTimers } from '../test/fakes.ts'
+import { every, realTimers } from './timers.ts'
 
 describe('realTimers', () => {
   it('reports the wall clock', () => {
@@ -18,5 +19,33 @@ describe('realTimers', () => {
     cancel()
     await new Promise((resolve) => setTimeout(resolve, 30))
     expect(ran).toBe(false)
+  })
+})
+
+describe('every', () => {
+  it('calls the function at each interval until cancelled', () => {
+    const timers = new FakeTimers()
+    let calls = 0
+    const cancel = every(timers, 100, () => {
+      calls += 1
+    })
+    timers.advance(99)
+    expect(calls).toBe(0)
+    timers.advance(1)
+    timers.advance(200)
+    expect(calls).toBe(3)
+    cancel()
+    timers.advance(1000)
+    expect(calls).toBe(3)
+    expect(timers.pending).toBe(0)
+  })
+
+  it('can be cancelled before the first call', () => {
+    const timers = new FakeTimers()
+    every(timers, 100, () => {
+      throw new Error('must not run')
+    })()
+    timers.advance(1000)
+    expect(timers.pending).toBe(0)
   })
 })

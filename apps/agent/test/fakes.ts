@@ -30,7 +30,7 @@ export class FakeRedis extends EventEmitter {
 }
 
 export class FakeTimers {
-  time = 1_000_000
+  time = 1_700_000_000_000
   #pending: { at: number; fn: () => void; id: number }[] = []
   #next = 0
 
