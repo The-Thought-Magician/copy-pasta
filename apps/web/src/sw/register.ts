@@ -1,5 +1,5 @@
 type Navigator = {
-  serviceWorker?: { register(url: string): Promise<{ update(): Promise<void> }> }
+  serviceWorker?: { register(url: string): Promise<{ update(): Promise<unknown> }> }
 }
 
 type Doc = EventTarget & { visibilityState: DocumentVisibilityState }
