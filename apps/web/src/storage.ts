@@ -1,8 +1,8 @@
 export type Credentials = {
   deviceId: string
   deviceKey: CryptoKey
-  devicePublicKey: Uint8Array
-  agentKey: Uint8Array
+  devicePublicKey: Uint8Array<ArrayBuffer>
+  agentKey: Uint8Array<ArrayBuffer>
   credentialId: string
   token: string
 }
