@@ -135,3 +135,65 @@ export class FakeSpawn {
     return pty
   }
 }
+
+import type { Attachment, Shell, Terminals, TermSink } from '../src/terminals.ts'
+
+export class FakeAttachment implements Attachment {
+  written: string[] = []
+  resizes: [number, number][] = []
+  detaches = 0
+
+  write(data: string): void {
+    this.written.push(data)
+  }
+
+  resize(cols: number, rows: number): void {
+    this.resizes.push([cols, rows])
+  }
+
+  detach(): void {
+    this.detaches += 1
+  }
+}
+
+export class FakeTerminals implements Terminals {
+  terms: { id: string; shell: Shell }[] = []
+  attachments: FakeAttachment[] = []
+  sinks: TermSink[] = []
+  calls: string[] = []
+  failure: Error | undefined
+  nextId = 'AAAAAAAAAAAAAAAAAAAAAA'
+
+  async load(): Promise<void> {
+    this.calls.push('load')
+  }
+
+  list(): { id: string; shell: Shell }[] {
+    return this.terms.map((term) => ({ ...term }))
+  }
+
+  async open(shell: Shell, cols: number, rows: number, sink: TermSink) {
+    this.calls.push(`open ${shell} ${cols}x${rows}`)
+    if (this.failure) throw this.failure
+    const attachment = new FakeAttachment()
+    this.attachments.push(attachment)
+    this.sinks.push(sink)
+    this.terms.push({ id: this.nextId, shell })
+    return { id: this.nextId, attachment }
+  }
+
+  async attach(id: string, cols: number, rows: number, sink: TermSink): Promise<Attachment> {
+    this.calls.push(`attach ${id} ${cols}x${rows}`)
+    if (this.failure) throw this.failure
+    const attachment = new FakeAttachment()
+    this.attachments.push(attachment)
+    this.sinks.push(sink)
+    return attachment
+  }
+
+  async kill(id: string): Promise<void> {
+    this.calls.push(`kill ${id}`)
+    if (this.failure) throw this.failure
+    this.terms = this.terms.filter((term) => term.id !== id)
+  }
+}
