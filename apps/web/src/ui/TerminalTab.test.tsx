@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { FakeConnection } from '../../test/fake-connection.ts'
 import { FakeViewport, fakeTerminals } from '../../test/fake-terminal.ts'
 import { RequestError } from '../net/connection.ts'
+import { LEAVE_SCROLLBACK } from '../terminal/keys.ts'
 import { TerminalTab } from './TerminalTab.tsx'
 
 const ID = randomId()
@@ -165,7 +166,37 @@ describe('opening and using a terminal', () => {
     expect(s.conn.last.message).toEqual({ t: 'term.attach', re: 'r1', id: ID, cols: 80, rows: 24 })
     await act(async () => s.conn.last.resolve({ t: 'ok', re: 'r1' }))
     s.terminals.last.type('x')
-    expect(inputs(s.conn)).toEqual(['x'])
+    s.terminals.last.type('y')
+    expect(inputs(s.conn)).toEqual([LEAVE_SCROLLBACK, 'x', 'y'])
+  })
+
+  it('leaves tmux copy mode before the first input after a swipe', async () => {
+    const s = setup()
+    await openNew(s)
+    s.terminals.last.type('a')
+    s.terminals.last.markScrolled()
+    s.terminals.last.type('b')
+    s.terminals.last.type('c')
+    expect(inputs(s.conn)).toEqual(['a', LEAVE_SCROLLBACK, 'b', 'c'])
+  })
+
+  it('does not leave copy mode for the mouse reports of a swipe', async () => {
+    const s = setup()
+    await openNew(s)
+    s.terminals.last.markScrolled()
+    s.terminals.last.type('\u001b[<64;10;5M')
+    s.terminals.last.type('\u001b[<64;10;5M')
+    s.terminals.last.type('a')
+    expect(inputs(s.conn)).toEqual(['\u001b[<64;10;5M', '\u001b[<64;10;5M', LEAVE_SCROLLBACK, 'a'])
+  })
+
+  it('leaves copy mode before the first input after a reconnect', async () => {
+    const s = setup()
+    await openNew(s)
+    act(() => s.conn.set({ status: 'connecting' }))
+    act(() => s.conn.set({ status: 'connected', epoch: 2 }))
+    s.terminals.last.type('a')
+    expect(inputs(s.conn)).toEqual([LEAVE_SCROLLBACK, 'a'])
   })
 
   it('shows why attaching failed', async () => {

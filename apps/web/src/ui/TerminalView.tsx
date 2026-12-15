@@ -1,6 +1,12 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { Connection } from '../net/connection.ts'
-import { applyCtrl, KEY_ROW, splitInput } from '../terminal/keys.ts'
+import {
+  applyCtrl,
+  isMouseReport,
+  KEY_ROW,
+  LEAVE_SCROLLBACK,
+  splitInput,
+} from '../terminal/keys.ts'
 import type { CreateTerminal, TerminalHandle } from '../terminal/xterm.ts'
 import type { Viewport } from '../viewport.ts'
 import { ConfirmDialog } from './ConfirmDialog.tsx'
@@ -50,6 +56,8 @@ export function TerminalView({
       ctrlRef.current = false
       setCtrl(false)
     }
+    if (!isMouseReport(data) && handle.current?.takeScrolled())
+      conn.send({ t: 'term.input', id: current, data: LEAVE_SCROLLBACK })
     for (const piece of splitInput(out)) conn.send({ t: 'term.input', id: current, data: piece })
   }
 
@@ -65,6 +73,7 @@ export function TerminalView({
     if (!element) return
     const terminal = createTerminal(element)
     handle.current = terminal
+    if (target.kind === 'attach') terminal.markScrolled()
     const off = terminal.onData((data) => send.current(data))
     size.current = terminal.fit()
     const { cols, rows } = size.current
@@ -102,6 +111,7 @@ export function TerminalView({
   useEffect(() => {
     if (!id || snapshot.status !== 'connected' || attachedEpoch.current === snapshot.epoch) return
     attachedEpoch.current = snapshot.epoch
+    handle.current?.markScrolled()
     const { cols, rows } = size.current
     conn
       .request((re) => ({ t: 'term.attach', re, id, cols, rows }))

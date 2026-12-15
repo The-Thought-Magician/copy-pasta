@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { copypasta, host, startAgent, startPair } from './lib/agent.ts'
-import { browserHealth, laptopShows, noBrowserErrors } from './lib/checks.ts'
+import { browserHealth, laptopShows, noBrowserErrors, tmuxText } from './lib/checks.ts'
 import { type Chrome, openPhone, type Phone } from './lib/phone.ts'
 import { type Proc, stop } from './lib/procs.ts'
 import { startStack } from './lib/stack.ts'
@@ -10,12 +10,15 @@ import {
   diagnose,
   heading,
   lineAppears,
+  numbers,
   phoneCheckCode,
   screenLines,
   seen,
   shot,
   startPairing,
-  swipeBack,
+  swipeBackUntil,
+  swipeForward,
+  tapTerminal,
   terminalLooksRight,
   typeLine,
 } from './lib/ui.ts'
@@ -101,13 +104,40 @@ export async function scenarioA(chrome: Chrome): Promise<void> {
     await terminalLooksRight(page)
     step('the terminal is styled: no helper box, no measuring row, first row on top')
 
-    await typeLine(page, 'for i in $(seq 1 200); do echo $i; sleep 0.02; done')
-    await lineAppears(page, '200')
-    await swipeBack(phone)
-    step('a finger swipe scrolls back to an early line of 200')
+    await typeLine(page, 'seq 1 2000')
+    await lineAppears(page, '2000')
+    await swipeBackUntil(phone, 200)
+    await typeLine(page, 'echo live-ok')
+    await lineAppears(page, 'live-ok')
+    await laptopShows(stack, 'live-ok')
+    assert.ok(
+      (await numbers(page)).some((n) => n > 1900),
+      'typing did not return to the live prompt',
+    )
+    step(
+      '2000 lines in one burst: a swipe reaches an early number, typing returns to the live prompt',
+    )
+
+    await tapTerminal(phone)
+    await typeLine(page, 'echo tap-ok')
+    await laptopShows(stack, 'tap-ok')
+    assert.doesNotMatch(
+      tmuxText(stack),
+      /\[<\d+;\d+;\d+[Mm]/,
+      'a tap put a mouse report in the shell',
+    )
+    step('a tap focuses the keyboard and sends no mouse click to the shell')
+
     await typeLine(page, 'seq 1 100 | less')
     await until('less', 15_000, async () =>
       (await screenLines(page)).some((line) => line.trim() === ':'),
+    )
+    assert.ok((await numbers(page)).includes(1))
+    await swipeForward(phone)
+    await until(
+      'less scrolled by the swipe',
+      10_000,
+      async () => !(await numbers(page)).includes(1),
     )
     await page.keyboard.press('G')
     await until('the end of less', 15_000, async () =>
@@ -116,7 +146,7 @@ export async function scenarioA(chrome: Chrome): Promise<void> {
     await page.keyboard.press('q')
     await typeLine(page, 'echo $((9*9))')
     await lineAppears(page, '81')
-    step('less still works as a full-screen program')
+    step('less still works, by key and by swipe')
 
     await page.getByRole('button', { name: 'Back' }).click()
     await page.getByRole('button', { name: 'New PowerShell' }).click()
@@ -126,10 +156,17 @@ export async function scenarioA(chrome: Chrome): Promise<void> {
     await typeLine(page, '6*7')
     await lineAppears(page, '42', 60_000)
     step('PowerShell prints 42')
+    await typeLine(page, '1..2000')
+    await lineAppears(page, '2000', 60_000)
+    await swipeBackUntil(phone, 200)
+    await typeLine(page, '"ps-live"')
+    await lineAppears(page, 'ps-live')
+    step('PowerShell: a swipe reaches an early number and typing returns to the live prompt')
 
     await page.getByRole('button', { name: 'Back' }).click()
     await shot(phone, 'terminals-two')
     await page.getByRole('button', { name: 'Open zsh 1' }).click()
+    await swipeBackUntil(phone, 200)
     const sockets = phone.sockets.opened
     phone.outage.open = true
     await stack.web.restart()
@@ -140,7 +177,13 @@ export async function scenarioA(chrome: Chrome): Promise<void> {
     await typeLine(page, 'echo $((7*8))')
     await lineAppears(page, '56')
     await laptopShows(stack, '56')
-    step('after a relay restart the terminal reattaches without a new unlock')
+    step(
+      'after a relay restart the terminal reattaches without a new unlock, typing leaves scrollback',
+    )
+    await swipeBackUntil(phone, 200)
+    await typeLine(page, 'echo again-ok')
+    await lineAppears(page, 'again-ok')
+    step('after the restart the earlier history is still reachable')
 
     await page.reload()
     await connected(page, host)

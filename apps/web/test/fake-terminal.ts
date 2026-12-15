@@ -10,6 +10,17 @@ export class FakeTerminal implements TerminalHandle {
   disposed = false
 
   pasted: string[] = []
+  scrolled = false
+
+  markScrolled(): void {
+    this.scrolled = true
+  }
+
+  takeScrolled(): boolean {
+    const was = this.scrolled
+    this.scrolled = false
+    return was
+  }
 
   paste(text: string): void {
     this.pasted.push(text)

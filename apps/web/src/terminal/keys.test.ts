@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { applyCtrl, KEY_ROW, splitInput } from './keys.ts'
+import { applyCtrl, isMouseReport, KEY_ROW, LEAVE_SCROLLBACK, splitInput } from './keys.ts'
 
 // encodeURIComponent throws on a lone surrogate.
 function wellFormed(text: string): boolean {
@@ -92,4 +92,17 @@ describe('splitInput', () => {
   it('keeps a lone surrogate in one piece', () => {
     expect(splitInput('a\ud800b')).toEqual(['a\ud800b'])
   })
+})
+
+describe('isMouseReport', () => {
+  it.each(['\u001b[<64;10;5M', '\u001b[<0;3;4m', '\u001b[M`!!'])('recognises %j', (data) => {
+    expect(isMouseReport(data)).toBe(true)
+  })
+
+  it.each(['a', '\u001b[A', '\u001b[<64;10;5Mx', LEAVE_SCROLLBACK])(
+    'does not take %j for one',
+    (data) => {
+      expect(isMouseReport(data)).toBe(false)
+    },
+  )
 })

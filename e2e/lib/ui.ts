@@ -138,27 +138,46 @@ export async function terminalLooksRight(page: Page): Promise<void> {
   )
 }
 
-async function numbers(page: Page): Promise<number[]> {
+export async function numbers(page: Page): Promise<number[]> {
   return (await screenLines(page))
     .filter((line) => /^\d+$/.test(line.trim()))
     .map((line) => Number(line))
 }
 
-export async function swipeBack(phone: Phone): Promise<void> {
+async function swipe(phone: Phone, direction: 'back' | 'forward'): Promise<void> {
   const box = await phone.page.locator('.term').boundingBox()
   assert.ok(box)
   const x = box.x + box.width / 2
-  for (let swipe = 0; swipe < 12; swipe += 1) {
-    const send = (type: 'touchStart' | 'touchMove' | 'touchEnd', y?: number) =>
-      phone.cdp.send('Input.dispatchTouchEvent', {
-        type,
-        touchPoints: y === undefined ? [] : [{ x, y }],
-      })
-    await send('touchStart', box.y + 20)
-    for (let y = box.y + 20; y < box.y + box.height - 20; y += 20) await send('touchMove', y)
-    await send('touchEnd')
+  const send = (type: 'touchStart' | 'touchMove' | 'touchEnd', y?: number) =>
+    phone.cdp.send('Input.dispatchTouchEvent', {
+      type,
+      touchPoints: y === undefined ? [] : [{ x, y }],
+    })
+  const top = box.y + 20
+  const bottom = box.y + box.height - 20
+  const path: number[] = []
+  for (let y = top; y < bottom; y += 40) path.push(y)
+  await send('touchStart', direction === 'back' ? top : bottom)
+  for (const y of direction === 'back' ? path : path.reverse()) await send('touchMove', y)
+  await send('touchEnd')
+}
+
+export async function swipeBackUntil(phone: Phone, early: number): Promise<void> {
+  for (let swipes = 0; swipes < 150; swipes += 1) {
+    if ((await numbers(phone.page)).some((n) => n <= early)) return
+    await swipe(phone, 'back')
   }
-  await until('an early line after swiping up', 5000, async () =>
-    (await numbers(phone.page)).some((n) => n < 60),
-  )
+  throw new Error(`swiping back never showed a number up to ${early}`)
+}
+
+export async function swipeForward(phone: Phone): Promise<void> {
+  await swipe(phone, 'forward')
+}
+
+export async function tapTerminal(phone: Phone): Promise<void> {
+  const box = await phone.page.locator('.term').boundingBox()
+  assert.ok(box)
+  await phone.page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2)
+  const focused = await phone.page.evaluate(() => document.activeElement?.className)
+  assert.match(String(focused), /xterm-helper-textarea/, 'a tap did not focus the keyboard')
 }

@@ -104,6 +104,57 @@ describe('createXterm', () => {
       handle.dispose()
     })
 
+    describe('when the shell has mouse tracking on', () => {
+      async function tracked() {
+        const made = setup()
+        const wheels: WheelEvent[] = []
+        made.container.addEventListener('wheel', (event) => wheels.push(event), true)
+        await made.handle.write('\u001b[?1000h\u001b[?1006h')
+        return { ...made, wheels }
+      }
+
+      it('sends one wheel step per three rows of finger travel, in the direction of the swipe', async () => {
+        const scroll = vi.spyOn(Terminal.prototype, 'scrollLines')
+        const { container, handle, wheels } = await tracked()
+        touch(container, 'touchstart', 100)
+        touch(container, 'touchmove', 100 + 51 * 2 + 5)
+        expect(wheels.map((event) => Math.sign(event.deltaY))).toEqual([-1, -1])
+        touch(container, 'touchmove', 100 + 51 * 2 - 51)
+        expect(wheels.map((event) => Math.sign(event.deltaY))).toEqual([-1, -1, 1])
+        expect(scroll).not.toHaveBeenCalled()
+        handle.dispose()
+      })
+
+      it('remembers that the shell may be scrolled back until the next input', async () => {
+        const { container, handle } = await tracked()
+        expect(handle.takeScrolled()).toBe(false)
+        touch(container, 'touchstart', 100)
+        touch(container, 'touchmove', 160)
+        expect(handle.takeScrolled()).toBe(true)
+        expect(handle.takeScrolled()).toBe(false)
+        handle.markScrolled()
+        expect(handle.takeScrolled()).toBe(true)
+        handle.dispose()
+      })
+
+      it('sends nothing for a move shorter than a step', async () => {
+        const { container, handle, wheels } = await tracked()
+        touch(container, 'touchstart', 100)
+        touch(container, 'touchmove', 120)
+        expect(wheels).toEqual([])
+        handle.dispose()
+      })
+
+      it('sends nothing for a tap', async () => {
+        const { container, handle, wheels } = await tracked()
+        touch(container, 'touchstart', 100)
+        touch(container, 'touchend')
+        expect(wheels).toEqual([])
+        expect(handle.takeScrolled()).toBe(false)
+        handle.dispose()
+      })
+    })
+
     it('ignores a move that did not start on the terminal, a tiny move and a lifted finger', () => {
       const scroll = vi.spyOn(Terminal.prototype, 'scrollLines')
       const { container, handle } = setup()

@@ -46,3 +46,13 @@ export function splitInput(data: string): string[] {
   if (piece) pieces.push(piece)
   return pieces
 }
+
+// Alt+F12: tmux.conf binds it to leave copy mode and to do nothing otherwise, so it is safe to send at any time.
+export const LEAVE_SCROLLBACK = '\u001b[24;3~'
+
+const MOUSE_REPORT = /^\[(<\d+;\d+;\d+[Mm]|M[\s\S]{3})$/
+
+// What xterm sends for a wheel step or a tap while the shell has the mouse on: SGR, or the older X10 form.
+export function isMouseReport(data: string): boolean {
+  return data.startsWith('\u001b') && MOUSE_REPORT.test(data.slice(1))
+}
