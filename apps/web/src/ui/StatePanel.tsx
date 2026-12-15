@@ -13,7 +13,15 @@ function problemText(problem: Problem): string {
   }
 }
 
-export function StatePanel({ snapshot, onUnlock }: { snapshot: Snapshot; onUnlock(): void }) {
+export function StatePanel({
+  snapshot,
+  onUnlock,
+  onRetry,
+}: {
+  snapshot: Snapshot
+  onUnlock(): void
+  onRetry(): void
+}) {
   switch (snapshot.status) {
     case 'connected':
       return null
@@ -42,6 +50,19 @@ export function StatePanel({ snapshot, onUnlock }: { snapshot: Snapshot; onUnloc
             The laptop did not prove it is the laptop you paired, so the app stopped. If you
             reinstalled copy-pasta on the laptop, use Forget this laptop in Settings and pair again.
           </p>
+        </section>
+      )
+    case 'unpaired':
+      return (
+        <section className="panel">
+          <h1>This laptop no longer accepts this phone</h1>
+          <p>
+            The pairing has expired or was removed on the laptop. Use Forget this laptop in Settings
+            and pair again. If you think this is temporary, try again.
+          </p>
+          <button type="button" className="btn" onClick={onRetry}>
+            Try again
+          </button>
         </section>
       )
     case 'locked':

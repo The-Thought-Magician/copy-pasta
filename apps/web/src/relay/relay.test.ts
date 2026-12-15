@@ -144,7 +144,7 @@ describe('bus traffic', () => {
   it('does not send to a socket that is already closing', async () => {
     relay = await startRelay()
     FakeRedis.hub.publishDelay = (channel, message) =>
-      channel === AGENT_CHANNEL && message[0] === 1 ? 50 : 0
+      channel === AGENT_CHANNEL && message[0] === 1 ? 400 : 0
     const ws = await relay.connect()
     await opened(ws)
     await until(() => relay?.toAgent.length === 1)

@@ -16,9 +16,11 @@ import {
 import type { Credentials } from '../storage.ts'
 import { retryDelay } from './backoff.ts'
 import { PasskeyError } from './passkey.ts'
+import { tokenExpired } from './token.ts'
 import type { OpenTransport, Transport } from './transport.ts'
 
-export type Status = 'connecting' | 'offline' | 'locked' | 'connected' | 'identity-failed'
+export type Status =
+  'connecting' | 'offline' | 'locked' | 'connected' | 'identity-failed' | 'unpaired'
 
 export type Problem = { kind: 'cancelled' | 'unsupported' | 'failed' | 'agent'; message: string }
 
@@ -52,7 +54,8 @@ export type ConnectionDeps = {
   saveToken(token: string): Promise<void>
   schedule(task: () => void, ms: number): () => void
   random(): number
-  wake(callback: () => void): () => void
+  now(): number
+  wake(callback: (hiddenMs: number) => void): () => void
 }
 
 export class RequestError extends Error {
@@ -91,6 +94,9 @@ const REQUEST_MS = 15_000
 const GOING_AWAY = 1012
 const NO_AGENT = 4404
 const BAD_FRAME = 4400
+const REVOKED = 4410
+const REVOKED_LIMIT = 3
+const SLEPT_MS = 45_000
 
 export function createConnection(deps: ConnectionDeps): Connection {
   const { credentials } = deps
@@ -110,6 +116,7 @@ export function createConnection(deps: ConnectionDeps): Connection {
   let session: Session | undefined
   let generation = 0
   let attempt = 0
+  let revoked = 0
   let running = false
   let cancelRetry: (() => void) | undefined
   let unsubscribeWake: (() => void) | undefined
@@ -150,10 +157,10 @@ export function createConnection(deps: ConnectionDeps): Connection {
     attempt += 1
   }
 
-  function giveUp(): void {
+  function giveUp(status: 'identity-failed' | 'unpaired'): void {
     running = false
     unsubscribeWake?.()
-    update({ status: 'identity-failed', unlocking: false })
+    update({ status, unlocking: false })
   }
 
   function end(target: Session, code: number | 'identity'): void {
@@ -164,7 +171,13 @@ export function createConnection(deps: ConnectionDeps): Connection {
     target.transport.close()
     failPending()
     if (code === 'identity') {
-      giveUp()
+      giveUp('identity-failed')
+      return
+    }
+    // A revoked device is closed before the laptop ever answers its hello.
+    revoked = code === REVOKED && !target.channel ? revoked + 1 : 0
+    if (revoked >= REVOKED_LIMIT) {
+      giveUp('unpaired')
       return
     }
     update({ status: code === NO_AGENT ? 'offline' : 'connecting', unlocking: false })
@@ -173,6 +186,15 @@ export function createConnection(deps: ConnectionDeps): Connection {
 
   function drop(target: Session): void {
     end(target, BAD_FRAME)
+  }
+
+  // A frozen page can hold a socket that looks open but is dead, so start over instead of waiting for a timeout.
+  function replaceSession(old: Session): void {
+    session = undefined
+    old.cancelTimeout()
+    old.transport.close()
+    failPending()
+    void connect()
   }
 
   function dispatch(message: AgentMessage | FileChunk): void {
@@ -237,12 +259,16 @@ export function createConnection(deps: ConnectionDeps): Connection {
     cancelRetry = undefined
     generation += 1
     const mine = generation
+    if (tokenExpired(token, deps.now())) {
+      giveUp('unpaired')
+      return
+    }
     update({ status: snapshot.status === 'offline' ? 'offline' : 'connecting', unlocking: false })
     let handshake: PhoneHandshake
     try {
       handshake = await startPhone(identity, credentials.agentKey, credentials.deviceId)
     } catch {
-      giveUp()
+      giveUp('identity-failed')
       return
     }
     if (mine !== generation) return
@@ -272,8 +298,15 @@ export function createConnection(deps: ConnectionDeps): Connection {
   return {
     start() {
       running = true
-      unsubscribeWake = deps.wake(() => {
-        if (running && !session && cancelRetry) void connect()
+      attempt = 0
+      revoked = 0
+      unsubscribeWake = deps.wake((hiddenMs) => {
+        if (!running) return
+        if (!session && cancelRetry) {
+          void connect()
+        } else if (session && hiddenMs >= SLEPT_MS && !snapshot.unlocking) {
+          replaceSession(session)
+        }
       })
       void connect()
     },

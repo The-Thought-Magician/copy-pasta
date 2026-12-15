@@ -20,6 +20,7 @@ describe('StatusBar', () => {
     ['locked', 'Locked'],
     ['connected', 'Connected to LAPTOP'],
     ['identity-failed', 'Laptop not recognised'],
+    ['unpaired', 'Not paired'],
   ] as const)('shows %s as "%s"', (status, text) => {
     render(<StatusBar snapshot={{ ...base, status }} onLock={() => {}} />)
     expect(screen.getByRole('status')).toHaveTextContent(text)

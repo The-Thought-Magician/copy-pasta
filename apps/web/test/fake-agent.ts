@@ -11,8 +11,8 @@ import {
   type Identity,
   type PhoneMessage,
 } from '@copy-pasta/protocol'
-import { refreshedToken } from './tokens.ts'
 import type { OpenTransport, TransportHandlers } from '../src/net/transport.ts'
+import { refreshedToken } from './tokens.ts'
 
 export type Received = PhoneMessage | FileChunk
 

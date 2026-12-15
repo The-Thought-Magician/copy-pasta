@@ -24,7 +24,11 @@ export class FakeConnection implements Connection {
   locks = 0
   sendResult = true
 
-  start(): void {}
+  starts = 0
+
+  start(): void {
+    this.starts += 1
+  }
   stop(): void {}
 
   subscribe = (listener: () => void): (() => void) => {

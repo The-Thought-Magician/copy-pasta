@@ -80,7 +80,8 @@ export async function buildAppProps(env: Env): Promise<Parameters<typeof App>[0]
         saveToken: store.saveToken,
         schedule,
         random: Math.random,
-        wake: browserWake(win, win.document),
+        now: Date.now,
+        wake: browserWake(win, win.document, Date.now),
       })
       const saveDeps = browserSaveDeps(
         win.document,
