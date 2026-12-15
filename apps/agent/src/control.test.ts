@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { scratchDir } from '../test/scratch.ts'
 import { type ControlAgent, callControl, listenControl } from './control.ts'
-import type { PairIo, PairResult } from './pairing.ts'
+import type { PairResult } from './pairing.ts'
 import type { SendResult } from './transfers.ts'
 
 type Calls = string[]
@@ -218,6 +218,7 @@ describe('control socket', () => {
     )
     const { connect } = await import('node:net')
     const socket = connect(path)
+    socket.on('error', () => undefined)
     socket.write(`${JSON.stringify({ cmd: 'send-file', path: '/x' })}\n`)
     await begun
     await new Promise((resolve) => setTimeout(resolve, 20))
@@ -227,21 +228,6 @@ describe('control socket', () => {
   })
 
   describe('pairing', () => {
-    function pairing(confirmWith: (io: PairIo) => Promise<boolean>) {
-      return fakeAgent({
-        pair: async (io) => {
-          io.show({ url: 'https://x.example/#pair=abc', code: 'abc', expiresAt: 1 })
-          const yes = await confirmWith(io)
-          return {
-            result: Promise.resolve<PairResult>(
-              yes ? { ok: true, name: 'Pixel', deviceId: 'd1' } : { ok: false, reason: 'refused' },
-            ),
-            cancel() {},
-          }
-        },
-      })
-    }
-
     it('shows the offer, asks the owner and reports the result', async () => {
       let asked: { name: string; code: string } | undefined
       const { agent } = fakeAgent({
@@ -313,6 +299,7 @@ describe('control socket', () => {
       const { path, server } = await serve(agent)
       const { connect } = await import('node:net')
       const socket = connect(path)
+      socket.on('error', () => undefined)
       socket.write(`${JSON.stringify({ cmd: 'pair' })}\n`)
       await begun
       socket.destroy()
@@ -335,10 +322,46 @@ describe('control socket', () => {
       const { path, server } = await serve(agent)
       const { connect } = await import('node:net')
       const socket = connect(path)
+      socket.on('error', () => undefined)
       socket.write(`${JSON.stringify({ cmd: 'pair' })}\n`)
       await new Promise<void>((resolve) => socket.once('data', () => resolve()))
       socket.destroy()
       expect(await answer).toBe(false)
+      await vi.waitFor(() => expect(cancelled).toBe(true))
+      await server.close()
+    })
+
+    it('still cancels the offer when the CLI left before the offer started', async () => {
+      let cancelled = false
+      let started: () => void = () => undefined
+      const begun = new Promise<void>((resolve) => (started = resolve))
+      let release: () => void = () => undefined
+      const held = new Promise<void>((resolve) => (release = resolve))
+      const { agent } = fakeAgent({
+        pair: async (io) => {
+          started()
+          await held
+          io.show({ url: 'u', code: 'c', expiresAt: 1 })
+          return {
+            result: new Promise<PairResult>(() => undefined),
+            cancel: () => (cancelled = true),
+          }
+        },
+      })
+      const { path, server } = await serve(agent)
+      const { connect } = await import('node:net')
+      const socket = connect(path)
+      socket.on('error', () => undefined)
+      socket.write(`${JSON.stringify({ cmd: 'pair' })}\n`)
+      await begun
+      socket.destroy()
+      await vi.waitFor(async () => {
+        const open = await new Promise<number>((resolve, reject) =>
+          server.server.getConnections((error, count) => (error ? reject(error) : resolve(count))),
+        )
+        expect(open).toBe(0)
+      })
+      release()
       await vi.waitFor(() => expect(cancelled).toBe(true))
       await server.close()
     })
@@ -362,6 +385,7 @@ describe('control socket', () => {
       const { path, server } = await serve(fakeAgent().agent)
       const { connect } = await import('node:net')
       const socket = connect(path)
+      socket.on('error', () => undefined)
       socket.write(`${JSON.stringify({ t: 'answer', yes: true })}\n`)
       socket.write(`${JSON.stringify({ cmd: 'status' })}\n`)
       const text = await new Promise<string>((resolve) => {
@@ -381,6 +405,7 @@ describe('control socket', () => {
     async function raw(path: string, bytes: string): Promise<string> {
       const { connect } = await import('node:net')
       const socket = connect(path)
+      socket.on('error', () => undefined)
       socket.write(bytes)
       return new Promise((resolve) => {
         let all = ''
@@ -420,11 +445,14 @@ describe('control socket', () => {
 
     it('logs a socket error without crashing', async () => {
       const { path, server, lines } = await serve(fakeAgent().agent)
+      server.server.on('connection', (socket) =>
+        socket.destroy(Object.assign(new Error('x'), { code: 'EPIPE' })),
+      )
       const { connect } = await import('node:net')
       const socket = connect(path)
-      await new Promise<void>((resolve) => socket.once('connect', () => resolve()))
-      socket.resetAndDestroy()
-      await vi.waitFor(() => expect(lines.some((l) => l.startsWith('control.error'))).toBe(true))
+      socket.on('error', () => undefined)
+      socket.on('error', () => undefined)
+      await vi.waitFor(() => expect(lines).toContain('control.error {"code":"EPIPE"}'))
       await server.close()
     })
   })
@@ -489,6 +517,15 @@ describe('control socket', () => {
       )
     })
 
+    it('passes on an error that is not about a missing agent', async () => {
+      const dir = await scratchDir()
+      const file = join(dir, 'file')
+      await writeFile(file, '')
+      await expect(callControl(join(file, 'c'), { cmd: 'status' }, quiet)).rejects.toThrow(
+        'ENOTDIR',
+      )
+    })
+
     it('explains it when the socket file is stale', async () => {
       const dir = await scratchDir()
       const path = join(dir, 'c')
@@ -500,7 +537,10 @@ describe('control socket', () => {
     it('fails when the agent hangs up without an answer', async () => {
       const dir = await scratchDir()
       const path = join(dir, 'c')
-      const hangup = createServer((socket) => socket.end())
+      const hangup = createServer((socket) => {
+        socket.resume()
+        socket.end()
+      })
       await new Promise<void>((resolve) => hangup.listen(path, resolve))
       await expect(callControl(path, { cmd: 'status' }, quiet)).rejects.toThrow(
         'the agent closed the connection',
@@ -512,6 +552,7 @@ describe('control socket', () => {
       const dir = await scratchDir()
       const path = join(dir, 'c')
       const odd = createServer((socket) => {
+        socket.resume()
         socket.write('garbage\n{"t":"weird"}\n{"t":"end","ok":true}\n')
         socket.end()
       })
