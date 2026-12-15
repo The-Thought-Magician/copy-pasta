@@ -16,7 +16,7 @@ describe('b64uSchema', () => {
     expect(b64uSchema(4).safeParse(12).success).toBe(false)
   })
 
-  it('without a length accepts any canonical text up to the cap', () => {
+  it('without a length accepts any canonical text', () => {
     expect(b64uSchema().safeParse(toBase64Url(new Uint8Array(10))).success).toBe(true)
     expect(b64uSchema().safeParse('!').success).toBe(false)
   })

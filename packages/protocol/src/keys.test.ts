@@ -151,7 +151,12 @@ describe('ephemeral keys', () => {
     const a = await generateEphemeral()
     const b = await generateEphemeral()
     const c = await generateEphemeral()
-    expect(bytesEqual(await deriveShared(a.privateKey, b.publicKey), await deriveShared(a.privateKey, c.publicKey))).toBe(false)
+    expect(
+      bytesEqual(
+        await deriveShared(a.privateKey, b.publicKey),
+        await deriveShared(a.privateKey, c.publicKey),
+      ),
+    ).toBe(false)
   })
 
   it('reject an invalid peer point', async () => {
