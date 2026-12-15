@@ -1,4 +1,4 @@
-import { randomId } from '@copy-pasta/protocol'
+import { MAX_TEXT, randomId } from '@copy-pasta/protocol'
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
@@ -38,6 +38,16 @@ async function openNew(s: ReturnType<typeof setup>, shell = 'zsh') {
 
 const inputs = (conn: FakeConnection) =>
   conn.sent.flatMap((m) => (m.t === 'term.input' ? [m.data] : []))
+
+// encodeURIComponent throws on a lone surrogate.
+function wellFormed(text: string): boolean {
+  try {
+    encodeURIComponent(text)
+    return true
+  } catch {
+    return false
+  }
+}
 
 describe('the list', () => {
   it('offers both shells and lists running sessions', () => {
@@ -255,13 +265,40 @@ describe('the key row', () => {
     await waitFor(() => expect(inputs(s.conn)).toEqual(['pasted text']))
   })
 
-  it('splits a very long paste into pieces the protocol accepts', async () => {
+  it('pastes through the terminal so a multi-line paste is one piece of input', async () => {
     const s = setup()
     await openNew(s)
-    s.clipboard.readText.mockResolvedValueOnce('a'.repeat(40_000))
+    s.clipboard.readText.mockResolvedValueOnce('one\ntwo\n')
     await s.user.click(screen.getByRole('button', { name: 'Paste' }))
-    await waitFor(() => expect(inputs(s.conn)).toHaveLength(3))
-    expect(inputs(s.conn).map((d) => d.length)).toEqual([16_384, 16_384, 7_232])
+    await waitFor(() => expect(s.terminals.last.pasted).toEqual(['one\ntwo\n']))
+    expect(inputs(s.conn)).toEqual(['one\ntwo\n'])
+  })
+
+  it('does not let sticky Ctrl change pasted text, and keeps Ctrl for the next key', async () => {
+    const s = setup()
+    await openNew(s)
+    const ctrl = screen.getByRole('button', { name: 'Ctrl' })
+    await s.user.click(ctrl)
+    s.clipboard.readText.mockResolvedValueOnce('c')
+    await s.user.click(screen.getByRole('button', { name: 'Paste' }))
+    await waitFor(() => expect(inputs(s.conn)).toEqual(['c']))
+    expect(ctrl).toHaveAttribute('aria-pressed', 'true')
+    act(() => s.terminals.last.type('c'))
+    expect(inputs(s.conn)).toEqual(['c', '\u0003'])
+  })
+
+  it('splits input that is too long for one message, whoever typed it', async () => {
+    const s = setup()
+    await openNew(s)
+    const text = '\u{1F600}'.repeat(20_000)
+    act(() => s.terminals.last.type(text))
+    const sent = inputs(s.conn)
+    expect(sent.join('')).toBe(text)
+    expect(sent.length).toBeGreaterThan(1)
+    for (const piece of sent) {
+      expect(new TextEncoder().encode(piece).length).toBeLessThanOrEqual(MAX_TEXT)
+      expect(wellFormed(piece)).toBe(true)
+    }
   })
 
   it('says when the clipboard cannot be read', async () => {

@@ -5,6 +5,7 @@ const LABELS = {
   offline: 'Laptop offline',
   locked: 'Locked',
   'identity-failed': 'Laptop not recognised',
+  unpaired: 'Not paired',
 } as const
 
 export function StatusBar({ snapshot, onLock }: { snapshot: Snapshot; onLock(): void }) {

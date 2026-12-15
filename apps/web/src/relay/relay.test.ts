@@ -16,6 +16,7 @@ import {
   until,
 } from '../../test/relay-harness.ts'
 import { createRedisBus } from './redis.ts'
+import { DEFAULT_MAX_BUFFERED } from './relay.ts'
 
 let relay: Relay | undefined
 
@@ -144,7 +145,7 @@ describe('bus traffic', () => {
   it('does not send to a socket that is already closing', async () => {
     relay = await startRelay()
     FakeRedis.hub.publishDelay = (channel, message) =>
-      channel === AGENT_CHANNEL && message[0] === 1 ? 50 : 0
+      channel === AGENT_CHANNEL && message[0] === 1 ? 400 : 0
     const ws = await relay.connect()
     await opened(ws)
     await until(() => relay?.toAgent.length === 1)
@@ -297,6 +298,32 @@ describe('limits', () => {
       data: new Uint8Array(100),
     })
     expect(await done).toBe(1013)
+  })
+})
+
+describe('redis trouble', () => {
+  it('closes open sockets with 1011 when the subscriber link drops, because frames may be lost', async () => {
+    relay = await startRelay()
+    const first = await relay.connect()
+    const second = await relay.connect()
+    await opened(first)
+    await opened(second)
+    const done = Promise.all([closed(first), closed(second)])
+    FakeRedis.instances[1]?.drop()
+    expect(await done).toEqual([1011, 1011])
+  })
+
+  it('does nothing when the link drops with no sockets open', async () => {
+    relay = await startRelay()
+    FakeRedis.instances[1]?.drop()
+    const ws = await relay.connect()
+    await opened(ws)
+  })
+})
+
+describe('buffer size', () => {
+  it('allows 5 MiB waiting for a slow phone: three files with four chunks each, plus terminal output', () => {
+    expect(DEFAULT_MAX_BUFFERED).toBe(5 * 1024 * 1024)
   })
 })
 

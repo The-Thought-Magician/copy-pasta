@@ -50,7 +50,11 @@ export function Session({ services }: { services: SessionServices }) {
   return (
     <div className="app" style={{ height: `${height}px` }}>
       <StatusBar snapshot={snapshot} onLock={() => conn.lock()} />
-      <StatePanel snapshot={snapshot} onUnlock={() => void conn.unlock()} />
+      <StatePanel
+        snapshot={snapshot}
+        onUnlock={() => void conn.unlock()}
+        onRetry={() => conn.start()}
+      />
       {connected && (
         <div role="tablist" aria-label="Sections" className="tabs">
           {TABS.map(([name, label]) => (

@@ -64,7 +64,7 @@ describe('Session', () => {
     expect(conn.unlocks).toBe(1)
   })
 
-  it.each(['connecting', 'offline', 'identity-failed'] as const)(
+  it.each(['connecting', 'offline', 'identity-failed', 'unpaired'] as const)(
     'hides the tabs while %s',
     (status) => {
       const { conn } = setup()
@@ -73,6 +73,13 @@ describe('Session', () => {
       expect(screen.queryByRole('tabpanel')).toBeNull()
     },
   )
+
+  it('offers Try again when the laptop no longer accepts the phone', async () => {
+    const { conn, user } = setup()
+    act(() => conn.set({ status: 'unpaired' }))
+    await user.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(conn.starts).toBe(1)
+  })
 
   it('keeps what the user typed across a reconnect', async () => {
     const { conn, user } = setup()

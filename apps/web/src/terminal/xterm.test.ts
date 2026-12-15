@@ -38,6 +38,25 @@ describe('createXterm', () => {
     handle.dispose()
   })
 
+  it('pastes through the terminal, so line breaks become returns', () => {
+    const { handle } = setup()
+    const seen: string[] = []
+    handle.onData((data) => seen.push(data))
+    handle.paste('one\ntwo')
+    expect(seen).toEqual(['one\rtwo'])
+    handle.dispose()
+  })
+
+  it('brackets a paste when the shell asked for it', async () => {
+    const { handle } = setup()
+    const seen: string[] = []
+    handle.onData((data) => seen.push(data))
+    await handle.write('\u001b[?2004h')
+    handle.paste('one\ntwo')
+    expect(seen).toEqual(['\u001b[200~one\rtwo\u001b[201~'])
+    handle.dispose()
+  })
+
   it('reports its size after fitting', () => {
     const { handle } = setup()
     const size = handle.fit()

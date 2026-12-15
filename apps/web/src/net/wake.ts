@@ -1,18 +1,27 @@
 type Events = Pick<EventTarget, 'addEventListener' | 'removeEventListener'>
 
+// The callback gets how long the app was hidden, in milliseconds (0 when unknown or when the network came back).
 export function browserWake(
   win: Events,
   doc: Events & { visibilityState: DocumentVisibilityState },
-): (callback: () => void) => () => void {
+  now: () => number,
+): (callback: (hiddenMs: number) => void) => () => void {
   return (callback) => {
-    const onVisible = () => {
-      if (doc.visibilityState === 'visible') callback()
+    let hiddenAt: number | undefined
+    const onOnline = () => callback(0)
+    const onVisibility = () => {
+      if (doc.visibilityState === 'hidden') {
+        hiddenAt = now()
+        return
+      }
+      callback(hiddenAt === undefined ? 0 : now() - hiddenAt)
+      hiddenAt = undefined
     }
-    win.addEventListener('online', callback)
-    doc.addEventListener('visibilitychange', onVisible)
+    win.addEventListener('online', onOnline)
+    doc.addEventListener('visibilitychange', onVisibility)
     return () => {
-      win.removeEventListener('online', callback)
-      doc.removeEventListener('visibilitychange', onVisible)
+      win.removeEventListener('online', onOnline)
+      doc.removeEventListener('visibilitychange', onVisibility)
     }
   }
 }

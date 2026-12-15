@@ -1,8 +1,11 @@
 import { generateIdentity } from '@copy-pasta/protocol'
 import { IDBFactory } from 'fake-indexeddb'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { makeToken } from '../test/tokens.ts'
 import { openStore } from './storage.ts'
 import { buildAppProps, deviceName, schedule } from './wiring.ts'
+
+const TOKEN = makeToken(Date.now() + 3_600_000)
 
 class FakeSocket {
   static instances: FakeSocket[] = []
@@ -94,7 +97,7 @@ describe('buildAppProps', () => {
       devicePublicKey: identity.publicKey,
       agentKey: identity.publicKey,
       credentialId: 'c',
-      token: 'tok',
+      token: TOKEN,
     })
     const props = await buildAppProps(e.env)
     expect(props.credentials?.deviceId).toBe('dev1')
@@ -102,7 +105,7 @@ describe('buildAppProps', () => {
     services.conn.start()
     await vi.waitFor(() => expect(FakeSocket.instances).toHaveLength(1))
     expect(FakeSocket.instances[0]?.url).toBe('wss://paste.example.com/api/ws')
-    expect(FakeSocket.instances[0]?.protocols).toEqual(['cp.v1', 'tok'])
+    expect(FakeSocket.instances[0]?.protocols).toEqual(['cp.v1', TOKEN])
     services.conn.stop()
     expect(await services.clipboard.readText()).toBe('clip')
     await services.clipboard.writeText('x')
@@ -123,7 +126,7 @@ describe('buildAppProps', () => {
       devicePublicKey: identity.publicKey,
       agentKey: identity.publicKey,
       credentialId: 'c',
-      token: 'tok',
+      token: TOKEN,
     })
     services.conn.start()
     await vi.waitFor(() => expect(FakeSocket.instances).toHaveLength(1))
@@ -141,7 +144,7 @@ describe('buildAppProps', () => {
       devicePublicKey: identity.publicKey,
       agentKey: identity.publicKey,
       credentialId: 'c',
-      token: 'tok',
+      token: TOKEN,
     })
     await expect(services.clipboard.readText()).rejects.toThrow()
     await expect(services.clipboard.writeText('x')).rejects.toThrow()
@@ -157,7 +160,7 @@ describe('buildAppProps', () => {
       devicePublicKey: identity.publicKey,
       agentKey: identity.publicKey,
       credentialId: 'c',
-      token: 'tok',
+      token: TOKEN,
     })
     const props = await buildAppProps(e.env)
     await props.forget()
@@ -208,7 +211,7 @@ async function session(e: ReturnType<typeof env>) {
     devicePublicKey: identity.publicKey,
     agentKey: identity.publicKey,
     credentialId: 'c',
-    token: 'tok',
+    token: TOKEN,
   })
 }
 
