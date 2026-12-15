@@ -1,0 +1,143 @@
+import { z } from 'zod'
+import { concat, fromBase64Url, fromUtf8, toBase64Url, utf8 } from './bytes.ts'
+import { ProtocolError } from './errors.ts'
+import { CHUNK_SIZE, MAX_FILE_SIZE, MAX_PLAINTEXT, MAX_TEXT } from './limits.ts'
+import { b64uSchema, idSchema, parseOrThrow, tokenSchema } from './schemas.ts'
+import { assertionSchema } from './webauthn.ts'
+
+const re = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/)
+const shell = z.enum(['zsh', 'powershell'])
+const cols = z.number().int().min(2).max(500)
+const rows = z.number().int().min(1).max(300)
+const limitedText = z.string().refine((text) => utf8(text).length <= MAX_TEXT)
+const fileSize = z.number().int().min(0).max(MAX_FILE_SIZE)
+
+const phoneOnly = [
+  z.strictObject({ t: z.literal('unlock'), assertion: assertionSchema }),
+  z.strictObject({ t: z.literal('lock') }),
+  z.strictObject({ t: z.literal('clip.set'), re, text: limitedText, secret: z.boolean() }),
+  z.strictObject({ t: z.literal('clip.get'), re }),
+  z.strictObject({ t: z.literal('term.open'), re, shell, cols, rows }),
+  z.strictObject({ t: z.literal('term.attach'), re, id: idSchema, cols, rows }),
+  z.strictObject({ t: z.literal('term.input'), id: idSchema, data: limitedText }),
+  z.strictObject({ t: z.literal('term.resize'), id: idSchema, cols, rows }),
+  z.strictObject({ t: z.literal('term.detach'), id: idSchema }),
+  z.strictObject({ t: z.literal('term.kill'), id: idSchema }),
+  z.strictObject({
+    t: z.literal('power'),
+    re,
+    action: z.enum(['shutdown', 'restart', 'sleep', 'hibernate', 'lock']),
+  }),
+] as const
+
+const agentOnly = [
+  z
+    .strictObject({
+      t: z.literal('state'),
+      unlocked: z.boolean(),
+      host: z.string(),
+      terms: z.array(z.strictObject({ id: idSchema, shell })),
+      token: tokenSchema.optional(),
+    })
+    .refine((state) => state.unlocked === (state.token !== undefined)),
+  z.strictObject({ t: z.literal('ok'), re }),
+  z.strictObject({
+    t: z.literal('error'),
+    code: z.string(),
+    message: z.string(),
+    re: re.optional(),
+  }),
+  z.strictObject({
+    t: z.literal('clip.value'),
+    text: limitedText,
+    secret: z.boolean(),
+    re: re.optional(),
+  }),
+  z.strictObject({ t: z.literal('term.opened'), re, id: idSchema }),
+  z.strictObject({ t: z.literal('term.output'), id: idSchema, data: z.string() }),
+  z.strictObject({ t: z.literal('term.exit'), id: idSchema }),
+] as const
+
+const eitherWay = [
+  z.strictObject({
+    t: z.literal('file.offer'),
+    id: idSchema,
+    name: z.string().min(1).max(255),
+    size: fileSize,
+    sha256: b64uSchema(32),
+  }),
+  z.strictObject({ t: z.literal('file.ack'), id: idSchema, offset: fileSize }),
+  z.strictObject({ t: z.literal('file.done'), id: idSchema }),
+  z.strictObject({ t: z.literal('file.cancel'), id: idSchema, reason: z.string() }),
+] as const
+
+export const PhoneMessage = z.discriminatedUnion('t', [...phoneOnly, ...eitherWay])
+export const AgentMessage = z.discriminatedUnion('t', [...agentOnly, ...eitherWay])
+export type PhoneMessage = z.infer<typeof PhoneMessage>
+export type AgentMessage = z.infer<typeof AgentMessage>
+
+const chunkSchema = z.strictObject({
+  t: z.literal('file.chunk'),
+  id: idSchema,
+  offset: fileSize,
+  data: z.instanceof(Uint8Array).refine((data) => data.length >= 1 && data.length <= CHUNK_SIZE),
+})
+export type FileChunk = z.infer<typeof chunkSchema>
+
+const CHUNK_HEAD = 1 + 16 + 8
+
+function sized(bytes: Uint8Array<ArrayBuffer>): Uint8Array<ArrayBuffer> {
+  if (bytes.length > MAX_PLAINTEXT) throw new ProtocolError('message too large')
+  return bytes
+}
+
+export function encodeMessage(
+  message: PhoneMessage | AgentMessage | FileChunk,
+): Uint8Array<ArrayBuffer> {
+  if (message.t === 'file.chunk') {
+    const chunk = parseOrThrow(chunkSchema, message)
+    const head = new Uint8Array(CHUNK_HEAD)
+    head[0] = 1
+    head.set(fromBase64Url(chunk.id), 1)
+    new DataView(head.buffer).setBigUint64(17, BigInt(chunk.offset))
+    return sized(concat(head, chunk.data))
+  }
+  const parsed = parseOrThrow(z.union([PhoneMessage, AgentMessage]), message)
+  return sized(concat(new Uint8Array([0]), utf8(JSON.stringify(parsed))))
+}
+
+function decodeChunk(bytes: Uint8Array): FileChunk {
+  if (bytes.length < CHUNK_HEAD) throw new ProtocolError('invalid message')
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  return parseOrThrow(chunkSchema, {
+    t: 'file.chunk',
+    id: toBase64Url(bytes.subarray(1, 17)),
+    offset: Number(view.getBigUint64(17)),
+    data: new Uint8Array(bytes.subarray(CHUNK_HEAD)),
+  })
+}
+
+function decodeJson(bytes: Uint8Array): unknown {
+  try {
+    return JSON.parse(fromUtf8(bytes.subarray(1)))
+  } catch {
+    throw new ProtocolError('invalid message')
+  }
+}
+
+export function decodeMessage(bytes: Uint8Array, from: 'phone'): PhoneMessage | FileChunk
+export function decodeMessage(bytes: Uint8Array, from: 'agent'): AgentMessage | FileChunk
+export function decodeMessage(
+  bytes: Uint8Array,
+  from: 'phone' | 'agent',
+): PhoneMessage | AgentMessage | FileChunk {
+  const kind = bytes[0]
+  if (kind === 1) {
+    const chunk = decodeChunk(bytes)
+    if (chunk.offset + chunk.data.length > MAX_FILE_SIZE) throw new ProtocolError('invalid message')
+    return chunk
+  }
+  if (kind === 0)
+    return parseOrThrow(from === 'phone' ? PhoneMessage : AgentMessage, decodeJson(bytes))
+  throw new ProtocolError('invalid message')
+}

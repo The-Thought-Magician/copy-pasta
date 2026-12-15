@@ -342,7 +342,7 @@ describe('size limits', () => {
     expect(decodeMessage(make(0n, CHUNK_SIZE), 'agent')).toMatchObject({ t: 'file.chunk' })
     expect(() => decodeMessage(make(0n, CHUNK_SIZE + 1), 'agent')).toThrow(ProtocolError)
     expect(() => decodeMessage(make(0n, 0), 'agent')).toThrow(ProtocolError)
-    expect(() => decodeMessage(new Uint8Array(24), 'agent')).toThrow(ProtocolError)
+    expect(() => decodeMessage(new Uint8Array(24).fill(1), 'agent')).toThrow(ProtocolError)
     const last = BigInt(MAX_FILE_SIZE - 1)
     expect(decodeMessage(make(last, 1), 'agent')).toMatchObject({ offset: MAX_FILE_SIZE - 1 })
     expect(() => decodeMessage(make(last, 2), 'agent')).toThrow(ProtocolError)
