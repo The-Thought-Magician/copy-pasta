@@ -26,7 +26,9 @@ describe('SettingsPanel', () => {
     expect(onForget).not.toHaveBeenCalled()
     expect(screen.queryByRole('alertdialog')).toBeNull()
     await user.click(screen.getByRole('button', { name: 'Forget this laptop' }))
-    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Forget' }))
+    await user.click(
+      within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Forget' }),
+    )
     expect(onForget).toHaveBeenCalledOnce()
   })
 })
