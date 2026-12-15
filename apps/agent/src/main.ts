@@ -1,4 +1,136 @@
-import { randomId } from '@copy-pasta/protocol'
-import { verifyRegistrationResponse } from '@simplewebauthn/server'
+import { homedir, hostname } from 'node:os'
+import { join } from 'node:path'
+import { createInterface } from 'node:readline'
+import { fileURLToPath } from 'node:url'
+import { randomBytes, toBase64Url } from '@copy-pasta/protocol'
+import { Redis } from 'ioredis'
+import { spawn } from 'node-pty'
+import qrcode from 'qrcode-terminal'
+import { type Agent, createAgent } from './agent.ts'
+import { createBus } from './bus.ts'
+import { askYesNo, runCli } from './cli.ts'
+import { createClipboard } from './clipboard.ts'
+import { callControl, listenControl } from './control.ts'
+import { createDownloadsFinder } from './downloads.ts'
+import { createInbox } from './inbox.ts'
+import { makeLogger } from './log.ts'
+import { openSource } from './outbox.ts'
+import { createPower } from './power.ts'
+import { run } from './run.ts'
+import { ensureDir, loadConfig, loadIdentity, openDevices, rpIdOf } from './store.ts'
+import { createTerminals, type SpawnPty } from './terminals.ts'
+import { realTimers } from './timers.ts'
+import { webauthn } from './webauthn.ts'
 
-console.log(randomId().length, typeof verifyRegistrationResponse)
+const dir = join(homedir(), '.config', 'copy-pasta')
+const socketPath = join(dir, 'control.sock')
+const MAX_CONNECTIONS = 16
+
+const log = makeLogger((line) => process.stderr.write(`${new Date().toISOString()} ${line}\n`))
+
+function readLine(): Promise<string | undefined> {
+  return new Promise((resolve) => {
+    const lines = createInterface({ input: process.stdin })
+    lines.once('line', (line) => {
+      lines.close()
+      resolve(line)
+    })
+    lines.once('close', () => resolve(undefined))
+  })
+}
+
+async function readStdin(): Promise<string> {
+  const chunks: Buffer[] = []
+  for await (const chunk of process.stdin) chunks.push(Buffer.from(chunk))
+  return Buffer.concat(chunks).toString('utf8')
+}
+
+function qr(text: string): string {
+  let drawing = ''
+  qrcode.generate(text, { small: true }, (code) => {
+    drawing = code
+  })
+  return drawing
+}
+
+const spawnPty: SpawnPty = (file, args, options) => spawn(file, args, options)
+
+async function serve(): Promise<void> {
+  await ensureDir(dir)
+  const config = await loadConfig(dir)
+  const identity = await loadIdentity(dir)
+  const devices = await openDevices(dir)
+  let agent: Agent | undefined
+  const bus = createBus({
+    createRedis: (role) =>
+      new Redis(config.redisUrl, {
+        enableOfflineQueue: role === 'sub',
+        autoResubscribe: false,
+        maxRetriesPerRequest: role === 'sub' ? null : 0,
+      }),
+    log,
+    onMessage: (message) => agent?.onBus(message),
+    onDrop: () => agent?.onDrop(),
+  })
+  const downloads = createDownloadsFinder(run)
+  const inbox = createInbox({ downloads, timers: realTimers, log })
+  const terminals = createTerminals({
+    run,
+    spawnPty,
+    timers: realTimers,
+    newId: () => toBase64Url(randomBytes(16)),
+    log,
+    onChange: () => agent?.terminalsChanged(),
+    confPath: fileURLToPath(new URL('../tmux.conf', import.meta.url)),
+    home: homedir(),
+    env: process.env,
+  })
+  agent = createAgent({
+    identity,
+    config,
+    rpId: rpIdOf(config),
+    host: hostname(),
+    devices,
+    terminals,
+    clipboard: createClipboard(run),
+    power: createPower({
+      run,
+      wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    }),
+    inbox,
+    openSource,
+    verifier: webauthn,
+    timers: realTimers,
+    log,
+    publish: (conn, message) => bus.send(conn, message),
+    newId: () => toBase64Url(randomBytes(16)),
+    maxConnections: MAX_CONNECTIONS,
+  })
+  const control = await listenControl(socketPath, { agent, qr, log })
+  await terminals.load()
+  const stopSweeping = inbox.start()
+  bus.start()
+  log('agent.started', { devices: devices.list().length })
+
+  await new Promise<void>((resolve) => {
+    const stop = () => resolve()
+    process.once('SIGINT', stop)
+    process.once('SIGTERM', stop)
+  })
+  log('agent.stopping')
+  agent.stop()
+  stopSweeping()
+  await bus.stop()
+  await control.close()
+}
+
+const code = await runCli(process.argv.slice(2), {
+  out: (text) => console.log(text),
+  err: (text) => console.error(text),
+  cwd: process.cwd(),
+  readStdin,
+  call: (request, io) => callControl(socketPath, request, io),
+  ask: (info) => askYesNo(info, { write: (text) => process.stdout.write(text), readLine }),
+  serve,
+})
+process.exit(code)
