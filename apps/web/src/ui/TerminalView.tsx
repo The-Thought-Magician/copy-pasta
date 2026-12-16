@@ -1,16 +1,28 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { Connection } from '../net/connection.ts'
 import {
-  applyCtrl,
+  applyModifiers,
+  CTRL_KEYS,
   isMouseReport,
   KEY_ROW,
   LEAVE_SCROLLBACK,
+  type Modifiers,
+  NO_MODIFIERS,
   splitInput,
 } from '../terminal/keys.ts'
 import type { CreateTerminal, TerminalHandle } from '../terminal/xterm.ts'
 import type { Viewport } from '../viewport.ts'
 import { ConfirmDialog } from './ConfirmDialog.tsx'
 import { errorText } from './errors.ts'
+
+const MODIFIER_KEYS: { name: 'Ctrl' | 'Alt' | 'Shift'; field: keyof Modifiers }[] = [
+  { name: 'Ctrl', field: 'ctrl' },
+  { name: 'Alt', field: 'alt' },
+  { name: 'Shift', field: 'shift' },
+]
+
+// A tap on the toolbar must not move focus, so an open phone keyboard stays open.
+const keepFocus = (event: { preventDefault(): void }) => event.preventDefault()
 
 export type Target = { kind: 'new'; shell: 'zsh' | 'powershell' } | { kind: 'attach'; id: string }
 
@@ -37,12 +49,12 @@ export function TerminalView({
   const [element, setElement] = useState<HTMLDivElement | null>(null)
   const handle = useRef<TerminalHandle | undefined>(undefined)
   const idRef = useRef<string | undefined>(target.kind === 'attach' ? target.id : undefined)
-  const ctrlRef = useRef(false)
+  const modifiers = useRef(NO_MODIFIERS)
   const pasting = useRef(false)
   const size = useRef({ cols: 0, rows: 0 })
   const attachedEpoch = useRef(snapshot.epoch)
   const [id, setId] = useState(idRef.current)
-  const [ctrl, setCtrl] = useState(false)
+  const [held, setHeld] = useState(NO_MODIFIERS)
   const [ended, setEnded] = useState(false)
   const [problem, setProblem] = useState<string | undefined>()
   const [closing, setClosing] = useState(false)
@@ -51,10 +63,10 @@ export function TerminalView({
     const current = idRef.current
     if (!current) return
     let out = data
-    if (!pasting.current && ctrlRef.current) {
-      out = applyCtrl(data)
-      ctrlRef.current = false
-      setCtrl(false)
+    if (!pasting.current && !isMouseReport(data)) {
+      out = applyModifiers(data, modifiers.current)
+      modifiers.current = NO_MODIFIERS
+      setHeld(NO_MODIFIERS)
     }
     if (!isMouseReport(data) && handle.current?.takeScrolled())
       conn.send({ t: 'term.input', id: current, data: LEAVE_SCROLLBACK })
@@ -64,9 +76,11 @@ export function TerminalView({
   const send = useRef(sendInput)
   send.current = sendInput
 
-  function press(data: string) {
-    sendInput(data)
-    handle.current?.focus()
+  function toggle(field: keyof Modifiers) {
+    const next = { ...modifiers.current, [field]: !modifiers.current[field] }
+    modifiers.current = next
+    setHeld(next)
+    if (next[field]) handle.current?.focus()
   }
 
   useEffect(() => {
@@ -167,44 +181,75 @@ export function TerminalView({
       {problem && <p role="alert">{problem}</p>}
       {ended && <p role="status">This session has ended.</p>}
       <div ref={setElement} className="term" />
-      <div role="toolbar" aria-label="Terminal keys" className="keys">
+      <div
+        role="toolbar"
+        aria-label="Terminal keys"
+        className="keys"
+        onPointerDown={keepFocus}
+        onMouseDown={keepFocus}
+      >
         {KEY_ROW.slice(0, 2).map((key) => (
           <button
             key={key.name}
             type="button"
             className="btn key"
             aria-label={key.name}
-            onClick={() => press(key.send)}
+            onClick={() => sendInput(key.send)}
           >
             {key.label}
           </button>
         ))}
-        <button
-          type="button"
-          className="btn key"
-          aria-label="Ctrl"
-          aria-pressed={ctrl}
-          onClick={() => {
-            ctrlRef.current = !ctrlRef.current
-            setCtrl(ctrlRef.current)
-          }}
-        >
-          Ctrl
-        </button>
-        {KEY_ROW.slice(2).map((key) => (
+        {MODIFIER_KEYS.map((key) => (
           <button
             key={key.name}
             type="button"
             className="btn key"
             aria-label={key.name}
-            onClick={() => press(key.send)}
+            aria-pressed={held[key.field]}
+            onClick={() => toggle(key.field)}
+          >
+            {key.name}
+          </button>
+        ))}
+        {KEY_ROW.slice(2, 3).map((key) => (
+          <button
+            key={key.name}
+            type="button"
+            className="btn key"
+            aria-label={key.name}
+            onClick={() => sendInput(key.send)}
           >
             {key.label}
           </button>
         ))}
-        <button type="button" className="btn key" aria-label="Paste" onClick={paste}>
-          Paste
-        </button>
+        {held.ctrl && !held.alt && !held.shift
+          ? CTRL_KEYS.map((letter) => (
+              <button
+                key={letter}
+                type="button"
+                className="btn key"
+                aria-label={`Ctrl+${letter}`}
+                onClick={() => sendInput(letter)}
+              >
+                {letter}
+              </button>
+            ))
+          : KEY_ROW.slice(3).map((key) => (
+              <button
+                key={key.name}
+                type="button"
+                className="btn key"
+                aria-label={key.name}
+                onClick={() => sendInput(key.send)}
+              >
+                {key.label}
+              </button>
+            ))}
+        {!(held.ctrl && !held.alt && !held.shift) && (
+          <button type="button" className="btn key" aria-label="Paste" onClick={paste}>
+            Paste
+          </button>
+        )}
       </div>
       {closing && id && (
         <ConfirmDialog

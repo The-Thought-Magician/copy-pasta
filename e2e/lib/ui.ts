@@ -14,7 +14,7 @@ async function problems(page: Page): Promise<string[]> {
     const found: string[] = []
     const wide = innerWidth
     if (document.documentElement.scrollWidth > wide) found.push('the page scrolls sideways')
-    const skip = '.keys, .xterm, .visually-hidden, [hidden]'
+    const skip = '.xterm, .visually-hidden, [hidden]'
     for (const element of document.body.querySelectorAll('*')) {
       const box = element.getBoundingClientRect()
       if (box.width === 0 || element.closest(skip)) continue
