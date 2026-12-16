@@ -54,10 +54,6 @@ export type Stack = {
   stop(): Promise<void>
 }
 
-function csp(value: string, port: number): string {
-  return value.replace("connect-src 'self'", `connect-src 'self' ws://localhost:${port}`)
-}
-
 export async function startStack(name: string): Promise<Stack> {
   const real = join(scratch, `run-${name}`)
   rmSync(real, { recursive: true, force: true })
@@ -90,7 +86,7 @@ export async function startStack(name: string): Promise<Stack> {
   const headers = Object.fromEntries(
     (vercel.headers.find((entry) => entry.source === '/(.*)')?.headers ?? []).map((h) => [
       h.key,
-      h.key === 'Content-Security-Policy' ? csp(h.value, webPort) : h.value,
+      h.value,
     ]),
   )
   let server: Proc | undefined

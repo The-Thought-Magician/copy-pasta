@@ -92,10 +92,14 @@ const configSchema = z.strictObject({
 
 export type Config = z.infer<typeof configSchema>
 
+export function checkConfig(value: unknown, name = 'config.json'): Config {
+  return check(configSchema, value, name)
+}
+
 export async function loadConfig(dir: string): Promise<Config> {
   const text = await readSecretFile(join(dir, 'config.json'))
   if (text === undefined) throw new Error(`${join(dir, 'config.json')} is missing`)
-  return check(configSchema, parseJson(text, 'config.json'), 'config.json')
+  return checkConfig(parseJson(text, 'config.json'))
 }
 
 export function rpIdOf(config: Pick<Config, 'origin'>): string {

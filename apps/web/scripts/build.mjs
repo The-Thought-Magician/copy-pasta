@@ -9,6 +9,10 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const dist = join(root, 'dist')
 const output = join(root, '.vercel', 'output')
 const func = join(output, 'functions', 'api', 'ws.func')
+// Keep this close to the Redis region; bom1 is Mumbai.
+const region = process.env.RELAY_REGION || 'bom1'
+// The Hobby plan allows at most 300; Pro allows up to 800.
+const maxDuration = Number(process.env.RELAY_MAX_DURATION || 800)
 
 async function walk(dir) {
   const entries = await readdir(dir, { withFileTypes: true })
@@ -93,8 +97,8 @@ await writeFile(
       handler: 'index.mjs',
       launcherType: 'Nodejs',
       shouldAddHelpers: false,
-      maxDuration: 800,
-      regions: ['bom1'],
+      maxDuration,
+      regions: [region],
     },
     null,
     2,
