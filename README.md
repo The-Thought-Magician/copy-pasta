@@ -38,15 +38,15 @@ Be careful with `--dangerously-skip-permissions`, above all in the home folder.
 
 ## Laptop commands
 
-| Command                        | What it does                               |
-| ------------------------------ | ------------------------------------------ |
-| `copypasta pair`               | pairs a new phone                          |
-| `copypasta devices`            | lists paired phones                        |
-| `copypasta revoke <id>`        | forgets a phone and ends its session       |
-| `copypasta send <file>`        | sends a file to the unlocked phone         |
-| `copypasta send-text`          | sends standard input as text               |
-| `copypasta send-text --secret` | the same, marked as a password             |
-| `copypasta status`             | shows phones, unlock state and terminals   |
+| Command                        | What it does                             |
+| ------------------------------ | ---------------------------------------- |
+| `copypasta pair`               | pairs a new phone                        |
+| `copypasta devices`            | lists paired phones                      |
+| `copypasta revoke <id>`        | forgets a phone and ends its session     |
+| `copypasta send <file>`        | sends a file to the unlocked phone       |
+| `copypasta send-text`          | sends standard input as text             |
+| `copypasta send-text --secret` | the same, marked as a password           |
+| `copypasta status`             | shows phones, unlock state and terminals |
 
 If a paired phone is lost, run `copypasta revoke <id>`: an unlocked phone has full control of the laptop.
 
