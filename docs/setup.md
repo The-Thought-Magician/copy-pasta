@@ -15,7 +15,7 @@ Nothing is shared with anyone else.
 - The Vercel CLI (`npm install -g vercel`) and a Vercel account.
 - An Upstash Redis store, which you create through the Vercel Marketplace below.
 - A phone with a current browser.
-  Install the app to the home screen: it will not run in a browser tab.
+  The app also runs in a browser tab, but on iPhone pair from the home screen app: Safari and the installed app do not share storage.
 
 ## 1. Clone and install
 
@@ -69,22 +69,23 @@ If you change the address later, you must pair the phone again.
   The certificate can take a few minutes after the DNS record exists.
   If the address still shows a certificate error after that, request it with `vercel certs issue paste.example.com`.
 
-Vercel's login protection must be off for the address you use, or the phone sees a Vercel sign-in page instead of the app:
-
-```sh
-vercel project protection disable --sso
-```
+Use one of the addresses above, not the longer ones Vercel makes for each deployment: those can ask for a Vercel login.
+If your address also shows a Vercel sign-in page, turn that protection off with `vercel project protection disable --sso`.
 
 Write the address as an origin: `https://`, the host, and nothing after it.
 
 ## 5. Write the laptop config
 
 ```sh
+umask 077
 vercel env pull .vercel/production.env --environment production
 grep '^REDIS_URL=' .vercel/production.env | cut -d= -f2- | tr -d '"' > .vercel/redis-url
 { echo https://paste.example.com; cat .vercel/redis-url; } | copypasta init
 rm .vercel/production.env .vercel/redis-url
+umask 022
 ```
+
+`umask 077` keeps the two temporary files readable by you alone.
 
 Use your own address from step 4 in place of `https://paste.example.com`.
 `copypasta init` also asks for both values if you run it without input: the Redis URL is not shown as you type.
@@ -132,7 +133,7 @@ mkdir -p ~/.config/systemd/user
 sed -e "s|@NODE@|$(command -v node)|" -e "s|@REPO@|$PWD|" \
   apps/agent/install/copypasta.service > ~/.config/systemd/user/copypasta.service
 systemctl --user daemon-reload
-loginctl enable-linger "$USER"
+sudo loginctl enable-linger "$USER"
 systemctl --user enable --now copypasta
 systemctl --user status copypasta
 ```
@@ -212,7 +213,7 @@ Skip the first command if you used the free address.
 
 | What you see                                   | What to check                                                                                           |
 | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| The phone shows a Vercel sign-in page          | Login protection is on: run `vercel project protection disable --sso`.                                  |
+| The phone shows a Vercel sign-in page          | Use the address from step 4, or run `vercel project protection disable --sso`.                          |
 | Certificate error on a custom domain           | Wait a few minutes after the DNS record, then run `vercel certs issue <domain>`.                        |
 | `copypasta pair` says the agent is not running | `systemctl --user status copypasta` and `journalctl --user -u copypasta`.                               |
 | The agent stops with "readable by group"       | `chmod 700 ~/.config/copy-pasta && chmod 600 ~/.config/copy-pasta/*`.                                   |

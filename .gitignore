@@ -1,7 +1,7 @@
 node_modules/
 dist/
 coverage/
-.vercel/
+.vercel
 .env*
 !.env.example
 .scratch/
