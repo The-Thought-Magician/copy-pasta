@@ -5,6 +5,8 @@ export const HELP = [
   'usage: copypasta <command>',
   '',
   'commands:',
+  '  init               write ~/.config/copy-pasta/config.json (asks for the web address and Redis URL)',
+  '  relay-secret       print the relay secret, for piping into `vercel env add`; never to a terminal',
   '  serve              run the agent in the foreground',
   '  pair               pair a new phone (the agent must be running)',
   '  devices            list paired phones',
@@ -19,6 +21,8 @@ export const HELP = [
 export type Parsed =
   | { kind: 'help' }
   | { kind: 'serve' }
+  | { kind: 'init' }
+  | { kind: 'relay-secret' }
   | { kind: 'request'; request: ControlRequest }
   | { kind: 'send'; path: string }
   | { kind: 'send-text'; secret: boolean }
@@ -37,7 +41,9 @@ export function parseArgs(argv: readonly string[]): Parsed {
     case 'help':
       return { kind: 'help' }
     case 'serve':
-      return bare({ kind: 'serve' })
+    case 'init':
+    case 'relay-secret':
+      return bare({ kind: command })
     case 'pair':
     case 'devices':
     case 'status':
@@ -81,6 +87,9 @@ export type CliEnv = {
   call(request: ControlRequest, io: ControlIo): Promise<ControlResult>
   ask(info: { name: string; code: string }): Promise<boolean>
   serve(): Promise<void>
+  init(): Promise<void>
+  relaySecret(): Promise<string>
+  write(text: string): void
 }
 
 export async function runCli(argv: readonly string[], env: CliEnv): Promise<number> {
@@ -97,13 +106,21 @@ export async function runCli(argv: readonly string[], env: CliEnv): Promise<numb
     await env.serve()
     return 0
   }
-  const request: ControlRequest =
-    parsed.kind === 'send'
-      ? { cmd: 'send-file', path: resolve(env.cwd, parsed.path) }
-      : parsed.kind === 'send-text'
-        ? { cmd: 'send-text', text: await env.readStdin(), secret: parsed.secret }
-        : parsed.request
   try {
+    if (parsed.kind === 'init') {
+      await env.init()
+      return 0
+    }
+    if (parsed.kind === 'relay-secret') {
+      env.write(await env.relaySecret())
+      return 0
+    }
+    const request: ControlRequest =
+      parsed.kind === 'send'
+        ? { cmd: 'send-file', path: resolve(env.cwd, parsed.path) }
+        : parsed.kind === 'send-text'
+          ? { cmd: 'send-text', text: await env.readStdin(), secret: parsed.secret }
+          : parsed.request
     const result = await env.call(request, { out: env.out, ask: env.ask })
     if (result.text !== undefined) (result.ok ? env.out : env.err)(result.text)
     return result.ok ? 0 : 1

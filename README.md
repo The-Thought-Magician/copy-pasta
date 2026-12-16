@@ -2,6 +2,10 @@
 
 Use your laptop from your phone: send text, passwords and files either way, open its terminals, run Claude Code in them, and shut down, restart, sleep, hibernate or lock it.
 
+This first release is for Windows 11 with WSL2 only.
+Linux and Mac are not supported yet.
+Each person runs their own copy: your own Vercel project, Redis store and laptop.
+
 The phone side is a web app you can add to the home screen.
 The laptop side is a small program that runs in WSL on Windows.
 Everything between them is encrypted end to end, so the server in the middle cannot read it.
@@ -40,6 +44,8 @@ Be careful with `--dangerously-skip-permissions`, above all in the home folder.
 
 | Command                        | What it does                             |
 | ------------------------------ | ---------------------------------------- |
+| `copypasta init`               | writes the laptop config                 |
+| `copypasta relay-secret`       | prints the relay secret, to a pipe only  |
 | `copypasta pair`               | pairs a new phone                        |
 | `copypasta devices`            | lists paired phones                      |
 | `copypasta revoke <id>`        | forgets a phone and ends its session     |
@@ -52,8 +58,7 @@ If a paired phone is lost, run `copypasta revoke <id>`: an unlocked phone has fu
 
 ## Set up
 
-- Laptop: [apps/agent/install/README.md](apps/agent/install/README.md).
-- Web app: runs on Vercel with a Redis store, and needs `REDIS_URL`, `RELAY_SECRET` and `APP_ORIGIN`. The laptop's config holds the same three values.
+Follow [docs/setup.md](docs/setup.md), step by step from nothing.
 
 ## Develop
 
@@ -68,3 +73,8 @@ pnpm test:e2e   # real app, relay, Redis and laptop program in headless Chrome
 ```
 
 The design and trust model are in [docs/design.md](docs/design.md), and the message formats in [docs/protocol.md](docs/protocol.md).
+
+## Licence
+
+MIT, see [LICENSE](LICENSE).
+Report security problems as described in [SECURITY.md](SECURITY.md).

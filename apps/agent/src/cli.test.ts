@@ -9,6 +9,8 @@ describe('parseArgs', () => {
     [['-h'], { kind: 'help' }],
     [['help'], { kind: 'help' }],
     [['serve'], { kind: 'serve' }],
+    [['init'], { kind: 'init' }],
+    [['relay-secret'], { kind: 'relay-secret' }],
     [['pair'], { kind: 'request', request: { cmd: 'pair' } }],
     [['devices'], { kind: 'request', request: { cmd: 'devices' } }],
     [['status'], { kind: 'request', request: { cmd: 'status' } }],
@@ -23,6 +25,8 @@ describe('parseArgs', () => {
   it.each([
     [['bogus'], 'unknown command: bogus'],
     [['serve', 'x'], 'serve takes no arguments'],
+    [['init', 'x'], 'init takes no arguments'],
+    [['relay-secret', 'x'], 'relay-secret takes no arguments'],
     [['pair', 'x'], 'pair takes no arguments'],
     [['devices', 'x'], 'devices takes no arguments'],
     [['status', '-v'], 'status takes no arguments'],
@@ -83,6 +87,7 @@ function rig(setup: Setup = {}) {
   const err: string[] = []
   const requests: ControlRequest[] = []
   let served = 0
+  const wrote: string[] = []
   const env = {
     out: (text: string) => out.push(text),
     err: (text: string) => err.push(text),
@@ -102,8 +107,17 @@ function rig(setup: Setup = {}) {
     serve: async () => {
       served += 1
     },
+    init: async () => {
+      if (setup.failure) throw setup.failure
+      out.push('init ran')
+    },
+    relaySecret: async () => {
+      if (setup.failure) throw setup.failure
+      return 'the-secret'
+    },
+    write: (text: string) => wrote.push(text),
   }
-  return { env, out, err, requests, served: () => served }
+  return { env, out, err, requests, wrote, served: () => served }
 }
 
 describe('runCli', () => {
@@ -128,6 +142,31 @@ describe('runCli', () => {
     expect(await runCli(['serve'], r.env)).toBe(0)
     expect(r.served()).toBe(1)
   })
+
+  it('runs init without contacting the agent', async () => {
+    const r = rig()
+    expect(await runCli(['init'], r.env)).toBe(0)
+    expect(r.out).toEqual(['init ran'])
+    expect(r.requests).toEqual([])
+  })
+
+  it('prints the relay secret exactly, with no newline', async () => {
+    const r = rig()
+    expect(await runCli(['relay-secret'], r.env)).toBe(0)
+    expect(r.wrote).toEqual(['the-secret'])
+    expect(r.out).toEqual([])
+    expect(r.requests).toEqual([])
+  })
+
+  it.each(['init', 'relay-secret'])(
+    'reports a failed %s on stderr and exits 1',
+    async (command) => {
+      const r = rig({ failure: new Error('nope') })
+      expect(await runCli([command], r.env)).toBe(1)
+      expect(r.err).toEqual(['nope'])
+      expect(r.wrote).toEqual([])
+    },
+  )
 
   it('forwards simple commands and prints the output and result text', async () => {
     const r = rig({ result: { ok: true, text: 'revoked abc' } })

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { homedir, hostname } from 'node:os'
 import { join } from 'node:path'
+import type { ReadStream } from 'node:tty'
 import { fileURLToPath } from 'node:url'
 import { randomBytes, toBase64Url } from '@copy-pasta/protocol'
 import { Redis } from 'ioredis'
@@ -13,9 +14,11 @@ import { createClipboard } from './clipboard.ts'
 import { callControl, listenControl } from './control.ts'
 import { createDownloadsFinder } from './downloads.ts'
 import { createInbox } from './inbox.ts'
+import { readRelaySecret, runInit } from './init.ts'
 import { makeLogger } from './log.ts'
 import { openSource } from './outbox.ts'
 import { createPower } from './power.ts'
+import { readHidden } from './prompt.ts'
 import { readLine } from './readline.ts'
 import { run } from './run.ts'
 import { ensureDir, loadConfig, loadIdentity, openDevices, rpIdOf } from './store.ts'
@@ -129,5 +132,17 @@ const code = await runCli(process.argv.slice(2), {
       readLine: () => readLine(process.stdin),
     }),
   serve,
+  init: () =>
+    runInit({
+      dir,
+      tty: process.stdin.isTTY === true,
+      write: (text) => process.stderr.write(text),
+      readLine: () => readLine(process.stdin),
+      readHidden: () =>
+        readHidden(process.stdin as ReadStream, (text) => process.stderr.write(text)),
+      readStdin,
+    }),
+  relaySecret: () => readRelaySecret(dir, process.stdout.isTTY === true),
+  write: (text) => process.stdout.write(text),
 })
 process.exit(code)
