@@ -14,6 +14,13 @@ import { assertionSchema } from './webauthn.ts'
 
 const re = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/)
 const shell = z.enum(['zsh', 'powershell'])
+const powerAction = z.enum(['shutdown', 'restart', 'sleep', 'hibernate', 'lock'])
+const systemInfo = {
+  os: z.enum(['wsl', 'linux', 'darwin']),
+  power: z.array(powerAction).max(5),
+  shells: z.array(shell).max(2),
+}
+const systemShape = z.strictObject(systemInfo)
 const cols = z.number().int().min(2).max(500)
 const rows = z.number().int().min(1).max(300)
 const limitedText = z.string().refine((text) => utf8(text).length <= MAX_TEXT)
@@ -41,11 +48,8 @@ const phoneOnly = [
   z.strictObject({ t: z.literal('term.resize'), id: idSchema, cols, rows }),
   z.strictObject({ t: z.literal('term.detach'), id: idSchema }),
   z.strictObject({ t: z.literal('term.kill'), id: idSchema }),
-  z.strictObject({
-    t: z.literal('power'),
-    re,
-    action: z.enum(['shutdown', 'restart', 'sleep', 'hibernate', 'lock']),
-  }),
+  z.strictObject({ t: z.literal('power'), re, action: powerAction }),
+  z.strictObject({ t: z.literal('sys.get'), re }),
 ] as const
 
 const agentOnly = [
@@ -83,6 +87,7 @@ const agentOnly = [
   z.strictObject({ t: z.literal('term.opened'), re, id: idSchema }),
   z.strictObject({ t: z.literal('term.output'), id: idSchema, data: z.string() }),
   z.strictObject({ t: z.literal('term.exit'), id: idSchema }),
+  z.strictObject({ t: z.literal('sys.info'), re, ...systemInfo }),
 ] as const
 
 const eitherWay = [
@@ -102,6 +107,11 @@ export const PhoneMessage = z.discriminatedUnion('t', [...phoneOnly, ...eitherWa
 export const AgentMessage = z.discriminatedUnion('t', [...agentOnly, ...eitherWay])
 export type PhoneMessage = z.infer<typeof PhoneMessage>
 export type AgentMessage = z.infer<typeof AgentMessage>
+export type SystemInfo = z.infer<typeof systemShape>
+
+// An `ok` for a request no phone made. A phone that predates `sys.get` drops it, because no request waits for it.
+// A phone that knows it answers with `sys.get`. Only an agent on Linux or macOS sends it.
+export const SYSTEM_HINT = { t: 'ok', re: 'cp-system' } as const satisfies AgentMessage
 
 const chunkSchema = z.strictObject({
   t: z.literal('file.chunk'),

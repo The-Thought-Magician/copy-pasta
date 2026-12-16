@@ -1,7 +1,9 @@
 # Set up your own copy
 
-This first release supports Windows 11 with WSL2 only, with systemd turned on in WSL.
-Linux and Mac are not supported yet.
+Windows 11 with WSL2 is the supported laptop, with systemd turned on in WSL.
+Linux and macOS are experimental: use the steps marked for them below.
+macOS has never been run on real hardware.
+Commands for Linux and macOS that nobody has run are marked untested.
 
 Each person runs their own copy: your own Vercel project, your own Redis store and your own laptop.
 Nothing is shared with anyone else.
@@ -12,6 +14,13 @@ Nothing is shared with anyone else.
   Check with `wsl --version` in PowerShell, and in WSL that `/etc/wsl.conf` holds `[boot]` and `systemd=true`.
   After you change that file, run `wsl --shutdown` in PowerShell and open WSL again.
 - Inside WSL: Node 24, pnpm, tmux, zsh, git, and the build tools that `node-pty` compiles with (`sudo apt install build-essential python3 tmux zsh git`).
+- Linux (experimental) instead of Windows: a desktop session under systemd, Node 24, pnpm, git, tmux 3.2 or newer, zsh or bash, and the build tools that `node-pty` compiles with.
+  The clipboard needs `wl-clipboard` on Wayland (`wl-copy` and `wl-paste`) or `xclip` on X11.
+  Downloads go to the folder that `xdg-user-dir DOWNLOAD` names, or `~/Downloads`.
+  Power uses `systemctl`, and lock uses `loginctl`, which come with systemd.
+  On Debian or Ubuntu: `sudo apt install build-essential python3 git tmux zsh wl-clipboard xclip` (untested as one command).
+- macOS (experimental, never run on real hardware): Node 24, pnpm, git and tmux from Homebrew (`brew install node@24 pnpm git tmux`, untested).
+  `node-pty` ships a prebuilt binary for macOS, so no compiler should be needed (untested).
 - The Vercel CLI (`npm install -g vercel`) and a Vercel account.
 - An Upstash Redis store, which you create through the Vercel Marketplace below.
 - A phone with a current browser.
@@ -126,6 +135,11 @@ It should show the app's install page.
 
 ## 8. Run the agent on the laptop
 
+Use the part for your system.
+All three parts start the agent at sign-in and restart it if it fails.
+
+### Windows with WSL
+
 In WSL, from the repository folder:
 
 ```sh
@@ -142,24 +156,52 @@ systemctl --user status copypasta
 The agent refuses to start if a file in `~/.config/copy-pasta` can be read by group or others.
 Logs go to the journal: `journalctl --user -u copypasta`.
 
-## 9. Keep WSL open after sign-in
+### Linux (experimental)
 
-WSL stops when nothing uses it.
-This registers a Windows scheduled task that starts at sign-in and keeps the distro open without a visible window.
-Run it once from WSL:
+The agent must run inside your desktop session, because the clipboard tools need `WAYLAND_DISPLAY` or `DISPLAY`.
+The unit below starts after the desktop's `graphical-session.target`, which is when GNOME and KDE have put those variables into the user manager.
+From the repository folder (untested as a whole; `systemd-analyze --user verify` accepted the unit):
 
 ```sh
-powershell.exe -NoProfile -ExecutionPolicy Bypass \
-  -File "$(wslpath -w apps/agent/install/keep-wsl-open.ps1)" -Distro "$WSL_DISTRO_NAME"
+mkdir -p ~/.config/systemd/user
+sed -e "s|@NODE@|$(command -v node)|" -e "s|@REPO@|$PWD|" \
+  apps/agent/install/copypasta-linux.service > ~/.config/systemd/user/copypasta.service
+systemctl --user daemon-reload
+systemctl --user enable --now copypasta
+systemctl --user status copypasta
 ```
 
-It starts at your next sign-in.
-To start it now, in PowerShell: `Start-ScheduledTask -TaskName 'copy-pasta keep WSL open'`.
+If your window manager does not start `graphical-session.target` (some i3 and sway setups), the unit never starts.
+Then run `systemctl --user import-environment DISPLAY WAYLAND_DISPLAY XAUTHORITY XDG_RUNTIME_DIR` from your session, change `WantedBy=graphical-session.target` in the unit to `WantedBy=default.target`, and run `systemctl --user reenable copypasta` (untested).
+The agent stops when you sign out, and starts again at the next sign-in.
+Logs go to the journal: `journalctl --user -u copypasta`.
+
+The agent logs `clip.failed code=ENOENT` when `wl-copy`, `wl-paste` or `xclip` is missing, and `code=NO_DISPLAY` when the service has neither variable.
+The phone then shows that the clipboard could not be read or written.
+
+### macOS (experimental, never run on real hardware)
+
+All of this is untested.
+The agent must run in your login session (a LaunchAgent), because `pbcopy`, `pbpaste` and `osascript` need it.
+From the repository folder:
+
+```sh
+mkdir -p ~/Library/LaunchAgents ~/Library/Logs
+sed -e "s|@NODE@|$(command -v node)|" -e "s|@REPO@|$PWD|" -e "s|@HOME@|$HOME|g" \
+  apps/agent/install/app.copypasta.agent.plist > ~/Library/LaunchAgents/app.copypasta.agent.plist
+launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/app.copypasta.agent.plist
+launchctl print "gui/$(id -u)/app.copypasta.agent"
+```
+
+The plist puts `/opt/homebrew/bin` and `/usr/local/bin` on `PATH`, so the agent finds Homebrew's `tmux`.
+Logs go to `~/Library/Logs/copy-pasta.log`.
+The first shut down or restart from the phone makes macOS ask whether `node` may control System Events.
+Answer it at the laptop once, or allow it in System Settings, Privacy and Security, Automation.
 
 ## 10. Pair the phone
 
 1. Open the address on the phone and add it to the home screen, then open it from there.
-2. Run `copypasta pair` in WSL. It shows a QR code.
+2. Run `copypasta pair` in WSL, or in a terminal on Linux or macOS. It shows a QR code.
 3. Scan the code from inside the app.
 4. Check that the phone and the laptop show the same 6-digit code, then answer `y` on the laptop.
 5. Unlock on the phone with its passkey.
@@ -169,6 +211,7 @@ To start it now, in PowerShell: `Start-ScheduledTask -TaskName 'copy-pasta keep 
 - `copypasta status` lists the phone and its unlock state.
 - On the phone, the Clipboard tab sends text, and `copypasta send-text` on the laptop sends text back.
 - Open a terminal tab on the phone and run `echo hi`.
+- On Linux and macOS the Power tab lists only what that system can do, and the Terminal tab has no PowerShell button.
 
 ## Update
 
@@ -181,10 +224,11 @@ vercel deploy --prebuilt --prod --cwd apps/web
 ```
 
 Use the same `RELAY_REGION` and `RELAY_MAX_DURATION` as before.
+On macOS, restart the agent with `launchctl kickstart -k "gui/$(id -u)/app.copypasta.agent"` instead of `systemctl` (untested).
 
 ## Remove everything
 
-On the laptop, in WSL:
+On the laptop, in WSL or on Linux:
 
 ```sh
 systemctl --user disable --now copypasta
@@ -199,6 +243,15 @@ In PowerShell on Windows:
 Unregister-ScheduledTask -TaskName 'copy-pasta keep WSL open' -Confirm:$false
 ```
 
+On macOS, instead of the `systemctl` lines (untested):
+
+```sh
+launchctl bootout "gui/$(id -u)/app.copypasta.agent"
+rm ~/Library/LaunchAgents/app.copypasta.agent.plist ~/.local/bin/copypasta
+rm -r ~/.config/copy-pasta
+tmux -L copypasta kill-server
+```
+
 On Vercel:
 
 ```sh
@@ -211,17 +264,21 @@ Skip the first command if you used the free address.
 
 ## Troubleshooting
 
-| What you see                                   | What to check                                                                                           |
-| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| The phone shows a Vercel sign-in page          | Use the address from step 4, or run `vercel project protection disable --sso`.                          |
-| Certificate error on a custom domain           | Wait a few minutes after the DNS record, then run `vercel certs issue <domain>`.                        |
-| `copypasta pair` says the agent is not running | `systemctl --user status copypasta` and `journalctl --user -u copypasta`.                               |
-| The agent stops with "readable by group"       | `chmod 700 ~/.config/copy-pasta && chmod 600 ~/.config/copy-pasta/*`.                                   |
-| The phone cannot reach the laptop              | `REDIS_URL`, `RELAY_SECRET` and `APP_ORIGIN` on Vercel must match the laptop config, then deploy again. |
-| The phone says the pairing code is not valid   | The code lasts 5 minutes and works once: run `copypasta pair` again.                                    |
-| It worked, then stopped after you signed out   | Check step 9 and that linger is on: `loginctl show-user "$USER" -p Linger`.                             |
-| The app asks you to pair again                 | The address changed, so the passkey no longer fits. Pair again.                                         |
-| `pnpm install` fails on `node-pty`             | Install `build-essential` and `python3`, then run it again.                                             |
+| What you see                                   | What to check                                                                                                             |
+| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| The phone shows a Vercel sign-in page          | Use the address from step 4, or run `vercel project protection disable --sso`.                                            |
+| Certificate error on a custom domain           | Wait a few minutes after the DNS record, then run `vercel certs issue <domain>`.                                          |
+| `copypasta pair` says the agent is not running | `systemctl --user status copypasta` and `journalctl --user -u copypasta`.                                                 |
+| The agent stops with "readable by group"       | `chmod 700 ~/.config/copy-pasta && chmod 600 ~/.config/copy-pasta/*`.                                                     |
+| The phone cannot reach the laptop              | `REDIS_URL`, `RELAY_SECRET` and `APP_ORIGIN` on Vercel must match the laptop config, then deploy again.                   |
+| The phone says the pairing code is not valid   | The code lasts 5 minutes and works once: run `copypasta pair` again.                                                      |
+| It worked, then stopped after you signed out   | Check step 9 and that linger is on: `loginctl show-user "$USER" -p Linger`.                                               |
+| The app asks you to pair again                 | The address changed, so the passkey no longer fits. Pair again.                                                           |
+| `pnpm install` fails on `node-pty`             | Install `build-essential` and `python3`, then run it again.                                                               |
+| Linux: the clipboard does not work             | Install `wl-clipboard` (Wayland) or `xclip` (X11), and check `systemctl --user show-environment`.                         |
+| Linux: lock does nothing                       | `loginctl show-user "$USER" --property=Display --value` must print a session id.                                          |
+| macOS: shut down and restart do nothing        | Allow the Automation prompt for `node`, as described in step 8.                                                           |
+| macOS: lock only turns the screen off          | Set System Settings, Lock Screen, "Require password after screen saver begins or display is turned off" to "Immediately". |
 
 ## What it may cost
 

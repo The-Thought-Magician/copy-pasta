@@ -10,6 +10,8 @@ import {
   type PhoneHandshake,
   type PhoneMessage,
   randomId,
+  SYSTEM_HINT,
+  type SystemInfo,
   startPhone,
   unlockChallenge,
 } from '@copy-pasta/protocol'
@@ -33,6 +35,8 @@ export type Snapshot = {
   epoch: number
   unlocking: boolean
   problem: Problem | undefined
+  // Set only when the laptop says what it runs on. Without it the phone offers everything, as it always did.
+  system: SystemInfo | undefined
 }
 
 export type Connection = {
@@ -111,7 +115,9 @@ export function createConnection(deps: ConnectionDeps): Connection {
     epoch: 0,
     unlocking: false,
     problem: undefined,
+    system: undefined,
   }
+  let asked = false
   let token = credentials.token
   let session: Session | undefined
   let generation = 0
@@ -197,7 +203,42 @@ export function createConnection(deps: ConnectionDeps): Connection {
     void connect()
   }
 
+  function request(
+    build: (re: string) => Extract<PhoneMessage, { re: string }>,
+  ): Promise<AgentMessage> {
+    const target = session
+    const channel = target?.channel
+    if (!target || !channel || snapshot.status !== 'connected') {
+      return Promise.reject(new ConnectionLostError())
+    }
+    const re = randomId()
+    return new Promise<AgentMessage>((resolve, reject) => {
+      const cancelTimeout = deps.schedule(() => {
+        pending.delete(re)
+        reject(new RequestError('timeout', 'The laptop did not answer.'))
+      }, REQUEST_MS)
+      pending.set(re, { resolve, reject, cancelTimeout })
+      enqueue(target, channel, build(re))
+    })
+  }
+
+  function learnSystem(): void {
+    if (asked) return
+    asked = true
+    request((re) => ({ t: 'sys.get', re })).then(
+      (answer) => {
+        if (answer.t === 'sys.info') {
+          update({ system: { os: answer.os, power: answer.power, shells: answer.shells } })
+        }
+      },
+      () => {
+        asked = false
+      },
+    )
+  }
+
   function dispatch(message: AgentMessage | FileChunk): void {
+    if (message.t === 'ok' && message.re === SYSTEM_HINT.re) learnSystem()
     if (message.t === 'state') {
       attempt = 0
       session?.cancelTimeout()
@@ -263,7 +304,12 @@ export function createConnection(deps: ConnectionDeps): Connection {
       giveUp('unpaired')
       return
     }
-    update({ status: snapshot.status === 'offline' ? 'offline' : 'connecting', unlocking: false })
+    asked = false
+    update({
+      status: snapshot.status === 'offline' ? 'offline' : 'connecting',
+      unlocking: false,
+      system: undefined,
+    })
     let handshake: PhoneHandshake
     try {
       handshake = await startPhone(identity, credentials.agentKey, credentials.deviceId)
@@ -351,21 +397,6 @@ export function createConnection(deps: ConnectionDeps): Connection {
       send({ t: 'lock' })
     },
     send,
-    request(build) {
-      const target = session
-      const channel = target?.channel
-      if (!target || !channel || snapshot.status !== 'connected') {
-        return Promise.reject(new ConnectionLostError())
-      }
-      const re = randomId()
-      return new Promise<AgentMessage>((resolve, reject) => {
-        const cancelTimeout = deps.schedule(() => {
-          pending.delete(re)
-          reject(new RequestError('timeout', 'The laptop did not answer.'))
-        }, REQUEST_MS)
-        pending.set(re, { resolve, reject, cancelTimeout })
-        enqueue(target, channel, build(re))
-      })
-    },
+    request,
   }
 }

@@ -113,7 +113,7 @@ export function ClipboardHistory({ conn, clipboard, visible }: Props) {
             </button>
           </div>
           {list.state === 'off' && <p>{OFF}</p>}
-          {list.state === 'unsupported' && <p>This version of Windows has no clipboard history.</p>}
+          {list.state === 'unsupported' && <p>This laptop has no clipboard history to show.</p>}
           {list.state === 'available' && list.items.length === 0 && <p>The history is empty.</p>}
           <ul className="history">
             {list.items.map((item) => (

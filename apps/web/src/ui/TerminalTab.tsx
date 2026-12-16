@@ -13,12 +13,16 @@ type Props = {
   visible: boolean
 }
 
-const NAMES = { zsh: 'zsh', powershell: 'PowerShell' } as const
+const ALL_SHELLS = ['zsh', 'powershell']
 
 export function TerminalTab({ conn, createTerminal, viewport, clipboard, visible }: Props) {
   const snapshot = useSyncExternalStore(conn.subscribe, conn.getSnapshot)
   const [target, setTarget] = useState<Target | undefined>()
   const [closing, setClosing] = useState<Terminal | undefined>()
+  const { system } = snapshot
+  const shells = system?.shells ?? ALL_SHELLS
+  // The wire name 'zsh' stands for the Unix shell, which on Linux and macOS may be bash.
+  const names = { zsh: system && system.os !== 'wsl' ? 'shell' : 'zsh', powershell: 'PowerShell' }
 
   if (target) {
     return (
@@ -38,27 +42,26 @@ export function TerminalTab({ conn, createTerminal, viewport, clipboard, visible
     <section className="tab">
       <h2>Terminal</h2>
       <div className="row">
-        <button
-          type="button"
-          className="btn primary"
-          onClick={() => setTarget({ kind: 'new', shell: 'zsh' })}
-        >
-          New zsh
-        </button>
-        <button
-          type="button"
-          className="btn primary"
-          onClick={() => setTarget({ kind: 'new', shell: 'powershell' })}
-        >
-          New PowerShell
-        </button>
+        {(['zsh', 'powershell'] as const)
+          .filter((shell) => shells.includes(shell))
+          .map((shell) => (
+            <button
+              key={shell}
+              type="button"
+              className="btn primary"
+              onClick={() => setTarget({ kind: 'new', shell })}
+            >
+              New {names[shell]}
+            </button>
+          ))}
       </div>
+      {shells.length === 0 && <p>This laptop has no shell the app can start.</p>}
       {snapshot.terms.length === 0 ? (
         <p>No terminals are running.</p>
       ) : (
         <ul className="sessions">
           {snapshot.terms.map((term, index) => {
-            const name = `${NAMES[term.shell]} ${index + 1}`
+            const name = `${names[term.shell]} ${index + 1}`
             return (
               <li key={term.id} className="row">
                 <button

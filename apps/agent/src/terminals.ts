@@ -81,7 +81,7 @@ type TerminalDeps = {
   home: string
   env: NodeJS.ProcessEnv
   socket?: string
-  commands?: Record<Shell, ShellCommand>
+  commands?: Partial<Record<Shell, ShellCommand>>
 }
 
 function jsonSize(character: string): number {
@@ -178,7 +178,7 @@ export function createTerminals(deps: TerminalDeps): Terminals {
       name: 'xterm-256color',
       cols,
       rows,
-      cwd: commands[shell].cwd,
+      cwd: commands[shell]?.cwd ?? home,
       env: { ...env, TERM: 'xterm-256color' },
     })
     let pending = ''
@@ -268,8 +268,10 @@ export function createTerminals(deps: TerminalDeps): Terminals {
       if (known.size + creating >= MAX_TERMINALS) {
         throw new TermError('too_many', 'too many terminals')
       }
+      const command = commands[shell]
+      if (!command) throw new TermError('failed', 'that shell is not available on this laptop')
+      const { argv, cwd } = command
       const id = newId()
-      const { argv, cwd } = commands[shell]
       creating += 1
       try {
         const result = await tmux([

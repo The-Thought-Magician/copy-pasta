@@ -1,4 +1,10 @@
-import { type Identity, type ToAgent, type ToConn, toHex } from '@copy-pasta/protocol'
+import {
+  type Identity,
+  type SystemInfo,
+  type ToAgent,
+  type ToConn,
+  toHex,
+} from '@copy-pasta/protocol'
 import type { Clipboard } from './clipboard.ts'
 import type { Inbox } from './inbox.ts'
 import { errorCode, type Logger } from './log.ts'
@@ -14,6 +20,7 @@ import {
   type Target,
 } from './session.ts'
 import type { DeviceStore } from './store.ts'
+import { WSL_SYSTEM } from './system.ts'
 import type { Terminals } from './terminals.ts'
 import type { Timers } from './timers.ts'
 import type { Held, SendJob } from './transfers.ts'
@@ -33,6 +40,7 @@ export type AgentDeps = {
   terminals: Terminals
   clipboard: Clipboard
   power: Power
+  system?: SystemInfo
   inbox: Inbox
   openSource: typeof openSource
   verifier: Verifier
@@ -118,6 +126,7 @@ export function createAgent(deps: AgentDeps): Agent {
 
   const ctx: SessionCtx = {
     ...deps,
+    system: deps.system ?? WSL_SYSTEM,
     windows,
     pairing,
     keep(deviceId, held) {

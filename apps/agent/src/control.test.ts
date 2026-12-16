@@ -526,6 +526,26 @@ describe('control socket', () => {
       ).rejects.toThrow()
     })
 
+    it('stops with the system error when a folder of the path is a file', async () => {
+      // A relative path keeps this under the length limit wherever the repository is checked out.
+      await expect(
+        listenControl('package.json/s', {
+          agent: fakeAgent().agent,
+          qr: () => '',
+          log: () => undefined,
+        }),
+      ).rejects.toThrow('ENOTDIR')
+    })
+
+    it('refuses a path that is too long for a Unix socket, which macOS limits to 103 bytes', async () => {
+      const long = `/${'a'.repeat(103)}`
+      const deps = { agent: fakeAgent().agent, qr: () => '', log: () => undefined }
+      await expect(listenControl(long, deps)).rejects.toThrow(
+        'the control socket path is too long; use a shorter home folder',
+      )
+      await expect(listenControl(`/${'é'.repeat(52)}`, deps)).rejects.toThrow('too long')
+    })
+
     it('removes the socket file when it closes', async () => {
       const { path, server } = await serve(fakeAgent().agent)
       await server.close()

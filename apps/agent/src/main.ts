@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-import { homedir, hostname } from 'node:os'
+import { existsSync } from 'node:fs'
+import { homedir, hostname, release } from 'node:os'
 import { join } from 'node:path'
 import type { ReadStream } from 'node:tty'
 import { fileURLToPath } from 'node:url'
@@ -10,18 +11,16 @@ import qrcode from 'qrcode-terminal'
 import { type Agent, createAgent } from './agent.ts'
 import { createBus, retryDelay } from './bus.ts'
 import { askYesNo, runCli } from './cli.ts'
-import { createClipboard } from './clipboard.ts'
 import { callControl, listenControl } from './control.ts'
-import { createDownloadsFinder } from './downloads.ts'
 import { createInbox } from './inbox.ts'
 import { readRelaySecret, runInit } from './init.ts'
 import { makeLogger } from './log.ts'
 import { openSource } from './outbox.ts'
-import { createPower } from './power.ts'
 import { readHidden } from './prompt.ts'
 import { readLine } from './readline.ts'
 import { run } from './run.ts'
 import { ensureDir, loadConfig, loadIdentity, openDevices, rpIdOf } from './store.ts'
+import { buildSystem, detectOs } from './system.ts'
 import { createTerminals, type SpawnPty } from './terminals.ts'
 import { realTimers } from './timers.ts'
 import { webauthn } from './webauthn.ts'
@@ -49,6 +48,15 @@ function qr(text: string): string {
 const spawnPty: SpawnPty = (file, args, options) => spawn(file, args, options)
 
 async function serve(): Promise<void> {
+  const os = detectOs({ platform: process.platform, release: release() })
+  const system = buildSystem(os, {
+    run,
+    wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    env: process.env,
+    home: homedir(),
+    uid: process.getuid?.() ?? -1,
+    exists: existsSync,
+  })
   await ensureDir(dir)
   const config = await loadConfig(dir)
   const identity = await loadIdentity(dir)
@@ -68,8 +76,7 @@ async function serve(): Promise<void> {
     onMessage: (message) => agent?.onBus(message),
     onDrop: () => agent?.onDrop(),
   })
-  const downloads = createDownloadsFinder(run)
-  const inbox = createInbox({ downloads, timers: realTimers, log })
+  const inbox = createInbox({ downloads: system.downloads, timers: realTimers, log })
   const terminals = createTerminals({
     run,
     spawnPty,
@@ -80,6 +87,7 @@ async function serve(): Promise<void> {
     confPath: fileURLToPath(new URL('../tmux.conf', import.meta.url)),
     home: homedir(),
     env: process.env,
+    commands: system.commands,
   })
   agent = createAgent({
     identity,
@@ -88,11 +96,9 @@ async function serve(): Promise<void> {
     host: hostname(),
     devices,
     terminals,
-    clipboard: createClipboard(run),
-    power: createPower({
-      run,
-      wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-    }),
+    clipboard: system.clipboard,
+    power: system.power,
+    system: system.info,
     inbox,
     openSource,
     verifier: webauthn,
@@ -106,7 +112,7 @@ async function serve(): Promise<void> {
   await terminals.load()
   const stopSweeping = inbox.start()
   bus.start()
-  log('agent.started', { devices: devices.list().length })
+  log('agent.started', { os, devices: devices.list().length })
 
   await new Promise<void>((resolve) => {
     const stop = () => resolve()

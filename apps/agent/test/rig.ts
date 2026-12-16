@@ -10,6 +10,7 @@ import {
   type Identity,
   type PhoneMessage,
   randomBytes,
+  type SystemInfo,
   startPhone,
   type ToAgent,
   type ToConn,
@@ -89,6 +90,7 @@ export async function makeRig(
     wrapInbox?: (inbox: Inbox) => Inbox
     wrapVerifier?: (verifier: Verifier) => Verifier
     wrapOpenSource?: (open: typeof openSource) => typeof openSource
+    system?: SystemInfo
   } = {},
 ) {
   const dir = await scratchDir()
@@ -128,6 +130,7 @@ export async function makeRig(
     },
     newId: () => toBase64Url(randomBytes(16)),
     maxConnections: options.maxConnections ?? 16,
+    ...(options.system ? { system: options.system } : {}),
   })
 
   async function nextPublished(conn: string, after: number): Promise<ToConn> {

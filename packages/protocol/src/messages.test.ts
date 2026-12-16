@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { z } from 'zod'
 import { concat, fromUtf8, randomId, toBase64Url, utf8 } from './bytes.ts'
 import { ProtocolError } from './errors.ts'
 import { assertion } from './fixtures.ts'
@@ -18,6 +19,7 @@ import {
   type FileChunk,
   PhoneMessage,
   type PhoneMessage as PhoneMessageType,
+  SYSTEM_HINT,
 } from './messages.ts'
 
 const id = randomId()
@@ -51,6 +53,7 @@ const phoneSamples: PhoneMessageType[] = [
   { t: 'power', re: 'r5', action: 'sleep' },
   { t: 'power', re: 'r5', action: 'hibernate' },
   { t: 'power', re: 'r5', action: 'lock' },
+  { t: 'sys.get', re: 'r6' },
 ]
 
 const agentSamples: AgentMessageType[] = [
@@ -69,6 +72,15 @@ const agentSamples: AgentMessageType[] = [
   { t: 'term.opened', re: 'r3', id },
   { t: 'term.output', id, data: '\u001b[0mhello' },
   { t: 'term.exit', id },
+  {
+    t: 'sys.info',
+    re: 'r6',
+    os: 'linux',
+    power: ['shutdown', 'restart', 'sleep', 'hibernate', 'lock'],
+    shells: ['zsh'],
+  },
+  { t: 'sys.info', re: 'r6', os: 'darwin', power: ['sleep', 'lock'], shells: ['zsh'] },
+  { t: 'sys.info', re: 'r6', os: 'wsl', power: [], shells: ['zsh', 'powershell'] },
 ]
 
 const fileSamples = [
@@ -83,6 +95,44 @@ const chunk: FileChunk = { t: 'file.chunk', id, offset: 262144, data: new Uint8A
 function json(value: unknown): Uint8Array {
   return concat(new Uint8Array([0]), utf8(JSON.stringify(value)))
 }
+
+describe('system hint', () => {
+  it('is an ok message that a phone without system support already accepts', () => {
+    expect(SYSTEM_HINT).toEqual({ t: 'ok', re: 'cp-system' })
+    expect(Object.keys(SYSTEM_HINT)).toEqual(['t', 're'])
+    expect(decodeMessage(encodeMessage(SYSTEM_HINT), 'agent')).toEqual(SYSTEM_HINT)
+  })
+
+  it('has the shape of the ok message of earlier versions', () => {
+    const old = z.strictObject({
+      t: z.literal('ok'),
+      re: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/),
+    })
+    expect(old.safeParse(SYSTEM_HINT).success).toBe(true)
+  })
+
+  it('is not a phone message, so only the agent sends it', () => {
+    expect(() => decodeMessage(encodeMessage(SYSTEM_HINT), 'phone')).toThrow(ProtocolError)
+  })
+
+  it.each([
+    ['unknown os', { t: 'sys.info', re: 'r', os: 'windows', power: [], shells: ['zsh'] }],
+    [
+      'unknown power action',
+      { t: 'sys.info', re: 'r', os: 'linux', power: ['reboot'], shells: [] },
+    ],
+    ['unknown shell', { t: 'sys.info', re: 'r', os: 'linux', power: [], shells: ['fish'] }],
+    ['extra field', { t: 'sys.info', re: 'r', os: 'linux', power: [], shells: [], x: 1 }],
+    ['no request id', { t: 'sys.info', os: 'linux', power: [], shells: [] }],
+  ])('rejects sys.info with %s', (_name, message) => {
+    expect(() => decodeMessage(json(message), 'agent')).toThrow(ProtocolError)
+  })
+
+  it('is not sent by phones', () => {
+    const info = { t: 'sys.info', re: 'r', os: 'linux', power: [], shells: [] }
+    expect(() => decodeMessage(json(info), 'phone')).toThrow(ProtocolError)
+  })
+})
 
 describe('round trips', () => {
   it.each(phoneSamples)('phone message %j', (message) => {
@@ -195,6 +245,8 @@ describe('strictness', () => {
       { t: 'term.input', id: `${id}A`, data: 'x' },
       { t: 'term.kill', id: `${id.slice(0, 21)}B` },
       { t: 'power', re: 'r', action: 'reboot' },
+      { t: 'sys.get' },
+      { t: 'sys.get', re: 'r', extra: 1 },
       { t: 'power', re: 'r', action: 'SHUTDOWN' },
       { t: 'power', re: 'r' },
       { t: 'clip.get', re: '' },

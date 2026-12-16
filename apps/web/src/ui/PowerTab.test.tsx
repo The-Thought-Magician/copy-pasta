@@ -1,3 +1,4 @@
+import type { SystemInfo } from '@copy-pasta/protocol'
 import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
@@ -113,5 +114,60 @@ describe('PowerTab', () => {
     expect(screen.getByRole('button', { name: 'Shut down' })).toBeDisabled()
     await act(async () => conn.last.resolve({ t: 'ok', re: 'r1' }))
     expect(screen.getByRole('button', { name: 'Shut down' })).toBeEnabled()
+  })
+})
+
+describe('PowerTab on other systems', () => {
+  const linux: SystemInfo = { os: 'linux', power: ['shutdown', 'sleep', 'lock'], shells: ['zsh'] }
+  const mac: SystemInfo = { os: 'darwin', power: ['sleep', 'lock'], shells: ['zsh'] }
+
+  function setupOn(system: SystemInfo) {
+    const conn = new FakeConnection()
+    conn.set({ system })
+    render(<PowerTab conn={conn} />)
+    return { conn, user: userEvent.setup() }
+  }
+
+  it('offers only what the laptop can do', () => {
+    setupOn(linux)
+    expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual([
+      'Shut down',
+      'Sleep',
+      'Lock screen',
+    ])
+  })
+
+  it('shows the buttons that the laptop adds when it tells the phone later', () => {
+    const conn = new FakeConnection()
+    render(<PowerTab conn={conn} />)
+    expect(screen.getAllByRole('button')).toHaveLength(5)
+    act(() => conn.set({ system: mac }))
+    expect(screen.getAllByRole('button')).toHaveLength(2)
+  })
+
+  it('does not call the screen a Windows screen', async () => {
+    const { user } = setupOn(linux)
+    await user.click(screen.getByRole('button', { name: 'Lock screen' }))
+    expect(screen.getByRole('alertdialog')).toHaveTextContent('The laptop screen locks.')
+    expect(screen.getByRole('alertdialog')).not.toHaveTextContent('Windows')
+  })
+
+  it('tells the truth about locking on a Mac', async () => {
+    const { conn, user } = setupOn(mac)
+    await user.click(screen.getByRole('button', { name: 'Lock screen' }))
+    expect(screen.getByRole('alertdialog')).toHaveTextContent('asks for the password')
+    await user.click(
+      within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Lock screen' }),
+    )
+    await act(async () => conn.last.resolve({ t: 'ok', re: 'r1' }))
+    expect(await screen.findByRole('status')).toHaveTextContent('The laptop screen was turned off.')
+  })
+
+  it('keeps the Windows wording on Windows', async () => {
+    const conn = new FakeConnection()
+    conn.set({ system: { os: 'wsl', power: ['lock'], shells: ['zsh', 'powershell'] } })
+    render(<PowerTab conn={conn} />)
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Lock screen' }))
+    expect(screen.getByRole('alertdialog')).toHaveTextContent('The Windows screen locks.')
   })
 })

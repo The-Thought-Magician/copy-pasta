@@ -1,5 +1,5 @@
 import type { PhoneMessage } from '@copy-pasta/protocol'
-import { useState } from 'react'
+import { useState, useSyncExternalStore } from 'react'
 import { type Connection, ConnectionLostError } from '../net/connection.ts'
 import { ConfirmDialog } from './ConfirmDialog.tsx'
 import { errorText } from './errors.ts'
@@ -52,9 +52,24 @@ const ACTIONS: {
   },
 ]
 
+// A Mac has no public call that locks at once, so the laptop turns the display off instead.
+const MAC_LOCK = {
+  effect:
+    'The laptop screen turns off. It locks only if macOS asks for the password straight away. Terminals and transfers keep running.',
+  done: 'The laptop screen was turned off.',
+}
+const OTHER_LOCK = 'The laptop screen locks. Terminals and transfers keep running.'
+
 type Notice = { error: boolean; text: string }
 
 export function PowerTab({ conn }: { conn: Connection }) {
+  const { system } = useSyncExternalStore(conn.subscribe, conn.getSnapshot)
+  const choices = ACTIONS.filter((choice) => !system || system.power.includes(choice.action)).map(
+    (choice) => {
+      if (choice.action !== 'lock' || system?.os === 'wsl' || !system) return choice
+      return { ...choice, effect: system.os === 'darwin' ? MAC_LOCK.effect : OTHER_LOCK }
+    },
+  )
   const [asking, setAsking] = useState<(typeof ACTIONS)[number] | undefined>()
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState<Notice | undefined>()
@@ -69,7 +84,9 @@ export function PowerTab({ conn }: { conn: Connection }) {
         error: false,
         text: choice.offline
           ? 'Sent. The laptop will go offline now.'
-          : 'The laptop screen is locked.',
+          : system?.os === 'darwin'
+            ? MAC_LOCK.done
+            : 'The laptop screen is locked.',
       })
     } catch (error) {
       if (choice.offline && error instanceof ConnectionLostError) {
@@ -85,7 +102,7 @@ export function PowerTab({ conn }: { conn: Connection }) {
     <section className="tab">
       <h2>Power</h2>
       <div className="stack">
-        {ACTIONS.map((choice) => (
+        {choices.map((choice) => (
           <button
             key={choice.action}
             type="button"

@@ -17,7 +17,13 @@ const CONF = '/app/tmux.conf'
 const tmux = (...rest: string[]) => ['-L', SOCKET, '-f', CONF, ...rest]
 const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
 
-function setup(options: { ids?: string[]; env?: NodeJS.ProcessEnv } = {}) {
+function setup(
+  options: {
+    ids?: string[]
+    env?: NodeJS.ProcessEnv
+    commands?: NonNullable<Parameters<typeof createTerminals>[0]['commands']>
+  } = {},
+) {
   const fake = new FakeRun()
   const spawn = new FakeSpawn()
   const timers = new FakeTimers()
@@ -37,7 +43,7 @@ function setup(options: { ids?: string[]; env?: NodeJS.ProcessEnv } = {}) {
     home: '/home/me',
     env: options.env ?? { PATH: '/usr/bin', TMUX: '/tmp/tmux-1/default,1,0', GONE: undefined },
     socket: SOCKET,
-    commands: {
+    commands: options.commands ?? {
       zsh: { argv: ['zsh', '-l'], cwd: '/home/me' },
       powershell: { argv: ['/ps.exe', '-NoLogo'], cwd: '/mnt/c' },
     },
@@ -290,6 +296,44 @@ describe('open', () => {
     fake.results.push(new Error('ENOENT'))
     await expect(terminals.open('zsh', 80, 24, sink().value)).rejects.toThrow('ENOENT')
     expect(terminals.list()).toEqual([])
+  })
+})
+
+describe('a system without PowerShell', () => {
+  const commands = { zsh: { argv: ['/bin/bash', '-l'], cwd: '/home/me' } }
+
+  it('starts the Unix shell as before', async () => {
+    const { fake, terminals } = setup({ commands })
+    await terminals.open('zsh', 80, 24, sink().value)
+    expect(fake.calls[0]?.args).toContain('/bin/bash')
+  })
+
+  it('refuses PowerShell with a clear error and runs nothing', async () => {
+    const { fake, terminals } = setup({ commands })
+    await expect(terminals.open('powershell', 80, 24, sink().value)).rejects.toMatchObject({
+      name: 'TermError',
+      code: 'failed',
+      message: 'that shell is not available on this laptop',
+    })
+    expect(fake.calls).toEqual([])
+    expect(terminals.list()).toEqual([])
+  })
+
+  it('does not count the refused terminal against the limit', async () => {
+    const { terminals } = setup({ commands })
+    for (let i = 0; i < MAX_TERMINALS + 1; i++) {
+      await expect(terminals.open('powershell', 80, 24, sink().value)).rejects.toMatchObject({
+        code: 'failed',
+      })
+    }
+  })
+
+  it('attaches a surviving PowerShell session in the home folder instead of failing', async () => {
+    const { fake, spawn, terminals } = setup({ commands })
+    fake.results.push(ok(`${ID}\tpowershell\n`))
+    await terminals.load()
+    await terminals.attach(ID, 80, 24, sink().value)
+    expect(spawn.spawned[0]?.options.cwd).toBe('/home/me')
   })
 })
 

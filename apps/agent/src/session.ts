@@ -15,6 +15,8 @@ import {
   type PhoneMessage,
   ProtocolError,
   parseHello,
+  SYSTEM_HINT,
+  type SystemInfo,
   signToken,
   type ToConn,
   toBase64Url,
@@ -55,7 +57,7 @@ const GUARDED = new Set([
   'file.offer',
   'file.chunk',
 ])
-const PASSIVE = new Set(['file.ack', 'file.chunk', 'file.done', 'file.cancel'])
+const PASSIVE = new Set(['file.ack', 'file.chunk', 'file.done', 'file.cancel', 'sys.get'])
 
 export type Live = {
   key: string
@@ -80,6 +82,7 @@ export type SessionCtx = {
   terminals: Terminals
   clipboard: Clipboard
   power: Power
+  system: SystemInfo
   inbox: Inbox
   openSource: typeof openSource
   pairing: Pairing
@@ -231,6 +234,7 @@ export function createSession(ctx: SessionCtx, conn: Uint8Array, target: Target)
         terms: ctx.terminals.list(),
         token,
       })
+      if (ctx.system.os !== 'wsl') await post(SYSTEM_HINT)
     }
 
     async function unlock(message: Extract<PhoneMessage, { t: 'unlock' }>): Promise<void> {
@@ -337,7 +341,17 @@ export function createSession(ctx: SessionCtx, conn: Uint8Array, target: Target)
           }
           return post({ t: 'clip.text', re, text: found.text })
         }
+        case 'sys.get':
+          return post({ t: 'sys.info', re: message.re, ...ctx.system })
         case 'power': {
+          if (!ctx.system.power.includes(message.action)) {
+            return post({
+              t: 'error',
+              code: 'unsupported',
+              message: 'this laptop cannot do that',
+              re: message.re,
+            })
+          }
           log('power.requested', { action: message.action, ...who })
           await post({ t: 'ok', re: message.re })
           ctx.power.perform(message.action).catch((error: unknown) => {

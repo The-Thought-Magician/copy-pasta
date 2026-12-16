@@ -1,4 +1,7 @@
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { scratchDir } from '../test/scratch.ts'
 import { run } from './run.ts'
 
 const node = process.execPath
@@ -66,5 +69,51 @@ describe('run', () => {
     const result = await run(node, ['-e', script])
     expect(result.stdout).toHaveLength(1024 * 1024)
     expect(result.stderr).toHaveLength(1024 * 1024)
+  })
+
+  describe('with quiet', () => {
+    // Like wl-copy and xclip, the program leaves a child behind that holds its output open.
+    const holder =
+      'const { spawn } = require("node:child_process");' +
+      'const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], { stdio: "inherit", detached: true });' +
+      'require("node:fs").writeFileSync(process.argv[1], String(child.pid));' +
+      'child.unref(); process.exit(4)'
+
+    async function leave(options: { quiet?: boolean }) {
+      const pidFile = join(await scratchDir(), 'pid')
+      const started = run(node, ['-e', holder, pidFile], { ...options, timeoutMs: 1500 })
+      const stop = async () => {
+        const pid = Number(await readFile(pidFile, 'utf8').catch(() => '0'))
+        if (pid > 0) process.kill(pid)
+      }
+      return { started, stop }
+    }
+
+    it('does not wait for a child that keeps the output open', async () => {
+      const { started, stop } = await leave({ quiet: true })
+      try {
+        expect(await started).toEqual({ code: 4, stdout: '', stderr: '' })
+      } finally {
+        await stop()
+      }
+    })
+
+    it('waits for it without quiet, which is why the flag exists', async () => {
+      const { started, stop } = await leave({})
+      try {
+        await expect(started).rejects.toThrow('timed out')
+      } finally {
+        await stop()
+      }
+    })
+
+    it('still passes stdin and reports a failed start and a timeout', async () => {
+      const script = 'process.stdin.on("data", (d) => process.exit(d.length === 3 ? 7 : 0))'
+      expect((await run(node, ['-e', script], { input: 'abc', quiet: true })).code).toBe(7)
+      await expect(run('/nonexistent/program', [], { quiet: true })).rejects.toThrow('ENOENT')
+      await expect(
+        run(node, ['-e', 'setTimeout(() => {}, 60000)'], { quiet: true, timeoutMs: 100 }),
+      ).rejects.toThrow('timed out')
+    })
   })
 })

@@ -1,4 +1,4 @@
-import { MAX_TEXT, randomId } from '@copy-pasta/protocol'
+import { MAX_TEXT, randomId, type SystemInfo } from '@copy-pasta/protocol'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -11,9 +11,11 @@ import { TerminalTab } from './TerminalTab.tsx'
 const ID = randomId()
 const OTHER = randomId()
 
-function setup(options: { terms?: { id: string; shell: 'zsh' | 'powershell' }[] } = {}) {
+function setup(
+  options: { terms?: { id: string; shell: 'zsh' | 'powershell' }[]; system?: SystemInfo } = {},
+) {
   const conn = new FakeConnection()
-  conn.snapshot = { ...conn.snapshot, terms: options.terms ?? [] }
+  conn.snapshot = { ...conn.snapshot, terms: options.terms ?? [], system: options.system }
   const terminals = fakeTerminals()
   const viewport = new FakeViewport()
   const clipboard = { readText: vi.fn(async () => 'pasted text') }
@@ -689,5 +691,36 @@ describe('size and connection', () => {
     act(() => s.conn.set({ epoch: 2 }))
     await act(async () => s.conn.last.reject(new RequestError('gone', 'That session ended.')))
     expect(await screen.findByRole('alert')).toHaveTextContent('That session ended.')
+  })
+})
+
+describe('TerminalTab on other systems', () => {
+  const linux: SystemInfo = { os: 'linux', power: [], shells: ['zsh'] }
+
+  it('offers both shells when the laptop has not said what it runs on', () => {
+    setup()
+    expect(screen.getByRole('button', { name: 'New zsh' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'New PowerShell' })).toBeInTheDocument()
+  })
+
+  it('offers both shells on Windows and keeps the name zsh', () => {
+    setup({ system: { os: 'wsl', power: [], shells: ['zsh', 'powershell'] } })
+    expect(screen.getByRole('button', { name: 'New zsh' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'New PowerShell' })).toBeInTheDocument()
+  })
+
+  it('shows no PowerShell button on Linux and calls the shell a shell', async () => {
+    const s = setup({ system: linux, terms: [{ id: ID, shell: 'zsh' }] })
+    expect(screen.queryByRole('button', { name: 'New PowerShell' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'New zsh' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Open shell 1' })).toBeInTheDocument()
+    await s.user.click(screen.getByRole('button', { name: 'New shell' }))
+    expect(s.conn.last.message).toMatchObject({ t: 'term.open', shell: 'zsh' })
+  })
+
+  it('says so when the laptop has no shell the app can start', () => {
+    setup({ system: { os: 'linux', power: [], shells: [] } })
+    expect(screen.queryByRole('button', { name: /^New/ })).toBeNull()
+    expect(screen.getByText('This laptop has no shell the app can start.')).toBeInTheDocument()
   })
 })

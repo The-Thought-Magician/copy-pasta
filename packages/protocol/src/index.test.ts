@@ -18,6 +18,7 @@ describe('public API', () => {
         'MAX_TEXT',
         'PhoneMessage',
         'ProtocolError',
+        'SYSTEM_HINT',
         'WINDOW',
         'agentPairing',
         'answerHello',

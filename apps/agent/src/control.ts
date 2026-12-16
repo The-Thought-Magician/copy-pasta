@@ -60,11 +60,17 @@ async function probe(path: string): Promise<void> {
   })
 }
 
+// macOS allows 103 bytes in a socket path, Linux 107.
+const MAX_SOCKET_PATH = 103
+
 export async function listenControl(
   path: string,
   deps: ControlDeps,
 ): Promise<{ server: Server; close(): Promise<void> }> {
   const { agent, qr, log } = deps
+  if (Buffer.byteLength(path) > MAX_SOCKET_PATH) {
+    throw new Error('the control socket path is too long; use a shorter home folder')
+  }
   const sockets = new Set<Socket>()
 
   function onConnection(socket: Socket): void {

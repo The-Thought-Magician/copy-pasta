@@ -4,6 +4,8 @@ import {
   encodeMessage,
   type PhoneMessage,
   randomId,
+  SYSTEM_HINT,
+  type SystemInfo,
   sha256,
   toBase64Url,
   verifyToken,
@@ -11,6 +13,7 @@ import {
 import { describe, expect, it, vi } from 'vitest'
 import { makeRig, type Phone, type Rig, SECRET } from '../test/rig.ts'
 import { TOKEN_TTL_MS } from './pairing.ts'
+import { WSL_SYSTEM } from './system.ts'
 import { TermError } from './terminals.ts'
 
 const MIN = 60_000
@@ -1003,5 +1006,101 @@ describe('bad input from an authenticated phone', () => {
     phone.sendRaw(frame)
     await new Promise((resolve) => setImmediate(resolve))
     expect(rig.agent.status().sessions).toBe(0)
+  })
+})
+
+const LINUX_SYSTEM: SystemInfo = {
+  os: 'linux',
+  power: ['shutdown', 'restart', 'sleep', 'hibernate', 'lock'],
+  shells: ['zsh'],
+}
+const MAC_SYSTEM: SystemInfo = {
+  os: 'darwin',
+  power: ['shutdown', 'restart', 'sleep', 'lock'],
+  shells: ['zsh'],
+}
+
+async function readyOn(system: SystemInfo): Promise<{ rig: Rig; phone: Phone }> {
+  const rig = await makeRig({ system })
+  const phone = await rig.addDevice()
+  await phone.ready()
+  return { rig, phone }
+}
+
+async function answerTo(phone: Phone, re: string) {
+  for (let turn = 0; turn < 10; turn++) {
+    const message = await phone.next()
+    if ('re' in message && message.re === re) return message
+  }
+  throw new Error('no answer')
+}
+
+describe('system information', () => {
+  it('sends no hint on WSL, so its traffic stays as it was', async () => {
+    const { rig, phone } = await unlocked()
+    await phone.sendMessage({ t: 'clip.history', re: 'h' })
+    expect(await phone.next()).toMatchObject({ t: 'clip.list', re: 'h' })
+    const sent = rig.published.filter((entry) => entry.conn === phone.key)
+    expect(JSON.stringify(sent)).not.toContain('cp-system')
+  })
+
+  it('hints after the unlocked state on Linux and macOS, and again after every state', async () => {
+    const { rig, phone } = await readyOn(LINUX_SYSTEM)
+    expect(await phone.next()).toEqual(SYSTEM_HINT)
+    rig.agent.terminalsChanged()
+    expect(await phone.next()).toMatchObject({ t: 'state', unlocked: true })
+    expect(await phone.next()).toEqual(SYSTEM_HINT)
+  })
+
+  it('hints nothing while locked', async () => {
+    const rig = await makeRig({ system: MAC_SYSTEM })
+    const phone = await rig.addDevice()
+    expect(await phone.handshake()).toMatchObject({ t: 'state', unlocked: false })
+    rig.agent.terminalsChanged()
+    expect(await phone.next()).toMatchObject({ t: 'state', unlocked: false })
+    expect(JSON.stringify(rig.published)).not.toContain('cp-system')
+  })
+
+  it.each([LINUX_SYSTEM, MAC_SYSTEM, WSL_SYSTEM])('answers sys.get on $os', async (system) => {
+    const { phone } = await readyOn(system)
+    await phone.sendMessage({ t: 'sys.get', re: 's' })
+    const reply = await phone.nextOfKind('sys.info')
+    expect(reply).toEqual({ t: 'sys.info', re: 's', ...system })
+  })
+
+  it('needs an unlocked phone for sys.get', async () => {
+    const { phone } = await locked()
+    await phone.sendMessage({ t: 'sys.get', re: 's' })
+    expect(await phone.next()).toMatchObject({ code: 'locked', re: 's' })
+  })
+
+  it('does not count sys.get as use of the phone', async () => {
+    const { rig, phone } = await readyOn(LINUX_SYSTEM)
+    rig.timers.advance(14 * 60_000)
+    await phone.sendMessage({ t: 'sys.get', re: 's' })
+    await phone.nextOfKind('sys.info')
+    rig.timers.advance(2 * 60_000)
+    expect(rig.agent.devices()[0]?.unlocked).toBe(false)
+  })
+})
+
+describe('power on a system without the action', () => {
+  it('answers with an error and runs nothing', async () => {
+    const { rig, phone } = await readyOn(MAC_SYSTEM)
+    await phone.sendMessage({ t: 'power', re: 'p', action: 'hibernate' })
+    expect(await phone.nextOfKind('error')).toEqual({
+      t: 'error',
+      code: 'unsupported',
+      message: 'this laptop cannot do that',
+      re: 'p',
+    })
+    expect(rig.power.performed).toEqual([])
+  })
+
+  it('still runs an action the system lists', async () => {
+    const { rig, phone } = await readyOn(MAC_SYSTEM)
+    await phone.sendMessage({ t: 'power', re: 'p', action: 'sleep' })
+    expect(await answerTo(phone, 'p')).toEqual({ t: 'ok', re: 'p' })
+    expect(rig.power.performed).toEqual(['sleep'])
   })
 })

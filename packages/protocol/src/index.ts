@@ -55,8 +55,14 @@ export {
   MAX_TEXT,
   WINDOW,
 } from './limits.ts'
-export type { FileChunk } from './messages.ts'
-export { AgentMessage, decodeMessage, encodeMessage, PhoneMessage } from './messages.ts'
+export type { FileChunk, SystemInfo } from './messages.ts'
+export {
+  AgentMessage,
+  decodeMessage,
+  encodeMessage,
+  PhoneMessage,
+  SYSTEM_HINT,
+} from './messages.ts'
 export type {
   AgentPairing,
   Offer,

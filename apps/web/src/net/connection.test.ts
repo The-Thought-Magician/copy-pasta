@@ -2,6 +2,8 @@ import {
   type AgentMessage,
   generateIdentity,
   randomId,
+  SYSTEM_HINT,
+  type SystemInfo,
   unlockChallenge,
 } from '@copy-pasta/protocol'
 import { describe, expect, it, vi } from 'vitest'
@@ -472,6 +474,76 @@ describe('requests', () => {
     await w.agent.last.send({ t: 'clip.value', text: 'pushed', secret: false })
     await until(() => seen.length === 2)
     expect(seen).toEqual(['ok', 'pushed'])
+  })
+})
+
+describe('system information', () => {
+  const linux: SystemInfo = { os: 'linux', power: ['shutdown', 'sleep', 'lock'], shells: ['zsh'] }
+
+  function answerSystem(agent: FakeAgent, answer: (re: string) => AgentMessage) {
+    agent.onMessage = (message, session) => {
+      if (message.t === 'sys.get') void session.send(answer(message.re))
+      return true
+    }
+  }
+
+  it('knows nothing from a laptop that sends no hint, and asks nothing', async () => {
+    const w = await connected()
+    expect(w.conn.getSnapshot().system).toBeUndefined()
+    expect(w.agent.last.messages('sys.get')).toEqual([])
+  })
+
+  it('asks after the hint and keeps the answer', async () => {
+    const w = await connected()
+    answerSystem(w.agent, (re) => ({ t: 'sys.info', ...linux, re }))
+    await w.agent.last.send(SYSTEM_HINT)
+    await until(() => w.conn.getSnapshot().system !== undefined)
+    expect(w.conn.getSnapshot().system).toEqual({
+      os: 'linux',
+      power: ['shutdown', 'sleep', 'lock'],
+      shells: ['zsh'],
+    })
+  })
+
+  it('asks once for each hint it has already answered', async () => {
+    const w = await connected()
+    answerSystem(w.agent, (re) => ({ t: 'sys.info', ...linux, re }))
+    await w.agent.last.send(SYSTEM_HINT)
+    await until(() => w.conn.getSnapshot().system !== undefined)
+    await w.agent.last.send(SYSTEM_HINT)
+    await w.agent.last.send({ t: 'ok', re: 'unknown' })
+    expect(w.agent.last.messages('sys.get')).toHaveLength(1)
+  })
+
+  it('asks again at the next hint when the laptop did not answer well', async () => {
+    const w = await connected()
+    answerSystem(w.agent, (re) => ({ t: 'error', re, code: 'internal', message: 'no' }))
+    await w.agent.last.send(SYSTEM_HINT)
+    await until(() => w.agent.last.messages('sys.get').length === 1)
+    await until(() => w.conn.getSnapshot().problem === undefined)
+    answerSystem(w.agent, (re) => ({ t: 'sys.info', ...linux, re }))
+    await w.agent.last.send(SYSTEM_HINT)
+    await until(() => w.conn.getSnapshot().system !== undefined)
+  })
+
+  it('ignores an answer that is not system information', async () => {
+    const w = await connected()
+    answerSystem(w.agent, (re) => ({ t: 'ok', re }))
+    await w.agent.last.send(SYSTEM_HINT)
+    await until(() => w.agent.last.messages('sys.get').length === 1)
+    await w.agent.last.send({ t: 'ok', re: 'later' })
+    expect(w.conn.getSnapshot().system).toBeUndefined()
+  })
+
+  it('forgets it on a new connection', async () => {
+    const w = await connected()
+    answerSystem(w.agent, (re) => ({ t: 'sys.info', ...linux, re }))
+    await w.agent.last.send(SYSTEM_HINT)
+    await until(() => w.conn.getSnapshot().system !== undefined)
+    w.agent.last.closeWith(1006)
+    await fireRetry(w)
+    await until(() => w.agent.opened.length === 2)
+    expect(w.conn.getSnapshot().system).toBeUndefined()
   })
 })
 

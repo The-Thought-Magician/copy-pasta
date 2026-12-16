@@ -2,23 +2,28 @@
 
 Use your laptop from your phone: send text, passwords and files either way, open its terminals, run Claude Code in them, and shut down, restart, sleep, hibernate or lock it.
 
-This first release is for Windows 11 with WSL2 only.
-Linux and Mac are not supported yet.
+Windows 11 with WSL2 is the supported laptop.
+Linux and macOS are experimental: their commands are tested with fakes, and few of them have run on a real desktop.
+macOS has never been run on real hardware.
 Each person runs their own copy: your own Vercel project, Redis store and laptop.
 
 The phone side is a web app you can add to the home screen.
-The laptop side is a small program that runs in WSL on Windows.
+The laptop side is a small program that runs in WSL on Windows, or directly on Linux or macOS.
 Everything between them is encrypted end to end, so the server in the middle cannot read it.
 
 ## What it does
 
 - **Clipboard:** text and passwords, both ways. Passwords are masked on screen and never logged.
 - **Clipboard history:** the last 25 items copied on the laptop, if Windows clipboard history is on.
+  Linux and macOS have no clipboard history to show.
 - **Files:** up to 100 MB each, both ways. A transfer carries on after a dropped connection.
-- **Terminals:** WSL (`zsh`) and PowerShell. They keep running on the laptop when the phone disconnects.
+- **Terminals:** WSL (`zsh`) and PowerShell on Windows, your login shell (`zsh` or `bash`) on Linux and macOS.
+  They keep running on the laptop when the phone disconnects.
 - **Claude Code:** runs in those terminals like any other program.
 - **Power:** shut down, restart, sleep, hibernate and lock, each confirmed first. It cannot turn the laptop on.
-  Only lock has been tried on a real laptop so far. Save your work before you try the others.
+  The phone shows only what the laptop can do: macOS has no hibernate.
+  Only lock has been tried on a real laptop so far.
+  Save your work before you try the others.
 
 ## Claude Code from the phone
 

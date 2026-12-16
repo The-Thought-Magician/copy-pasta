@@ -11,6 +11,7 @@ const base: Snapshot = {
   epoch: 1,
   unlocking: false,
   problem: undefined,
+  system: undefined,
 }
 
 describe('StatusBar', () => {

@@ -2,15 +2,46 @@
 
 ## Parts
 
-| Part                | Runs on        | Job                                                                   |
-| ------------------- | -------------- | --------------------------------------------------------------------- |
-| `packages/protocol` | both ends      | message schemas, pairing, handshake, encryption, file chunks          |
-| `apps/web`          | Vercel         | installable phone app (static Vite and React) and the `/api/ws` relay |
-| `apps/agent`        | laptop, in WSL | terminals, clipboard, files, power actions                            |
+| Part                | Runs on   | Job                                                                   |
+| ------------------- | --------- | --------------------------------------------------------------------- |
+| `packages/protocol` | both ends | message schemas, pairing, handshake, encryption, file chunks          |
+| `apps/web`          | Vercel    | installable phone app (static Vite and React) and the `/api/ws` relay |
+| `apps/agent`        | laptop    | terminals, clipboard, files, power actions                            |
 
 The phone opens a WebSocket to `/api/ws`.
 The relay copies frames between that socket and Redis pub/sub.
 The agent subscribes to Redis directly, so a Vercel function runs only while a phone is connected.
+
+## Systems
+
+Windows 11 with WSL2 is the supported laptop.
+Linux and macOS are experimental, and macOS has never been run on real hardware.
+The agent finds out what it runs on once at start: WSL when the Linux kernel release contains `microsoft`, then plain Linux or macOS from the platform.
+Any other system stops with a clear message.
+`apps/agent/src/system.ts` then picks the clipboard, power, downloads folder and shells for it, and every other part is the same everywhere.
+WSLg sets `WAYLAND_DISPLAY` too, so the kernel check decides before the display is looked at.
+
+| Part               | Windows with WSL                          | Linux                                                       | macOS                                                 |
+| ------------------ | ----------------------------------------- | ----------------------------------------------------------- | ----------------------------------------------------- |
+| Clipboard          | PowerShell and Windows Forms              | `wl-copy` and `wl-paste` on Wayland, `xclip` on X11         | `pbcopy` and `pbpaste` in a UTF-8 locale              |
+| Password text      | kept out of history and the cloud         | `wl-copy --sensitive` only if the installed one has it      | written like any text                                 |
+| Clipboard history  | Windows Runtime                           | none                                                        | none                                                  |
+| Downloads folder   | the Windows known folder                  | `xdg-user-dir DOWNLOAD`, else `~/Downloads`                 | `~/Downloads`                                         |
+| Shell              | `zsh` and PowerShell                      | `$SHELL` if zsh or bash, else `/bin/bash`, `/bin/zsh`       | `$SHELL` if zsh or bash, else `/bin/zsh`, `/bin/bash` |
+| Shut down, restart | `shutdown.exe`                            | `systemctl poweroff`, `systemctl reboot`                    | `osascript` telling System Events                     |
+| Sleep, hibernate   | PowerShell, `shutdown.exe /h`             | `systemctl suspend`, `systemctl hibernate`                  | `pmset sleepnow`, no hibernate                        |
+| Lock               | `rundll32.exe user32.dll,LockWorkStation` | `loginctl lock-session` on the user's own graphical session | `pmset displaysleepnow`                               |
+| Starts at sign-in  | systemd user unit and a scheduled task    | systemd user unit after `graphical-session.target`          | launchd LaunchAgent                                   |
+
+Every command runs through one helper with a program and an argument list, never a shell string.
+Clipboard text goes only through standard input, and is never logged.
+`wl-copy` and `xclip` leave a process behind that holds the selection, so the helper has a `quiet` mode that ignores their output and returns when the program itself exits.
+A systemd user service belongs to no login session, so `loginctl lock-session` alone has nothing to lock: the agent asks logind for the user's `Display` session and locks that one.
+macOS has no public call that locks at once, so lock puts the display to sleep, which locks only when macOS is set to ask for the password immediately.
+The phone is told this, and does not say the screen is locked.
+
+The phone learns what the laptop can do through `sys.info`, described in [protocol.md](protocol.md).
+A laptop that does not tell it behaves as before, and a phone that does not ask gets the same traffic as before.
 
 ## Trust
 
@@ -43,21 +74,27 @@ The message formats are in [protocol.md](protocol.md).
 ## Features
 
 - Text and passwords: sent either way; a password is masked on screen and never logged.
-- Clipboard history: the phone shows the Windows clipboard history (what Win+V shows) only when the button is tapped: the newest 25 items, each with the time and a visible preview of up to 200 characters, and the whole text of one item on a tap. Pictures and other items are listed as "Image" or "Not text" and cannot be opened. The laptop reads it through the Windows Runtime from PowerShell, with one 10 second time budget for all waits, inside the 20 second limit that every clipboard call has. Like the clipboard value, it goes only to an unlocked phone, is dropped if the phone locks first, and is never logged, not even a preview or a count. The phone keeps it in memory only and drops it on lock, disconnect or leaving the tab.
-- Files: up to 100 MB, sent in encrypted chunks with a SHA-256 check and resumed after a reconnect. They land in the Windows Downloads folder under a safe, unused name.
-- Terminals: `zsh` and PowerShell, each in its own tmux session on a separate tmux socket, so a dropped connection does not end them. A swipe scrolls tmux's own history, and the next key typed returns to the prompt.
+- Clipboard history: on Windows, the phone shows the clipboard history (what Win+V shows) only when the button is tapped: the newest 25 items, each with the time and a visible preview of up to 200 characters, and the whole text of one item on a tap. Pictures and other items are listed as "Image" or "Not text" and cannot be opened. The laptop reads it through the Windows Runtime from PowerShell, with one 10 second time budget for all waits, inside the 20 second limit that every clipboard call has. Like the clipboard value, it goes only to an unlocked phone, is dropped if the phone locks first, and is never logged, not even a preview or a count. The phone keeps it in memory only and drops it on lock, disconnect or leaving the tab.
+  Linux and macOS have no standard clipboard history, so there the list is always `unsupported`.
+- Files: up to 100 MB, sent in encrypted chunks with a SHA-256 check and resumed after a reconnect. They land in the Downloads folder of the system under a safe, unused name.
+- Terminals: `zsh` and PowerShell on Windows, one login shell on Linux and macOS, each in its own tmux session on a separate tmux socket, so a dropped connection does not end them. A swipe scrolls tmux's own history, and the next key typed returns to the prompt.
 - Power: shut down, restart, sleep, hibernate, lock. The phone confirms first, and the agent accepts only these five names.
+  An action the system cannot do, such as hibernate on macOS, is not offered, and is refused with the error `unsupported` if an older phone asks.
 
-## Starting with Windows
+## Starting at sign-in
 
-A sign-in task holds WSL open and the agent runs as a systemd service.
+On Windows, a sign-in task holds WSL open and the agent runs as a systemd service.
 Starting before sign-in is unproven and needs a real restart to test.
+On Linux, a systemd user unit starts after `graphical-session.target`, so the display variables are there.
+On macOS, a LaunchAgent starts it in the login session, with Homebrew on `PATH`.
+The control socket path must stay under 103 bytes, the macOS limit, so a very long home folder name stops the agent with a clear message.
+tmux keeps its own socket under `/tmp`, which is short on both systems.
 
 ## Tests
 
 Tests are written first.
 Vitest fails the build below 100% lines, branches, functions and statements of our own code.
-Tests use fake power commands.
+Tests use fake power commands, and fake programs in a temporary folder where real process behaviour matters, such as the clipboard holder.
 `pnpm test:e2e` runs the real app, relay, Redis and agent together in headless Chrome, with a virtual passkey.
 Its first run uses real WSL and PowerShell terminals; its second uses a fake Windows for the clipboard, files and power.
 It needs Chrome, `redis-server`, tmux and 3 GB of free memory, and is not part of `pnpm test`.

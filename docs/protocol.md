@@ -127,6 +127,7 @@ Phone to agent:
 | `term.resize`              | `id`, `cols`, `rows`                                                   |
 | `term.detach`, `term.kill` | `id`                                                                   |
 | `power`                    | `re`, `action` (`shutdown`, `restart`, `sleep`, `hibernate` or `lock`) |
+| `sys.get`                  | `re`                                                                   |
 
 Agent to phone:
 
@@ -141,6 +142,7 @@ Agent to phone:
 | `term.opened` | `re`, `id`                                                                       |
 | `term.output` | `id`, `data`                                                                     |
 | `term.exit`   | `id`                                                                             |
+| `sys.info`    | `re`, `os` (`wsl`, `linux` or `darwin`), `power` (actions), `shells`             |
 
 Either way:
 
@@ -151,8 +153,9 @@ Either way:
 | `file.done`   | `id`                                                                 |
 | `file.cancel` | `id`, `reason`                                                       |
 
-`clip.list` answers `clip.history` with the history of Windows (what Win+V shows), newest first.
+`clip.list` answers `clip.history` with the clipboard history of Windows (what Win+V shows), newest first.
 `state` is `available`, `off` (turned off in Windows) or `unsupported`, and `items` is empty unless it is `available`.
+Linux and macOS always answer `unsupported`, because they have no clipboard history.
 There are at most 25 items, each `{ id, kind, at, preview, cut }`.
 `id` is the GUID that Windows gives the item, in braces and upper case, such as `{0A1B2C3D-4E5F-6789-ABCD-EF0123456789}`; nothing else is accepted, because the agent puts it into a PowerShell script.
 `kind` is `text`, `image` or `other`, `at` is the time it was copied in milliseconds, `preview` is at most 200 characters of the text and `cut` says the text is longer.
@@ -166,6 +169,22 @@ The agent drops `clip.list` and `clip.text`, like `clip.value`, when the phone l
 
 `re` is a request id chosen by the phone, and terminal and file ids are 16 random bytes in base64url.
 `cols` is 2 to 500 and `rows` is 1 to 300.
+The shell `zsh` means the Unix shell: on Linux and macOS it is the login shell of the user when that is zsh or bash.
+
+## System information
+
+Messages are strict, so a new field or a new message type would end the session of an older phone or agent.
+System information therefore travels in a way that both ends already accept.
+
+An agent on Linux or macOS sends `{ t: 'ok', re: 'cp-system' }` (`SYSTEM_HINT`) right after every `state` that says `unlocked`.
+An older phone has no request with that `re`, so it drops the message.
+A phone that knows it sends `sys.get`, once for each connection, and the agent answers `sys.info` with the system, the power actions it can do and the shells it can start.
+An agent on WSL sends no hint, so its traffic is the same as before.
+A newer phone never sends `sys.get` unless it saw the hint, because an older agent would end the session on an unknown message.
+A phone that gets no `sys.info` offers all five power actions and both shells, as it always did.
+A newer agent still refuses a power action it does not list: it answers `error` with code `unsupported` and runs nothing, which is what an older phone sees if it asks for hibernate on a Mac.
+An older phone that opens `powershell` on Linux or macOS gets an `error` with code `failed`.
+`sys.get` does not count as use of the phone, so it does not extend the unlock.
 
 ## Files
 

@@ -5,6 +5,8 @@ export type RunOptions = {
   cwd?: string | undefined
   env?: NodeJS.ProcessEnv | undefined
   timeoutMs?: number | undefined
+  // For programs such as wl-copy and xclip that leave a child holding their output: drop the output and stop at exit.
+  quiet?: boolean | undefined
 }
 export type RunResult = { code: number; stdout: string; stderr: string }
 export type Run = (
@@ -33,10 +35,11 @@ function collector(): { push(chunk: Buffer): void; text(): string } {
 
 export const run: Run = (file, args, options = {}) =>
   new Promise((resolve, reject) => {
+    const output = options.quiet ? 'ignore' : 'pipe'
     const child = spawn(file, args, {
       cwd: options.cwd,
       env: options.env ?? process.env,
-      stdio: ['pipe', 'pipe', 'pipe'],
+      stdio: ['pipe', output, output],
     })
     const out = collector()
     const err = collector()
@@ -44,16 +47,16 @@ export const run: Run = (file, args, options = {}) =>
       child.kill('SIGKILL')
       reject(new Error('process timed out'))
     }, options.timeoutMs ?? DEFAULT_TIMEOUT)
-    child.stdout.on('data', out.push)
-    child.stderr.on('data', err.push)
-    child.stdin.on('error', () => undefined)
+    child.stdout?.on('data', out.push)
+    child.stderr?.on('data', err.push)
+    child.stdin?.on('error', () => undefined)
     child.on('error', (error) => {
       clearTimeout(timer)
       reject(error)
     })
-    child.on('close', (code) => {
+    child.on(options.quiet ? 'exit' : 'close', (code) => {
       clearTimeout(timer)
       resolve({ code: code ?? -1, stdout: out.text(), stderr: err.text() })
     })
-    child.stdin.end(options.input)
+    child.stdin?.end(options.input)
   })

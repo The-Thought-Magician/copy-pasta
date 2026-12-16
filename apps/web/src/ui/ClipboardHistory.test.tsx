@@ -98,13 +98,11 @@ describe('loading', () => {
     ).toBeInTheDocument()
   })
 
-  it('says when Windows has no history', async () => {
+  it('says when the laptop has no history', async () => {
     const { user, conn } = setup()
     await user.click(screen.getByRole('button', { name: 'Show history' }))
     await act(async () => conn.last.resolve(list('r1', { state: 'unsupported', items: [] })))
-    expect(
-      screen.getByText('This version of Windows has no clipboard history.'),
-    ).toBeInTheDocument()
+    expect(screen.getByText('This laptop has no clipboard history to show.')).toBeInTheDocument()
   })
 
   it('shows a request error and lets the owner try again', async () => {
