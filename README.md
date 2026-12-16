@@ -13,10 +13,12 @@ Everything between them is encrypted end to end, so the server in the middle can
 ## What it does
 
 - **Clipboard:** text and passwords, both ways. Passwords are masked on screen and never logged.
+- **Clipboard history:** the last 25 items copied on the laptop, if Windows clipboard history is on.
 - **Files:** up to 100 MB each, both ways. A transfer carries on after a dropped connection.
 - **Terminals:** WSL (`zsh`) and PowerShell. They keep running on the laptop when the phone disconnects.
 - **Claude Code:** runs in those terminals like any other program.
 - **Power:** shut down, restart, sleep, hibernate and lock, each confirmed first. It cannot turn the laptop on.
+  Only lock has been tried on a real laptop so far. Save your work before you try the others.
 
 ## Claude Code from the phone
 
