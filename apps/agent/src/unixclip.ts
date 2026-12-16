@@ -21,12 +21,9 @@ export function createUnixClipboard(
   env: NodeJS.ProcessEnv,
 ): Clipboard {
   const utf8 = { ...env, LANG: 'en_US.UTF-8', LC_ALL: 'en_US.UTF-8' }
-  let sensitive: Promise<boolean> | undefined
-  const supportsSensitive = () => {
-    sensitive ??= run('wl-copy', ['--help'], { env, timeoutMs: TIMEOUT_MS }).then((help) =>
-      `${help.stdout}${help.stderr}`.includes('--sensitive'),
-    )
-    return sensitive
+  async function supportsSensitive(): Promise<boolean> {
+    const help = await run('wl-copy', ['--help'], { env, timeoutMs: TIMEOUT_MS })
+    return `${help.stdout}${help.stderr}`.includes('--sensitive')
   }
 
   const mac: Tools = {

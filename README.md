@@ -3,7 +3,7 @@
 Use your laptop from your phone: send text, passwords and files either way, open its terminals, run Claude Code in them, and shut down, restart, sleep, hibernate or lock it.
 
 Windows 11 with WSL2 is the supported laptop.
-Linux and macOS are experimental: their commands are tested with fakes, and few of them have run on a real desktop.
+Linux and macOS are experimental: they are tested with fakes only, never on a real desktop.
 macOS has never been run on real hardware.
 Each person runs their own copy: your own Vercel project, Redis store and laptop.
 

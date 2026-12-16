@@ -43,10 +43,8 @@ describe('clipboard on Wayland', () => {
     const { fake, clipboard } = setup('linux', WAYLAND)
     fake.results.push({ code: 0, stdout: 'Usage: wl-copy\n  --sensitive  hint\n', stderr: '' })
     await clipboard.set('pw', true)
-    await clipboard.set('pw2', true)
     expect(fake.calls.map((call) => call.args)).toEqual([
       ['--help'],
-      ['--sensitive', '--type', 'text/plain;charset=utf-8'],
       ['--sensitive', '--type', 'text/plain;charset=utf-8'],
     ])
   })
@@ -63,6 +61,21 @@ describe('clipboard on Wayland', () => {
     fake.results.push({ code: 1, stdout: '', stderr: '' })
     await clipboard.set('pw', true)
     expect(fake.calls[1]?.args).toEqual(['--type', 'text/plain;charset=utf-8'])
+  })
+
+  it('sends a password once wl-copy is installed, without a restart', async () => {
+    let installed = false
+    const clipboard = createUnixClipboard(
+      async () => {
+        if (!installed) throw Object.assign(new Error('missing'), { code: 'ENOENT' })
+        return ok()
+      },
+      'linux',
+      WAYLAND,
+    )
+    await expect(clipboard.set('pw', true)).rejects.toThrow('missing')
+    installed = true
+    await expect(clipboard.set('pw', true)).resolves.toBeUndefined()
   })
 
   it('does not look at the help for ordinary text', async () => {

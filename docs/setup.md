@@ -194,9 +194,24 @@ launchctl print "gui/$(id -u)/app.copypasta.agent"
 ```
 
 The plist puts `/opt/homebrew/bin` and `/usr/local/bin` on `PATH`, so the agent finds Homebrew's `tmux`.
+It also sets `LANG`, because launchd does not and tmux would show accents and emoji as `_`.
 Logs go to `~/Library/Logs/copy-pasta.log`.
 The first shut down or restart from the phone makes macOS ask whether `node` may control System Events.
 Answer it at the laptop once, or allow it in System Settings, Privacy and Security, Automation.
+
+## 9. Keep WSL open after sign-in (Windows only)
+
+WSL stops when nothing uses it.
+This registers a Windows scheduled task that starts at sign-in and keeps the distro open without a visible window.
+Run it once from WSL:
+
+```sh
+powershell.exe -NoProfile -ExecutionPolicy Bypass \
+  -File "$(wslpath -w apps/agent/install/keep-wsl-open.ps1)" -Distro "$WSL_DISTRO_NAME"
+```
+
+It starts at your next sign-in.
+To start it now, in PowerShell: `Start-ScheduledTask -TaskName 'copy-pasta keep WSL open'`.
 
 ## 10. Pair the phone
 
