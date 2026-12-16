@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { applyModifiers, isMouseReport, KEY_ROW, LEAVE_SCROLLBACK, splitInput } from './keys.ts'
+import { applyModifiers, isTerminalReport, KEY_ROW, LEAVE_SCROLLBACK, splitInput } from './keys.ts'
 
 // encodeURIComponent throws on a lone surrogate.
 function wellFormed(text: string): boolean {
@@ -149,15 +149,41 @@ describe('splitInput', () => {
   })
 })
 
-describe('isMouseReport', () => {
-  it.each(['\u001b[<64;10;5M', '\u001b[<0;3;4m', '\u001b[M`!!'])('recognises %j', (data) => {
-    expect(isMouseReport(data)).toBe(true)
+describe('a report from xterm under a modifier', () => {
+  it.each(['\u001b[I', '\u001b[?1;2c', '\u001b[12;40R'])('leaves %j alone', (data) => {
+    expect(applyModifiers(data, { ctrl: true, alt: true, shift: true })).toBe(data)
   })
 
-  it.each(['a', '\u001b[A', '\u001b[<64;10;5Mx', LEAVE_SCROLLBACK])(
-    'does not take %j for one',
-    (data) => {
-      expect(isMouseReport(data)).toBe(false)
-    },
-  )
+  it('still counts an arrow as a key', () => {
+    expect(applyModifiers('\u001b[A', CTRL)).toBe('\u001b[1;5A')
+  })
+})
+
+describe('isTerminalReport', () => {
+  it.each([
+    '\u001b[<64;10;5M',
+    '\u001b[<0;3;4m',
+    '\u001b[M`!!',
+    '\u001b[I',
+    '\u001b[O',
+    '\u001b[?1;2c',
+    '\u001b[>0;276;0c',
+    '\u001b[12;40R',
+    '\u001b[?12;40R',
+    '\u001b[0n',
+  ])('recognises %j', (data) => {
+    expect(isTerminalReport(data)).toBe(true)
+  })
+
+  it.each([
+    'a',
+    '\u001b[A',
+    '\u001bOA',
+    '\u001b[I1',
+    '\u001b[Z',
+    '\u001b[<64;10;5Mx',
+    LEAVE_SCROLLBACK,
+  ])('does not take %j for one', (data) => {
+    expect(isTerminalReport(data)).toBe(false)
+  })
 })

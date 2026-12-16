@@ -6,6 +6,9 @@ import { type Chrome, openPhone, type Phone } from './lib/phone.ts'
 import { type Proc, stop } from './lib/procs.ts'
 import { startStack } from './lib/stack.ts'
 import {
+  cancelComposition,
+  commitComposition,
+  compose,
   connected,
   diagnose,
   heading,
@@ -22,7 +25,7 @@ import {
   terminalLooksRight,
   typeLine,
 } from './lib/ui.ts'
-import { step, until } from './lib/util.ts'
+import { sleep, step, until } from './lib/util.ts'
 
 function tamper(code: string): string {
   const offer = JSON.parse(Buffer.from(code, 'base64url').toString('utf8')) as { secret: string }
@@ -148,6 +151,75 @@ export async function scenarioA(chrome: Chrome): Promise<void> {
     await typeLine(page, 'echo sleep-done')
     await lineAppears(page, 'sleep-done')
     step('tapping Ctrl then C by touch stops sleep')
+
+    await typeLine(page, 'echo d-start; cat')
+    await lineAppears(page, 'd-start')
+    await keys.getByRole('button', { name: 'Ctrl' }).tap()
+    await compose(phone, 'd')
+    await until('the prompt back after a composed d with Ctrl on', 10_000, async () => {
+      const lines = await screenLines(page)
+      return (lines[lines.lastIndexOf('d-start') + 1] ?? '').endsWith('%')
+    })
+    await cancelComposition(phone)
+    await sleep(500)
+    await typeLine(page, 'echo d-clean')
+    await lineAppears(page, 'd-clean')
+    step('Ctrl then a composed d ends cat at once, and no stray d reaches the shell')
+
+    await typeLine(page, 'cat')
+    await compose(phone, 'hello')
+    await commitComposition(phone, 'hello ')
+    await page.keyboard.press('Enter')
+    await until('the word twice, typed and echoed by cat', 10_000, async () =>
+      (await screenLines(page)).some((line) => line === 'hello'),
+    )
+    await sleep(500)
+    const hellos = (await screenLines(page)).filter((line) => line.includes('hello'))
+    assert.deepEqual(hellos, ['hello', 'hello'], 'a committed word did not arrive exactly once')
+    await keys.getByRole('button', { name: 'Ctrl' }).tap()
+    await keys.getByRole('button', { name: 'Ctrl+D' }).tap()
+    await typeLine(page, 'echo hello-done')
+    await lineAppears(page, 'hello-done')
+    step('a composed and committed word arrives once')
+
+    await compose(phone, 'echo enter-word')
+    await keys.getByRole('button', { name: 'Enter' }).tap()
+    await lineAppears(page, 'enter-word')
+    await sleep(500)
+    const entered = (await screenLines(page)).filter((line) => line.includes('enter-word'))
+    assert.equal(entered.filter((line) => line === 'enter-word').length, 1)
+    assert.ok(
+      entered.every((line) => line.split('enter-word').length <= 2),
+      'the word doubled',
+    )
+    step('an uncommitted word is sent once, then the Enter key runs it')
+
+    await compose(phone, 'echo par')
+    await keys.getByRole('button', { name: 'Ctrl' }).tap()
+    await keys.getByRole('button', { name: 'Ctrl+C' }).tap()
+    await sleep(500)
+    const partial = (await screenLines(page)).filter((line) => line.includes('echo par'))
+    assert.equal(partial.length, 1, `the pending word was sent ${partial.length} times`)
+    assert.ok(
+      partial.every((line) => line.split('echo par').length === 2),
+      'the word doubled',
+    )
+    await typeLine(page, 'echo par-done')
+    await lineAppears(page, 'par-done')
+    step('a word in progress goes out once before Ctrl and the C button')
+
+    await typeLine(page, 'zsh -f')
+    await typeLine(page, "PS1='inner> '")
+    await typeLine(page, 'cat')
+    await keys.getByRole('button', { name: 'Ctrl' }).tap()
+    await keys.getByRole('button', { name: 'Ctrl+D' }).tap()
+    await keys.getByRole('button', { name: 'Ctrl+D' }).tap()
+    await typeLine(page, 'echo twice-done')
+    await lineAppears(page, 'twice-done')
+    const asked = (await screenLines(page)).filter((line) => line.endsWith('echo twice-done'))
+    assert.equal(asked.length, 1)
+    assert.ok(!asked[0]?.startsWith('inner>'), 'the inner zsh is still running')
+    step('Ctrl then D twice ends the inner cat and the inner zsh, with one Ctrl tap')
 
     await keys.getByRole('button', { name: 'Ctrl' }).tap()
     const focused = await page.evaluate(() => document.activeElement?.className)

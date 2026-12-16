@@ -1,5 +1,6 @@
 import { FitAddon } from '@xterm/addon-fit'
 import { type ILinkHandler, Terminal } from '@xterm/xterm'
+import { type Composer, watchComposition } from './composition.ts'
 
 export type TerminalHandle = {
   write(data: string): Promise<void>
@@ -9,6 +10,8 @@ export type TerminalHandle = {
   takeScrolled(): boolean
   fit(): { cols: number; rows: number }
   onData(listener: (data: string) => void): () => void
+  takeNext(on: boolean): void
+  settle(): void
   focus(): void
   dispose(): void
 }
@@ -37,6 +40,11 @@ export const createXterm: CreateTerminal = (container) => {
   term.loadAddon(fitAddon)
   term.parser.registerOscHandler(OSC_CLIPBOARD, () => true)
   term.open(container)
+  const { textarea } = term
+  if (!textarea) throw new Error('xterm opened without an input element')
+  // xterm already sets autocorrect, autocapitalize and spellcheck; autocomplete is the one it leaves out.
+  textarea.setAttribute('autocomplete', 'off')
+  const composer: Composer = watchComposition(container, textarea, (text) => term.input(text))
   let fingerY: number | undefined
   // tmux may hold the shell in copy mode after a swipe; the next input has to leave it first.
   let scrolled = false
@@ -97,6 +105,8 @@ export const createXterm: CreateTerminal = (container) => {
       const subscription = term.onData(listener)
       return () => subscription.dispose()
     },
+    takeNext: (on) => composer.takeNext(on),
+    settle: () => composer.settle(),
     focus: () => term.focus(),
     dispose: () => term.dispose(),
   }

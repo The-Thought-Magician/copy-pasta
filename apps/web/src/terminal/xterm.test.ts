@@ -169,6 +169,111 @@ describe('createXterm', () => {
     })
   })
 
+  describe('a phone keyboard that composes', () => {
+    function keyboard() {
+      const made = setup()
+      const seen: string[] = []
+      made.handle.onData((data) => seen.push(data))
+      const textarea = document.querySelector('textarea')
+      if (!textarea) throw new Error('no textarea')
+      textarea.focus()
+      const fire = (event: Event) => textarea.dispatchEvent(event)
+      const compose = (text: string) => {
+        fire(new KeyboardEvent('keydown', { keyCode: 229, bubbles: true }))
+        fire(new CompositionEvent('compositionstart', { data: '', bubbles: true }))
+        fire(new CompositionEvent('compositionupdate', { data: text, bubbles: true }))
+        fire(
+          new InputEvent('beforeinput', {
+            inputType: 'insertCompositionText',
+            data: text,
+            bubbles: true,
+          }),
+        )
+        textarea.value = text
+        fire(
+          new InputEvent('input', {
+            inputType: 'insertCompositionText',
+            data: text,
+            bubbles: true,
+          }),
+        )
+      }
+      const commit = () => fire(new CompositionEvent('compositionend', { data: '', bubbles: true }))
+      const later = () => new Promise((resolve) => setTimeout(resolve, 20))
+      return { ...made, seen, textarea, fire, compose, commit, later }
+    }
+
+    it('sends a word once when it ends, without a modifier', async () => {
+      const { handle, seen, compose, commit, later } = keyboard()
+      compose('dog')
+      await later()
+      expect(seen).toEqual([])
+      commit()
+      await later()
+      expect(seen).toEqual(['dog'])
+      handle.dispose()
+    })
+
+    it('sends the first letter at once while a modifier is on, and nothing more when the keyboard ends it', async () => {
+      const { handle, seen, textarea, compose, commit, later } = keyboard()
+      handle.takeNext(true)
+      compose('d')
+      expect(seen).toEqual(['d'])
+      commit()
+      await later()
+      expect(seen).toEqual(['d'])
+      expect(textarea.value).toBe('')
+      handle.dispose()
+    })
+
+    it('sends a word in progress once when settled, and not again at its end', async () => {
+      const { handle, seen, compose, commit, later } = keyboard()
+      compose('dog')
+      handle.settle()
+      commit()
+      await later()
+      expect(seen).toEqual(['dog'])
+      handle.dispose()
+    })
+
+    it('lets the focus reports of the reset through as xterm sends them', async () => {
+      const { handle, seen, compose, commit, later } = keyboard()
+      await handle.write('\u001b[?1004h')
+      compose('dog')
+      handle.settle()
+      commit()
+      await later()
+      expect(seen.slice(-3)).toEqual(['dog', '\u001b[O', '\u001b[I'])
+      handle.dispose()
+    })
+
+    it('does not double a key from a physical keyboard while a modifier is on', async () => {
+      const { handle, seen, fire, later } = keyboard()
+      handle.takeNext(true)
+      fire(new KeyboardEvent('keydown', { key: 'd', keyCode: 68, bubbles: true, cancelable: true }))
+      await later()
+      expect(seen).toEqual(['d'])
+      handle.dispose()
+    })
+  })
+
+  it('asks Android keyboards to compose less', () => {
+    const { handle } = setup()
+    const textarea = document.querySelector('textarea')
+    expect(
+      ['autocomplete', 'autocorrect', 'autocapitalize', 'spellcheck'].map((name) =>
+        textarea?.getAttribute(name),
+      ),
+    ).toEqual(['off', 'off', 'off', 'false'])
+    expect(textarea?.getAttribute('type')).toBeNull()
+    handle.dispose()
+  })
+
+  it('fails loudly if xterm opens without an input element', () => {
+    vi.spyOn(Terminal.prototype, 'open').mockImplementation(() => {})
+    expect(() => createXterm(document.createElement('div'))).toThrow('without an input element')
+  })
+
   it('never opens a link', () => {
     const open = vi.spyOn(window, 'open')
     linkHandler.activate(new MouseEvent('click'), 'https://example.com', {

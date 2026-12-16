@@ -10,6 +10,9 @@ export class FakeTerminal implements TerminalHandle {
   disposed = false
 
   pasted: string[] = []
+  taking = false
+  calls: string[] = []
+  pending = ''
   scrolled = false
 
   markScrolled(): void {
@@ -45,6 +48,18 @@ export class FakeTerminal implements TerminalHandle {
     return () => {
       this.listeners.delete(listener)
     }
+  }
+
+  takeNext(on: boolean): void {
+    this.taking = on
+    this.calls.push(`take ${on}`)
+  }
+
+  settle(): void {
+    this.calls.push('settle')
+    const word = this.pending
+    this.pending = ''
+    if (word) this.type(word)
   }
 
   focus(): void {

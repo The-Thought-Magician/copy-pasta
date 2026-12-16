@@ -34,7 +34,7 @@ function controlCode(text: string): string {
 
 // What the held modifiers make of one input: a key, a phone-keyboard character, or a paste piece.
 export function applyModifiers(data: string, modifiers: Modifiers): string {
-  if (isMouseReport(data)) return data
+  if (isTerminalReport(data)) return data
   const arrow = ARROW.exec(data)
   if (arrow) {
     const code = 1 + (modifiers.shift ? 1 : 0) + (modifiers.alt ? 2 : 0) + (modifiers.ctrl ? 4 : 0)
@@ -75,9 +75,10 @@ export function splitInput(data: string): string[] {
 // Alt+F12: tmux.conf binds it to leave copy mode and to do nothing otherwise, so it is safe to send at any time.
 export const LEAVE_SCROLLBACK = '\u001b[24;3~'
 
-const MOUSE_REPORT = /^\[(<\d+;\d+;\d+[Mm]|M[\s\S]{3})$/
+const REPORT = /^\[(?:<\d+;\d+;\d+[Mm]|M[\s\S]{3}|[IO]|[?>][\d;]*c|\??\d+;\d+R|0n)$/
 
-// What xterm sends for a wheel step or a tap while the shell has the mouse on: SGR, or the older X10 form.
-export function isMouseReport(data: string): boolean {
-  return data.startsWith('\u001b') && MOUSE_REPORT.test(data.slice(1))
+// What xterm itself sends, not the owner: a wheel step or tap while the shell has the mouse on (SGR or X10),
+// focus in and out, device attributes, and cursor position replies.
+export function isTerminalReport(data: string): boolean {
+  return data.startsWith('\u001b') && REPORT.test(data.slice(1))
 }

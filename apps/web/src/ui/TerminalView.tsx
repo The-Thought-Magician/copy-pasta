@@ -3,7 +3,7 @@ import type { Connection } from '../net/connection.ts'
 import {
   applyModifiers,
   CTRL_KEYS,
-  isMouseReport,
+  isTerminalReport,
   KEY_ROW,
   LEAVE_SCROLLBACK,
   type Modifiers,
@@ -20,6 +20,9 @@ const MODIFIER_KEYS: { name: 'Ctrl' | 'Alt' | 'Shift'; field: keyof Modifiers }[
   { name: 'Alt', field: 'alt' },
   { name: 'Shift', field: 'shift' },
 ]
+
+const LETTERS_MS = 2000
+const CTRL_ONLY: Modifiers = { ...NO_MODIFIERS, ctrl: true }
 
 // A tap on the toolbar must not move focus, so an open phone keyboard stays open.
 const keepFocus = (event: { preventDefault(): void }) => event.preventDefault()
@@ -54,21 +57,41 @@ export function TerminalView({
   const size = useRef({ cols: 0, rows: 0 })
   const attachedEpoch = useRef(snapshot.epoch)
   const [id, setId] = useState(idRef.current)
+  const letterTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const [held, setHeld] = useState(NO_MODIFIERS)
+  const [letters, setLetters] = useState(false)
   const [ended, setEnded] = useState(false)
   const [problem, setProblem] = useState<string | undefined>()
   const [closing, setClosing] = useState(false)
 
-  function sendInput(data: string) {
+  function setModifiers(next: Modifiers) {
+    modifiers.current = next
+    setHeld(next)
+    handle.current?.takeNext(next.ctrl || next.alt || next.shift)
+  }
+
+  function hideLetters() {
+    clearTimeout(letterTimer.current)
+    setLetters(false)
+  }
+
+  // Claude Code wants Ctrl+C or Ctrl+D twice within a second, so the row outlives the tap that spent Ctrl.
+  function showLetters() {
+    clearTimeout(letterTimer.current)
+    setLetters(true)
+    letterTimer.current = setTimeout(() => setLetters(false), LETTERS_MS)
+  }
+
+  function sendInput(data: string, ctrlLetter = false) {
     const current = idRef.current
     if (!current) return
     let out = data
-    if (!pasting.current && !isMouseReport(data)) {
+    if (!pasting.current && !isTerminalReport(data)) {
       out = applyModifiers(data, modifiers.current)
-      modifiers.current = NO_MODIFIERS
-      setHeld(NO_MODIFIERS)
+      setModifiers(NO_MODIFIERS)
+      if (!ctrlLetter) hideLetters()
     }
-    if (!isMouseReport(data) && handle.current?.takeScrolled())
+    if (!isTerminalReport(data) && handle.current?.takeScrolled())
       conn.send({ t: 'term.input', id: current, data: LEAVE_SCROLLBACK })
     for (const piece of splitInput(out)) conn.send({ t: 'term.input', id: current, data: piece })
   }
@@ -76,12 +99,27 @@ export function TerminalView({
   const send = useRef(sendInput)
   send.current = sendInput
 
+  function press(data: string) {
+    handle.current?.settle()
+    sendInput(data)
+  }
+
+  function pressLetter(letter: string) {
+    handle.current?.settle()
+    setModifiers(CTRL_ONLY)
+    sendInput(letter, true)
+    showLetters()
+  }
+
   function toggle(field: keyof Modifiers) {
+    if (!modifiers.current[field]) handle.current?.settle()
     const next = { ...modifiers.current, [field]: !modifiers.current[field] }
-    modifiers.current = next
-    setHeld(next)
+    if (field !== 'ctrl') hideLetters()
+    setModifiers(next)
     if (next[field]) handle.current?.focus()
   }
+
+  useEffect(() => () => clearTimeout(letterTimer.current), [])
 
   useEffect(() => {
     if (!element) return
@@ -155,6 +193,8 @@ export function TerminalView({
       return
     }
     // The terminal adds the bracketed-paste markers when the shell supports them; Ctrl must not touch the text.
+    handle.current?.settle()
+    hideLetters()
     pasting.current = true
     handle.current?.paste(text)
     pasting.current = false
@@ -165,6 +205,8 @@ export function TerminalView({
     if (idRef.current) conn.send({ t: 'term.detach', id: idRef.current })
     onLeave()
   }
+
+  const showRow = letters || (held.ctrl && !held.alt && !held.shift)
 
   return (
     <section className="terminal">
@@ -194,7 +236,7 @@ export function TerminalView({
             type="button"
             className="btn key"
             aria-label={key.name}
-            onClick={() => sendInput(key.send)}
+            onClick={() => press(key.send)}
           >
             {key.label}
           </button>
@@ -217,19 +259,19 @@ export function TerminalView({
             type="button"
             className="btn key"
             aria-label={key.name}
-            onClick={() => sendInput(key.send)}
+            onClick={() => press(key.send)}
           >
             {key.label}
           </button>
         ))}
-        {held.ctrl && !held.alt && !held.shift
+        {showRow
           ? CTRL_KEYS.map((letter) => (
               <button
                 key={letter}
                 type="button"
                 className="btn key"
                 aria-label={`Ctrl+${letter}`}
-                onClick={() => sendInput(letter)}
+                onClick={() => pressLetter(letter)}
               >
                 {letter}
               </button>
@@ -240,12 +282,12 @@ export function TerminalView({
                 type="button"
                 className="btn key"
                 aria-label={key.name}
-                onClick={() => sendInput(key.send)}
+                onClick={() => press(key.send)}
               >
                 {key.label}
               </button>
             ))}
-        {!(held.ctrl && !held.alt && !held.shift) && (
+        {!showRow && (
           <button type="button" className="btn key" aria-label="Paste" onClick={paste}>
             Paste
           </button>

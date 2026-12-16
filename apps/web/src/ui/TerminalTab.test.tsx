@@ -1,7 +1,7 @@
 import { MAX_TEXT, randomId } from '@copy-pasta/protocol'
-import { act, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { FakeConnection } from '../../test/fake-connection.ts'
 import { FakeViewport, fakeTerminals } from '../../test/fake-terminal.ts'
 import { RequestError } from '../net/connection.ts'
@@ -336,7 +336,158 @@ describe('the key row', () => {
     await s.user.click(screen.getByRole('button', { name: 'Ctrl+D' }))
     expect(inputs(s.conn)).toEqual(['\u0004'])
     expect(screen.getByRole('button', { name: 'Ctrl' })).toHaveAttribute('aria-pressed', 'false')
-    expect(screen.getByRole('button', { name: 'Paste' })).toBeInTheDocument()
+  })
+
+  describe('the Ctrl letters after a tap', () => {
+    afterEach(() => vi.useRealTimers())
+
+    async function ready() {
+      const s = setup()
+      await openNew(s)
+      vi.useFakeTimers()
+      const tap = (name: string) =>
+        act(() => void fireEvent.click(screen.getByRole('button', { name })))
+      const letters = () => screen.queryByRole('button', { name: 'Ctrl+D' }) !== null
+      const wait = (ms: number) => act(() => void vi.advanceTimersByTime(ms))
+      return { ...s, tap, letters, wait }
+    }
+
+    it('stay for two seconds with Ctrl spent, so the same letter can be tapped again', async () => {
+      const s = await ready()
+      s.tap('Ctrl')
+      s.tap('Ctrl+D')
+      expect(screen.getByRole('button', { name: 'Ctrl' })).toHaveAttribute('aria-pressed', 'false')
+      expect(s.letters()).toBe(true)
+      s.tap('Ctrl+D')
+      s.tap('Ctrl+C')
+      expect(inputs(s.conn)).toEqual(['\u0004', '\u0004', '\u0003'])
+      s.wait(1999)
+      expect(s.letters()).toBe(true)
+      s.wait(1)
+      expect(s.letters()).toBe(false)
+      expect(screen.getByRole('button', { name: 'Left' })).toBeInTheDocument()
+    })
+
+    it('start the two seconds again with each tap', async () => {
+      const s = await ready()
+      s.tap('Ctrl')
+      s.tap('Ctrl+D')
+      s.wait(1500)
+      s.tap('Ctrl+D')
+      s.wait(1500)
+      expect(s.letters()).toBe(true)
+      s.wait(500)
+      expect(s.letters()).toBe(false)
+    })
+
+    it('leave when a character is typed, and that character is plain', async () => {
+      const s = await ready()
+      s.tap('Ctrl')
+      s.tap('Ctrl+D')
+      act(() => s.terminals.last.type('c'))
+      expect(inputs(s.conn)).toEqual(['\u0004', 'c'])
+      expect(s.letters()).toBe(false)
+    })
+
+    it('leave when another toolbar key is tapped, and that key is plain', async () => {
+      const s = await ready()
+      s.tap('Ctrl')
+      s.tap('Ctrl+D')
+      s.tap('Esc')
+      expect(inputs(s.conn)).toEqual(['\u0004', '\u001b'])
+      expect(s.letters()).toBe(false)
+      expect(vi.getTimerCount()).toBe(0)
+    })
+
+    it('leave when Alt or Shift is tapped', async () => {
+      const s = await ready()
+      s.tap('Ctrl')
+      s.tap('Ctrl+D')
+      s.tap('Alt')
+      expect(s.letters()).toBe(false)
+      expect(screen.getByRole('button', { name: 'Alt' })).toHaveAttribute('aria-pressed', 'true')
+    })
+
+    it('stay when Ctrl is tapped, and Ctrl turns on', async () => {
+      const s = await ready()
+      s.tap('Ctrl')
+      s.tap('Ctrl+D')
+      s.tap('Ctrl')
+      expect(screen.getByRole('button', { name: 'Ctrl' })).toHaveAttribute('aria-pressed', 'true')
+      expect(s.letters()).toBe(true)
+      s.wait(5000)
+      expect(s.letters()).toBe(true)
+      act(() => s.terminals.last.type('c'))
+      expect(inputs(s.conn)).toEqual(['\u0004', '\u0003'])
+    })
+
+    it('stay through a report from xterm, which Ctrl does not touch', async () => {
+      const s = await ready()
+      s.tap('Ctrl')
+      s.tap('Ctrl+D')
+      act(() => s.terminals.last.type('\u001b[I'))
+      expect(s.letters()).toBe(true)
+      expect(inputs(s.conn)).toEqual(['\u0004', '\u001b[I'])
+    })
+
+    it('stop their timer when the terminal goes away', async () => {
+      const s = await ready()
+      s.tap('Ctrl')
+      s.tap('Ctrl+D')
+      expect(vi.getTimerCount()).toBe(1)
+      s.view.unmount()
+      expect(vi.getTimerCount()).toBe(0)
+    })
+  })
+
+  describe('a word the phone keyboard has not finished', () => {
+    it('is sent first, unchanged, when a modifier is turned on, and the modifier takes the next character', async () => {
+      const s = setup()
+      await openNew(s)
+      s.terminals.last.pending = 'dog'
+      await s.user.click(screen.getByRole('button', { name: 'Ctrl' }))
+      expect(inputs(s.conn)).toEqual(['dog'])
+      expect(screen.getByRole('button', { name: 'Ctrl' })).toHaveAttribute('aria-pressed', 'true')
+      expect(s.terminals.last.calls).toEqual(['settle', 'take false', 'take true'])
+      act(() => s.terminals.last.type('d'))
+      expect(inputs(s.conn)).toEqual(['dog', '\u0004'])
+      expect(s.terminals.last.calls).toEqual(['settle', 'take false', 'take true', 'take false'])
+    })
+
+    it('is sent before a toolbar key, once', async () => {
+      const s = setup()
+      await openNew(s)
+      s.terminals.last.pending = 'echo hi'
+      await s.user.click(screen.getByRole('button', { name: 'Enter' }))
+      expect(inputs(s.conn)).toEqual(['echo hi', '\r'])
+    })
+
+    it('is sent before a Ctrl letter, and the letter is the only thing Ctrl touches', async () => {
+      const s = setup()
+      await openNew(s)
+      s.terminals.last.pending = 'ca'
+      await s.user.click(screen.getByRole('button', { name: 'Ctrl' }))
+      await s.user.click(screen.getByRole('button', { name: 'Ctrl+C' }))
+      expect(inputs(s.conn)).toEqual(['ca', '\u0003'])
+    })
+
+    it('is sent before pasted text', async () => {
+      const s = setup()
+      await openNew(s)
+      s.terminals.last.pending = 'ab'
+      await s.user.click(screen.getByRole('button', { name: 'Paste' }))
+      await waitFor(() => expect(inputs(s.conn)).toEqual(['ab', 'pasted text']))
+    })
+
+    it('is not settled when a modifier is turned off', async () => {
+      const s = setup()
+      await openNew(s)
+      await s.user.click(screen.getByRole('button', { name: 'Ctrl' }))
+      s.terminals.last.pending = 'ab'
+      await s.user.click(screen.getByRole('button', { name: 'Ctrl' }))
+      expect(inputs(s.conn)).toEqual([])
+      expect(s.terminals.last.calls).toEqual(['settle', 'take true', 'take false'])
+    })
   })
 
   it('Alt and Shift turn on together with Ctrl, and the arrows carry them', async () => {

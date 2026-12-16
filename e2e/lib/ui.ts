@@ -104,6 +104,24 @@ export async function typeLine(page: Page, line: string): Promise<void> {
   await page.keyboard.press('Enter')
 }
 
+/** What an Android keyboard does for a letter: the text stays in a composition until it is committed. */
+export async function compose(phone: Phone, text: string): Promise<void> {
+  const end = [...text].length
+  await phone.cdp.send('Input.imeSetComposition', {
+    text,
+    selectionStart: end,
+    selectionEnd: end,
+  })
+}
+
+export async function commitComposition(phone: Phone, text: string): Promise<void> {
+  await phone.cdp.send('Input.insertText', { text })
+}
+
+export async function cancelComposition(phone: Phone): Promise<void> {
+  await compose(phone, '')
+}
+
 export async function lineAppears(page: Page, wanted: string, ms = WAIT): Promise<void> {
   await until(`terminal line "${wanted}"`, ms, async () =>
     (await screenLines(page)).some((line) => line.trim() === wanted),
