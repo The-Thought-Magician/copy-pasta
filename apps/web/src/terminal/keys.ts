@@ -1,27 +1,52 @@
 export const KEY_ROW = [
   { name: 'Esc', label: 'Esc', send: '\u001b' },
   { name: 'Tab', label: 'Tab', send: '\t' },
-  { name: 'Up', label: '↑', send: '\u001b[A' },
-  { name: 'Down', label: '↓', send: '\u001b[B' },
+  { name: 'Enter', label: 'Enter', send: '\r' },
   { name: 'Left', label: '←', send: '\u001b[D' },
+  { name: 'Down', label: '↓', send: '\u001b[B' },
+  { name: 'Up', label: '↑', send: '\u001b[A' },
   { name: 'Right', label: '→', send: '\u001b[C' },
-  { name: 'Pipe', label: '|', send: '|' },
   { name: 'Slash', label: '/', send: '/' },
-  { name: 'Tilde', label: '~', send: '~' },
-  { name: 'Dash', label: '-', send: '-' },
+  { name: 'Pipe', label: '|', send: '|' },
 ] as const
+
+export type Modifiers = { ctrl: boolean; alt: boolean; shift: boolean }
+
+export const NO_MODIFIERS: Modifiers = { ctrl: false, alt: false, shift: false }
+
+// Shown in place of the arrows while Ctrl is on; each one sends its control code.
+export const CTRL_KEYS = ['C', 'D', 'Z', 'L', 'R', 'O', 'U'] as const
 
 const LOWER_A = 97
 const LOWER_Z = 122
 const AT = 64
 const UNDERSCORE = 95
 const CASE_GAP = 32
+const ESC = '\u001b'
+const ARROW = new RegExp(`^${ESC}(?:\\[|O)([ABCD])$`)
 
-export function applyCtrl(data: string): string {
-  if (data.length !== 1) return data
-  let code = data.charCodeAt(0)
+function controlCode(text: string): string {
+  if (text === ' ') return '\u0000'
+  let code = text.charCodeAt(0)
   if (code >= LOWER_A && code <= LOWER_Z) code -= CASE_GAP
-  return code >= AT && code <= UNDERSCORE ? String.fromCharCode(code - AT) : data
+  return code >= AT && code <= UNDERSCORE ? String.fromCharCode(code - AT) : text
+}
+
+// What the held modifiers make of one input: a key, a phone-keyboard character, or a paste piece.
+export function applyModifiers(data: string, modifiers: Modifiers): string {
+  if (isMouseReport(data)) return data
+  const arrow = ARROW.exec(data)
+  if (arrow) {
+    const code = 1 + (modifiers.shift ? 1 : 0) + (modifiers.alt ? 2 : 0) + (modifiers.ctrl ? 4 : 0)
+    return code === 1 ? data : `${ESC}[1;${code}${arrow[1]}`
+  }
+  if (data === '\t' && modifiers.shift) return `${ESC}[Z`
+  if ([...data].length !== 1) return data
+  let out = data
+  if (modifiers.shift && /^[a-z]$/.test(out)) out = out.toUpperCase()
+  if (modifiers.ctrl) out = controlCode(out)
+  if (modifiers.alt) out = ESC + out
+  return out
 }
 
 const PIECE_BYTES = 32_768

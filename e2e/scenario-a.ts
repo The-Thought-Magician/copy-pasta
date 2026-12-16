@@ -128,6 +128,45 @@ export async function scenarioA(chrome: Chrome): Promise<void> {
     )
     step('a tap focuses the keyboard and sends no mouse click to the shell')
 
+    const keys = page.getByRole('toolbar', { name: 'Terminal keys' })
+    await page.keyboard.type('echo enter-ok')
+    await keys.getByRole('button', { name: 'Enter' }).tap()
+    await lineAppears(page, 'enter-ok')
+    await laptopShows(stack, 'enter-ok')
+    step('the Enter key runs a typed command and its output reaches the laptop')
+
+    await typeLine(page, 'cat')
+    await keys.getByRole('button', { name: 'Ctrl' }).tap()
+    await keys.getByRole('button', { name: 'Ctrl+D' }).tap()
+    await typeLine(page, 'echo cat-done')
+    await lineAppears(page, 'cat-done')
+    step('tapping Ctrl then D by touch ends cat')
+
+    await typeLine(page, 'sleep 100')
+    await keys.getByRole('button', { name: 'Ctrl' }).tap()
+    await keys.getByRole('button', { name: 'Ctrl+C' }).tap()
+    await typeLine(page, 'echo sleep-done')
+    await lineAppears(page, 'sleep-done')
+    step('tapping Ctrl then C by touch stops sleep')
+
+    await keys.getByRole('button', { name: 'Ctrl' }).tap()
+    const focused = await page.evaluate(() => document.activeElement?.className)
+    assert.match(
+      String(focused),
+      /xterm-helper-textarea/,
+      'tapping Ctrl took focus from the terminal',
+    )
+    await shot(phone, 'terminal-ctrl')
+    await page.keyboard.type('r')
+    await until('zsh history search', 15_000, async () =>
+      (await page.locator('.xterm-rows').innerText()).includes('bck-i-search'),
+    )
+    await keys.getByRole('button', { name: 'Ctrl' }).tap()
+    await keys.getByRole('button', { name: 'Ctrl+C' }).tap()
+    await typeLine(page, 'echo search-done')
+    await lineAppears(page, 'search-done')
+    step('Ctrl set by touch leaves the terminal focused, so a typed r opens history search')
+
     await typeLine(page, 'seq 1 100 | less')
     await until('less', 15_000, async () =>
       (await screenLines(page)).some((line) => line.trim() === ':'),

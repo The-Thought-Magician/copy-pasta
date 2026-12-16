@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { applyCtrl, isMouseReport, KEY_ROW, LEAVE_SCROLLBACK, splitInput } from './keys.ts'
+import { applyModifiers, isMouseReport, KEY_ROW, LEAVE_SCROLLBACK, splitInput } from './keys.ts'
 
 // encodeURIComponent throws on a lone surrogate.
 function wellFormed(text: string): boolean {
@@ -11,7 +11,12 @@ function wellFormed(text: string): boolean {
   }
 }
 
-describe('applyCtrl', () => {
+const NONE = { ctrl: false, alt: false, shift: false }
+const CTRL = { ...NONE, ctrl: true }
+const ALT = { ...NONE, alt: true }
+const SHIFT = { ...NONE, shift: true }
+
+describe('applyModifiers', () => {
   it.each([
     ['c', '\u0003'],
     ['C', '\u0003'],
@@ -20,13 +25,65 @@ describe('applyCtrl', () => {
     ['[', '\u001b'],
     ['\\', '\u001c'],
     [']', '\u001d'],
+    ['^', '\u001e'],
+    ['_', '\u001f'],
     ['@', '\u0000'],
-  ])('turns %j into a control code', (input, expected) => {
-    expect(applyCtrl(input)).toBe(expected)
+    [' ', '\u0000'],
+  ])('Ctrl turns %j into a control code', (input, expected) => {
+    expect(applyModifiers(input, CTRL)).toBe(expected)
   })
 
-  it.each(['1', '-', ' ', 'é', 'ab', '', '\u001b[A'])('leaves %j alone', (input) => {
-    expect(applyCtrl(input)).toBe(input)
+  it.each(['1', '-', 'é', 'ab', '\r'])('Ctrl leaves %j alone', (input) => {
+    expect(applyModifiers(input, CTRL)).toBe(input)
+  })
+
+  it.each([
+    ['x', '\u001bx'],
+    ['\r', '\u001b\r'],
+  ])('Alt puts ESC before %j', (input, expected) => {
+    expect(applyModifiers(input, ALT)).toBe(expected)
+  })
+
+  it('Shift makes a lowercase letter uppercase and leaves other characters', () => {
+    expect(applyModifiers('a', SHIFT)).toBe('A')
+    expect(applyModifiers('1', SHIFT)).toBe('1')
+    expect(applyModifiers('A', SHIFT)).toBe('A')
+  })
+
+  it('Shift with Tab sends the back-tab sequence', () => {
+    expect(applyModifiers('\t', SHIFT)).toBe('\u001b[Z')
+  })
+
+  it.each([
+    ['\u001b[A', CTRL, '\u001b[1;5A'],
+    ['\u001b[D', SHIFT, '\u001b[1;2D'],
+    ['\u001b[B', ALT, '\u001b[1;3B'],
+    ['\u001b[C', { ctrl: true, alt: true, shift: true }, '\u001b[1;8C'],
+    ['\u001bOA', CTRL, '\u001b[1;5A'],
+    ['\u001bOD', ALT, '\u001b[1;3D'],
+  ])('arrow %j with modifiers becomes %j', (input, modifiers, expected) => {
+    expect(applyModifiers(input, modifiers)).toBe(expected)
+  })
+
+  it('leaves an arrow alone with no modifier', () => {
+    expect(applyModifiers('\u001b[A', NONE)).toBe('\u001b[A')
+    expect(applyModifiers('\u001bOA', NONE)).toBe('\u001bOA')
+  })
+
+  it('leaves text that is not one key alone, whatever the modifiers', () => {
+    expect(applyModifiers('ls -la', CTRL)).toBe('ls -la')
+    expect(applyModifiers('ls -la', { ctrl: true, alt: true, shift: true })).toBe('ls -la')
+    expect(applyModifiers('hello', SHIFT)).toBe('hello')
+  })
+
+  it('leaves mouse reports alone under a modifier', () => {
+    expect(applyModifiers('\u001b[<64;10;5M', CTRL)).toBe('\u001b[<64;10;5M')
+    expect(applyModifiers('\u001b[<64;10;5M', ALT)).toBe('\u001b[<64;10;5M')
+  })
+
+  it('leaves input alone with no modifier', () => {
+    expect(applyModifiers('c', NONE)).toBe('c')
+    expect(applyModifiers('\t', NONE)).toBe('\t')
   })
 })
 
@@ -35,14 +92,13 @@ describe('KEY_ROW', () => {
     expect(KEY_ROW.map((key) => key.label)).toEqual([
       'Esc',
       'Tab',
-      '↑',
-      '↓',
+      'Enter',
       '←',
+      '↓',
+      '↑',
       '→',
-      '|',
       '/',
-      '~',
-      '-',
+      '|',
     ])
   })
 
@@ -53,12 +109,11 @@ describe('KEY_ROW', () => {
       Tab: '\t',
       Up: '\u001b[A',
       Down: '\u001b[B',
+      Enter: '\r',
       Right: '\u001b[C',
       Left: '\u001b[D',
       Pipe: '|',
       Slash: '/',
-      Tilde: '~',
-      Dash: '-',
     })
   })
 })

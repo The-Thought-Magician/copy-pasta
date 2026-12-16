@@ -338,19 +338,19 @@ textarea:not(.xterm-helper-textarea) {
 }
 
 .keys {
-  display: flex;
-  gap: 6px;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-.keys::-webkit-scrollbar {
-  display: none;
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
 }
 
 .btn.key {
-  flex: none;
-  padding-inline: 10px;
+  min-width: 0;
+  padding-inline: 0;
+  font-size: 12px;
+}
+
+.key[aria-label="Enter"] {
+  grid-column: span 2;
 }
 
 .transfers {

@@ -97,22 +97,25 @@ describe('opening and using a terminal', () => {
     })
     expect(s.terminals.created).toHaveLength(1)
     const bar = screen.getByRole('toolbar', { name: 'Terminal keys' })
-    for (const name of [
+    expect(
+      within(bar)
+        .getAllByRole('button')
+        .map((button) => button.getAttribute('aria-label')),
+    ).toEqual([
       'Esc',
       'Tab',
       'Ctrl',
-      'Up',
-      'Down',
+      'Alt',
+      'Shift',
+      'Enter',
       'Left',
+      'Down',
+      'Up',
       'Right',
-      'Pipe',
       'Slash',
-      'Tilde',
-      'Dash',
+      'Pipe',
       'Paste',
-    ]) {
-      expect(within(bar).getByRole('button', { name })).toBeInTheDocument()
-    }
+    ])
   })
 
   it('sends typed input and writes output for this session only', async () => {
@@ -246,20 +249,38 @@ describe('the key row', () => {
   it.each([
     ['Esc', '\u001b'],
     ['Tab', '\t'],
-    ['Up', '\u001b[A'],
-    ['Down', '\u001b[B'],
+    ['Enter', '\r'],
     ['Left', '\u001b[D'],
+    ['Down', '\u001b[B'],
+    ['Up', '\u001b[A'],
     ['Right', '\u001b[C'],
-    ['Pipe', '|'],
     ['Slash', '/'],
-    ['Tilde', '~'],
-    ['Dash', '-'],
-  ])('%s sends its sequence and keeps the keyboard', async (name, data) => {
+    ['Pipe', '|'],
+  ])('%s sends its sequence', async (name, data) => {
     const s = setup()
     await openNew(s)
     await s.user.click(screen.getByRole('button', { name }))
     expect(inputs(s.conn)).toEqual([data])
-    expect(s.terminals.last.focused).toBeGreaterThan(0)
+  })
+
+  it('a tap on a key does not take focus from the terminal', async () => {
+    const s = setup()
+    await openNew(s)
+    const esc = screen.getByRole('button', { name: 'Esc' })
+    await s.user.click(esc)
+    expect(document.activeElement).not.toBe(esc)
+    expect(s.terminals.last.focused).toBe(0)
+  })
+
+  it('turning a modifier on focuses the terminal, and the tap does not take focus', async () => {
+    const s = setup()
+    await openNew(s)
+    const ctrl = screen.getByRole('button', { name: 'Ctrl' })
+    await s.user.click(ctrl)
+    expect(document.activeElement).not.toBe(ctrl)
+    expect(s.terminals.last.focused).toBe(1)
+    await s.user.click(ctrl)
+    expect(s.terminals.last.focused).toBe(1)
   })
 
   it('Ctrl is sticky for the next key only', async () => {
@@ -276,17 +297,109 @@ describe('the key row', () => {
     expect(inputs(s.conn)).toEqual(['\u0003', 'c'])
   })
 
-  it('Ctrl can be turned off again, and is spent on a key it cannot change', async () => {
+  it('Ctrl can be turned off again', async () => {
     const s = setup()
     await openNew(s)
     const ctrl = screen.getByRole('button', { name: 'Ctrl' })
     await s.user.click(ctrl)
     await s.user.click(ctrl)
     expect(ctrl).toHaveAttribute('aria-pressed', 'false')
-    await s.user.click(ctrl)
-    await s.user.click(screen.getByRole('button', { name: 'Pipe' }))
-    expect(inputs(s.conn)).toEqual(['|'])
-    expect(ctrl).toHaveAttribute('aria-pressed', 'false')
+    act(() => s.terminals.last.type('1'))
+    expect(inputs(s.conn)).toEqual(['1'])
+  })
+
+  it('shows the Ctrl letters in place of the arrows while Ctrl is on, and one tap sends one combination', async () => {
+    const s = setup()
+    await openNew(s)
+    await s.user.click(screen.getByRole('button', { name: 'Ctrl' }))
+    const bar = screen.getByRole('toolbar', { name: 'Terminal keys' })
+    expect(
+      within(bar)
+        .getAllByRole('button')
+        .map((button) => button.getAttribute('aria-label')),
+    ).toEqual([
+      'Esc',
+      'Tab',
+      'Ctrl',
+      'Alt',
+      'Shift',
+      'Enter',
+      'Ctrl+C',
+      'Ctrl+D',
+      'Ctrl+Z',
+      'Ctrl+L',
+      'Ctrl+R',
+      'Ctrl+O',
+      'Ctrl+U',
+    ])
+    expect(screen.queryByRole('button', { name: 'Paste' })).toBeNull()
+    await s.user.click(screen.getByRole('button', { name: 'Ctrl+D' }))
+    expect(inputs(s.conn)).toEqual(['\u0004'])
+    expect(screen.getByRole('button', { name: 'Ctrl' })).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.getByRole('button', { name: 'Paste' })).toBeInTheDocument()
+  })
+
+  it('Alt and Shift turn on together with Ctrl, and the arrows carry them', async () => {
+    const s = setup()
+    await openNew(s)
+    await s.user.click(screen.getByRole('button', { name: 'Ctrl' }))
+    await s.user.click(screen.getByRole('button', { name: 'Alt' }))
+    await s.user.click(screen.getByRole('button', { name: 'Shift' }))
+    expect(screen.getByRole('button', { name: 'Shift' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: 'Paste' })).toBeInTheDocument()
+    await s.user.click(screen.getByRole('button', { name: 'Left' }))
+    expect(inputs(s.conn)).toEqual(['\u001b[1;8D'])
+  })
+
+  it('Alt then a typed key sends ESC before it, from the phone keyboard', async () => {
+    const s = setup()
+    await openNew(s)
+    await s.user.click(screen.getByRole('button', { name: 'Alt' }))
+    act(() => s.terminals.last.type('b'))
+    act(() => s.terminals.last.type('b'))
+    expect(inputs(s.conn)).toEqual(['\u001bb', 'b'])
+  })
+
+  it('Shift then Tab sends back-tab', async () => {
+    const s = setup()
+    await openNew(s)
+    await s.user.click(screen.getByRole('button', { name: 'Shift' }))
+    await s.user.click(screen.getByRole('button', { name: 'Tab' }))
+    expect(inputs(s.conn)).toEqual(['\u001b[Z'])
+  })
+
+  it('a mouse report does not use up Ctrl', async () => {
+    const s = setup()
+    await openNew(s)
+    await s.user.click(screen.getByRole('button', { name: 'Ctrl' }))
+    act(() => s.terminals.last.type('\u001b[<64;10;5M'))
+    act(() => s.terminals.last.type('c'))
+    expect(inputs(s.conn)).toEqual(['\u001b[<64;10;5M', '\u0003'])
+  })
+
+  it('a multi-character input with Ctrl on is sent unchanged and uses up Ctrl', async () => {
+    const s = setup()
+    await openNew(s)
+    await s.user.click(screen.getByRole('button', { name: 'Ctrl' }))
+    act(() => s.terminals.last.type('ls -la'))
+    expect(inputs(s.conn)).toEqual(['ls -la'])
+    expect(screen.getByRole('button', { name: 'Ctrl' })).toHaveAttribute('aria-pressed', 'false')
+  })
+
+  it('Ctrl then Enter still sends Enter', async () => {
+    const s = setup()
+    await openNew(s)
+    await s.user.click(screen.getByRole('button', { name: 'Ctrl' }))
+    await s.user.click(screen.getByRole('button', { name: 'Enter' }))
+    expect(inputs(s.conn)).toEqual(['\r'])
+  })
+
+  it('Enter after a swipe leaves copy mode first', async () => {
+    const s = setup()
+    await openNew(s)
+    s.terminals.last.markScrolled()
+    await s.user.click(screen.getByRole('button', { name: 'Enter' }))
+    expect(inputs(s.conn)).toEqual([LEAVE_SCROLLBACK, '\r'])
   })
 
   it('pastes from the clipboard', async () => {
@@ -310,12 +423,13 @@ describe('the key row', () => {
     await openNew(s)
     const ctrl = screen.getByRole('button', { name: 'Ctrl' })
     await s.user.click(ctrl)
+    await s.user.click(screen.getByRole('button', { name: 'Alt' }))
     s.clipboard.readText.mockResolvedValueOnce('c')
     await s.user.click(screen.getByRole('button', { name: 'Paste' }))
     await waitFor(() => expect(inputs(s.conn)).toEqual(['c']))
     expect(ctrl).toHaveAttribute('aria-pressed', 'true')
     act(() => s.terminals.last.type('c'))
-    expect(inputs(s.conn)).toEqual(['c', '\u0003'])
+    expect(inputs(s.conn)).toEqual(['c', '\u001b\u0003'])
   })
 
   it('splits input that is too long for one message, whoever typed it', async () => {
