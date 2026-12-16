@@ -1,5 +1,70 @@
 # copy-pasta
 
-Send text, passwords and files between a phone and a laptop, open the laptop's terminals from the phone, and shut down, restart, sleep, hibernate or lock it.
+Use your laptop from your phone: send text, passwords and files either way, open its terminals, run Claude Code in them, and shut down, restart, sleep, hibernate or lock it.
 
-The design is in [docs/design.md](docs/design.md).
+The phone side is a web app you can add to the home screen.
+The laptop side is a small program that runs in WSL on Windows.
+Everything between them is encrypted end to end, so the server in the middle cannot read it.
+
+## What it does
+
+- **Clipboard:** text and passwords, both ways. Passwords are masked on screen and never logged.
+- **Files:** up to 100 MB each, both ways. A transfer carries on after a dropped connection.
+- **Terminals:** WSL (`zsh`) and PowerShell. They keep running on the laptop when the phone disconnects.
+- **Claude Code:** runs in those terminals like any other program.
+- **Power:** shut down, restart, sleep, hibernate and lock, each confirmed first. It cannot turn the laptop on.
+
+## Claude Code from the phone
+
+Claude Code must already be installed and signed in on the laptop.
+Open a terminal from the phone and start it inside a project:
+
+```sh
+cd ~/code/my-project && claude
+```
+
+It keeps working when the phone locks or loses signal.
+Open the app again and pick the same terminal to carry on.
+
+There is no separate integration: the app shows the laptop's real terminal, so Claude Code has the same access as it has on the laptop.
+Be careful with `--dangerously-skip-permissions`, above all in the home folder.
+
+## Pair a phone
+
+1. Open the web app on the phone and add it to the home screen.
+2. Run `copypasta pair` on the laptop and scan the QR code from inside the app.
+3. Check that both show the same 6-digit code, then approve on the laptop.
+4. Unlock on the phone with its passkey. It locks again after 15 minutes without use.
+
+## Laptop commands
+
+| Command                        | What it does                               |
+| ------------------------------ | ------------------------------------------ |
+| `copypasta pair`               | pairs a new phone                          |
+| `copypasta devices`            | lists paired phones                        |
+| `copypasta revoke <id>`        | forgets a phone and ends its session       |
+| `copypasta send <file>`        | sends a file to the unlocked phone         |
+| `copypasta send-text`          | sends standard input as text               |
+| `copypasta send-text --secret` | the same, marked as a password             |
+| `copypasta status`             | shows phones, unlock state and terminals   |
+
+If a paired phone is lost, run `copypasta revoke <id>`: an unlocked phone has full control of the laptop.
+
+## Set up
+
+- Laptop: [apps/agent/install/README.md](apps/agent/install/README.md).
+- Web app: runs on Vercel with a Redis store, and needs `REDIS_URL`, `RELAY_SECRET` and `APP_ORIGIN`. The laptop's config holds the same three values.
+
+## Develop
+
+Needs Node 24 and pnpm.
+
+```sh
+pnpm install
+pnpm coverage   # unit tests; fails below 100%
+pnpm typecheck
+pnpm lint
+pnpm test:e2e   # real app, relay, Redis and laptop program in headless Chrome
+```
+
+The design and trust model are in [docs/design.md](docs/design.md), and the message formats in [docs/protocol.md](docs/protocol.md).
