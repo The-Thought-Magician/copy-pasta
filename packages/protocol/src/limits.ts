@@ -5,3 +5,5 @@ export const CHUNK_SIZE = 256 * 1024
 export const MAX_FILE_SIZE = 100 * 1024 * 1024
 export const WINDOW = 4
 export const MAX_TEXT = 64 * 1024
+export const MAX_HISTORY = 25
+export const MAX_PREVIEW = 200

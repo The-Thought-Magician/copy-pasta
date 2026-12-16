@@ -37,7 +37,7 @@ async function layout(phone: Phone, name: string): Promise<void> {
     [390, undefined],
     [320, undefined],
   ]
-  if (name === 'clipboard') checks.push([320, '24px'])
+  if (name.startsWith('clipboard')) checks.push([320, '24px'])
   for (const [width, size] of checks) {
     await page.setViewportSize({ width, height: 844 })
     if (size)
@@ -51,9 +51,15 @@ async function layout(phone: Phone, name: string): Promise<void> {
   await sleep(150)
 }
 
-export async function shot(phone: Phone, name: string): Promise<void> {
+export async function shot(phone: Phone, name: string, scrollTo?: string): Promise<void> {
   mkdirSync(SHOTS, { recursive: true })
   await layout(phone, name)
+  if (scrollTo) {
+    await phone.page
+      .locator(scrollTo)
+      .evaluate((element) => element.scrollIntoView({ block: 'start' }))
+    await sleep(150)
+  }
   for (const scheme of ['light', 'dark'] as const) {
     await phone.page.emulateMedia({ colorScheme: scheme })
     await phone.page.screenshot({ path: join(SHOTS, `${name}-${scheme}.png`) })

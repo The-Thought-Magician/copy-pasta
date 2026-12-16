@@ -119,6 +119,8 @@ Phone to agent:
 | `lock`                     |                                                                        |
 | `clip.set`                 | `re`, `text` (up to 64 KiB), `secret`                                  |
 | `clip.get`                 | `re`                                                                   |
+| `clip.history`             | `re`                                                                   |
+| `clip.item`                | `re`, `id` (a history item id)                                         |
 | `term.open`                | `re`, `shell` (`zsh` or `powershell`), `cols`, `rows`                  |
 | `term.attach`              | `re`, `id`, `cols`, `rows`                                             |
 | `term.input`               | `id`, `data` (up to 64 KiB)                                            |
@@ -134,6 +136,8 @@ Agent to phone:
 | `ok`          | `re`                                                                             |
 | `error`       | `code`, `message`, and `re` when it answers a request                            |
 | `clip.value`  | `text`, `secret`, and `re` when it answers `clip.get`                            |
+| `clip.list`   | `re`, `state`, `items`                                                           |
+| `clip.text`   | `re`, `text` (up to 64 KiB)                                                      |
 | `term.opened` | `re`, `id`                                                                       |
 | `term.output` | `id`, `data`                                                                     |
 | `term.exit`   | `id`                                                                             |
@@ -146,6 +150,19 @@ Either way:
 | `file.ack`    | `id`, `offset`                                                       |
 | `file.done`   | `id`                                                                 |
 | `file.cancel` | `id`, `reason`                                                       |
+
+`clip.list` answers `clip.history` with the history of Windows (what Win+V shows), newest first.
+`state` is `available`, `off` (turned off in Windows) or `unsupported`, and `items` is empty unless it is `available`.
+There are at most 25 items, each `{ id, kind, at, preview, cut }`.
+`id` is the GUID that Windows gives the item, in braces and upper case, such as `{0A1B2C3D-4E5F-6789-ABCD-EF0123456789}`; nothing else is accepted, because the agent puts it into a PowerShell script.
+`kind` is `text`, `image` or `other`, `at` is the time it was copied in milliseconds, `preview` is at most 200 characters of the text and `cut` says the text is longer.
+`preview` is empty and `cut` is false unless `kind` is `text`.
+Previews cannot make a list too large for one message: 25 items of 200 characters, each escaped to 6 bytes, stay under 40 KiB.
+
+`clip.text` answers `clip.item` with the whole text of one item.
+It follows the rules of `clip.value`: an error with code `too_large` when the text is over 64 KiB, or too large for one message once escaped.
+An item that is no longer in the history gets an `error` with code `gone`, and one that is not text gets code `not_text`.
+The agent drops `clip.list` and `clip.text`, like `clip.value`, when the phone locks before they are sent.
 
 `re` is a request id chosen by the phone, and terminal and file ids are 16 random bytes in base64url.
 `cols` is 2 to 500 and `rows` is 1 to 300.

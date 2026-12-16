@@ -21,7 +21,7 @@ import {
   toHex,
   unlockChallenge,
 } from '@copy-pasta/protocol'
-import type { Clipboard } from './clipboard.ts'
+import type { Clipboard, HistoryText } from './clipboard.ts'
 import type { Inbox } from './inbox.ts'
 import { errorCode, type Logger } from './log.ts'
 import type { openSource } from './outbox.ts'
@@ -46,7 +46,15 @@ export function fitsMessage(text: string): boolean {
   )
 }
 
-const GUARDED = new Set(['term.output', 'term.opened', 'clip.value', 'file.offer', 'file.chunk'])
+const GUARDED = new Set([
+  'term.output',
+  'term.opened',
+  'clip.value',
+  'clip.list',
+  'clip.text',
+  'file.offer',
+  'file.chunk',
+])
 const PASSIVE = new Set(['file.ack', 'file.chunk', 'file.done', 'file.cancel'])
 
 export type Live = {
@@ -256,6 +264,11 @@ export function createSession(ctx: SessionCtx, conn: Uint8Array, target: Target)
       ctx.unlocked(handle)
     }
 
+    function clipboardFailed(error: unknown, message: string, re: string): Promise<void> {
+      log('clip.failed', { code: errorCode(error) })
+      return post({ t: 'error', code: 'clipboard', message, re })
+    }
+
     async function route(
       message: Exclude<PhoneMessage, { t: 'unlock' }> | FileChunk,
     ): Promise<void> {
@@ -267,13 +280,7 @@ export function createSession(ctx: SessionCtx, conn: Uint8Array, target: Target)
           try {
             await ctx.clipboard.set(message.text, message.secret)
           } catch (error) {
-            log('clip.failed', { code: errorCode(error) })
-            return post({
-              t: 'error',
-              code: 'clipboard',
-              message: 'could not write the clipboard',
-              re: message.re,
-            })
+            return clipboardFailed(error, 'could not write the clipboard', message.re)
           }
           return post({ t: 'ok', re: message.re })
         case 'clip.get': {
@@ -281,13 +288,7 @@ export function createSession(ctx: SessionCtx, conn: Uint8Array, target: Target)
           try {
             value = await ctx.clipboard.get()
           } catch (error) {
-            log('clip.failed', { code: errorCode(error) })
-            return post({
-              t: 'error',
-              code: 'clipboard',
-              message: 'could not read the clipboard',
-              re: message.re,
-            })
+            return clipboardFailed(error, 'could not read the clipboard', message.re)
           }
           if (!fitsMessage(value.text)) {
             return post({
@@ -298,6 +299,43 @@ export function createSession(ctx: SessionCtx, conn: Uint8Array, target: Target)
             })
           }
           return post({ t: 'clip.value', text: value.text, secret: value.secret, re: message.re })
+        }
+        case 'clip.history': {
+          try {
+            const { state, items } = await ctx.clipboard.history()
+            return post({ t: 'clip.list', re: message.re, state, items })
+          } catch (error) {
+            return clipboardFailed(error, 'could not read the clipboard history', message.re)
+          }
+        }
+        case 'clip.item': {
+          let found: HistoryText
+          try {
+            found = await ctx.clipboard.historyItem(message.id)
+          } catch (error) {
+            return clipboardFailed(error, 'could not read the clipboard history', message.re)
+          }
+          const { re } = message
+          if (found.status === 'gone') {
+            return post({
+              t: 'error',
+              code: 'gone',
+              message: 'that item is no longer in the history',
+              re,
+            })
+          }
+          if (found.status === 'not_text') {
+            return post({ t: 'error', code: 'not_text', message: 'that item is not text', re })
+          }
+          if (found.status === 'large' || !fitsMessage(found.text)) {
+            return post({
+              t: 'error',
+              code: 'too_large',
+              message: 'the item is larger than 64 KiB',
+              re,
+            })
+          }
+          return post({ t: 'clip.text', re, text: found.text })
         }
         case 'power': {
           log('power.requested', { action: message.action, ...who })

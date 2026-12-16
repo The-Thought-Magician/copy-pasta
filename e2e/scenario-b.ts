@@ -16,6 +16,10 @@ const MB = 1024 * 1024
 const SYSTEM32 = '/mnt/c/Windows/System32'
 const POWERSHELL = `${SYSTEM32}/WindowsPowerShell/v1.0/powershell.exe`
 const UNICODE = 'Grüße, 世界! Ünïcödé ✓ 🎉\nsecond line\ttab'
+const GUID = (n: number) => `{0000000${n}-0000-4000-8000-00000000000${n}}`
+const LONG_WORDS = Array.from({ length: 400 }, (_, n) => `word${n}`).join(' ')
+const MULTILINE = 'first line\r\n\r\nthird line after a blank one\r\n\tindented fourth'
+const NO_SPACES = 'u'.repeat(300)
 const PASSWORD = `p@ss w0rd!'"$\`\\é`
 const sha = (path: string) => createHash('sha256').update(readFileSync(path)).digest('hex')
 
@@ -43,7 +47,7 @@ export async function scenarioB(chrome: Chrome): Promise<void> {
   let phone: Phone | undefined
   try {
     phone = await openPhone(chrome, stack.web.origin)
-    const { page } = phone
+    const { page, context } = phone
     await page.getByRole('button', { name: 'Continue in the browser' }).click()
     await ask('pair')
     const offer = await agent.event('offer')
@@ -84,9 +88,81 @@ export async function scenarioB(chrome: Chrome): Promise<void> {
     await ask('clip.set', { text: PASSWORD, secret: true })
     await page.getByRole('button', { name: 'Get from laptop' }).click()
     await until('masked password', 10_000, async () => (await shown()) === '••••••••')
-    await page.getByRole('button', { name: 'Show' }).click()
+    await page.getByRole('button', { name: 'Show', exact: true }).click()
     assert.equal(await shown(), PASSWORD)
     step('clipboard from the laptop: Unicode text and a masked password')
+
+    const now = Date.now()
+    const history = [
+      { id: GUID(1), kind: 'text', at: now - 1000, text: UNICODE },
+      { id: GUID(2), kind: 'image', at: now - 2000, text: '' },
+      { id: GUID(3), kind: 'text', at: now - 3000, text: MULTILINE },
+      { id: GUID(4), kind: 'text', at: now - 4000, text: LONG_WORDS },
+      { id: GUID(5), kind: 'text', at: now - 5000, text: NO_SPACES },
+    ]
+    const historyCalls = () => ask<number>('history.calls')
+    const rows = page.locator('ul.history li')
+    await ask('history.set', { enabled: true, items: history })
+    assert.equal(await historyCalls(), 0)
+    await page.getByRole('button', { name: 'Show history' }).click()
+    await until('five history rows', 10_000, async () => (await rows.count()) === 5)
+    assert.equal(await historyCalls(), 1)
+    assert.match(await rows.nth(0).innerText(), /Grüße, 世界! Ünïcödé ✓ 🎉/)
+    assert.match(await rows.nth(1).innerText(), /Image/)
+    assert.equal(await rows.nth(1).getByRole('button').count(), 0, 'an image can be opened')
+    assert.match(await rows.nth(3).innerText(), /word0 word1 .*…$/)
+    const preview = await rows.nth(3).locator('.history-preview').innerText()
+    assert.ok(preview.length <= 201, 'the preview is not cut at 200 characters')
+    await shot(phone, 'clipboard-history', '.history-box')
+    step('history list: Unicode, multi-line, long and image items, newest first')
+
+    await rows.nth(2).getByRole('button').click()
+    const full = page.locator('.history-text')
+    await full.waitFor({ timeout: 10_000 })
+    assert.equal(await full.textContent(), MULTILINE)
+    await shot(phone, 'clipboard-history-item', '.history-box')
+    await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+    const box = page.locator('.history-box')
+    await box.getByRole('button', { name: 'Copy' }).click()
+    await box.getByText('Copied.').waitFor({ timeout: 10_000 })
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), MULTILINE)
+    await page.getByRole('button', { name: 'Back to list' }).click()
+    await rows.nth(3).getByRole('button').click()
+    await full.waitFor({ timeout: 10_000 })
+    assert.equal(await full.textContent(), LONG_WORDS)
+    await page.getByRole('button', { name: 'Back to list' }).click()
+    step('history item: whole text, copied to the phone clipboard')
+
+    await ask('history.set', { enabled: false, items: [] })
+    await page.getByRole('button', { name: 'Refresh' }).click()
+    await seen(
+      page,
+      'Clipboard history is off in Windows. Turn it on in Settings, System, Clipboard.',
+    )
+    assert.equal(await rows.count(), 0)
+    await shot(phone, 'clipboard-history-off', '.history-box')
+    await ask('history.set', { enabled: true, items: history })
+    await page.getByRole('button', { name: 'Refresh' }).click()
+    await until('history back after Refresh', 10_000, async () => (await rows.count()) === 5)
+    step('history turned off in Windows, then back on, with Refresh')
+
+    const before = await historyCalls()
+    await page.getByRole('button', { name: 'Lock', exact: true }).click()
+    await heading(page, 'Locked')
+    assert.equal(
+      await page.getByText('Grüße').count(),
+      0,
+      'history text stayed in the page after the lock',
+    )
+    assert.equal(await rows.count(), 0)
+    await sleep(1000)
+    assert.equal(await historyCalls(), before, 'the laptop read its history for a locked phone')
+    await page.getByRole('button', { name: 'Unlock' }).click()
+    await connected(page, hostname())
+    assert.equal(await rows.count(), 0, 'the list came back after unlocking')
+    await page.getByRole('button', { name: 'Show history' }).waitFor()
+    assert.equal(await historyCalls(), before, 'unlocking read the history by itself')
+    step('a locked phone shows no history and the laptop reads none; unlocking brings none back')
 
     await page.getByRole('tab', { name: 'Files' }).click()
     const input = page.locator('input[type=file]')

@@ -1,12 +1,14 @@
 import { type AgentMessage, MAX_TEXT, utf8 } from '@copy-pasta/protocol'
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import type { Connection } from '../net/connection.ts'
+import { ClipboardHistory } from './ClipboardHistory.tsx'
 import { errorText } from './errors.ts'
 
 type Props = {
   conn: Connection
   clipboard: { writeText(text: string): Promise<void> }
   schedule(task: () => void, ms: number): () => void
+  visible: boolean
 }
 
 type Notice = { error: boolean; text: string }
@@ -25,7 +27,7 @@ async function ask<T extends AgentMessage['t']>(
   return reply as Extract<AgentMessage, { t: T }>
 }
 
-export function ClipboardTab({ conn, clipboard, schedule }: Props) {
+export function ClipboardTab({ conn, clipboard, schedule, visible }: Props) {
   const [text, setText] = useState('')
   const [password, setPassword] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -153,6 +155,7 @@ export function ClipboardTab({ conn, clipboard, schedule }: Props) {
           </div>
         </div>
       )}
+      <ClipboardHistory conn={conn} clipboard={clipboard} visible={visible} />
       {notice && <p role={notice.error ? 'alert' : 'status'}>{notice.text}</p>}
     </section>
   )

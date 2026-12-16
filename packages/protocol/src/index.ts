@@ -49,7 +49,9 @@ export {
   CHUNK_SIZE,
   MAX_FILE_SIZE,
   MAX_FRAME,
+  MAX_HISTORY,
   MAX_PLAINTEXT,
+  MAX_PREVIEW,
   MAX_TEXT,
   WINDOW,
 } from './limits.ts'
@@ -72,6 +74,7 @@ export {
   parseOffer,
   phonePairing,
 } from './pairing.ts'
+export { historyIdSchema } from './schemas.ts'
 export type { TokenClaims } from './token.ts'
 export { signToken, verifyToken } from './token.ts'
 export type { Assertion, Registration } from './webauthn.ts'

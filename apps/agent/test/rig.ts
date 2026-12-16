@@ -18,6 +18,7 @@ import {
   unlockChallenge,
 } from '@copy-pasta/protocol'
 import { type Agent, createAgent } from '../src/agent.ts'
+import type { History, HistoryText } from '../src/clipboard.ts'
 import { createInbox, type Inbox } from '../src/inbox.ts'
 import { makeLogger } from '../src/log.ts'
 import { openSource } from '../src/outbox.ts'
@@ -37,6 +38,9 @@ export class FakeClipboard {
   failure: Error | undefined
   gate: Promise<void> | undefined
   reads = 0
+  historyList: History = { state: 'available', items: [] }
+  historyTexts = new Map<string, HistoryText>()
+  historyReads = 0
 
   async get() {
     this.reads += 1
@@ -48,6 +52,20 @@ export class FakeClipboard {
   async set(text: string, secret: boolean) {
     if (this.failure) throw this.failure
     this.writes.push({ text, secret })
+  }
+
+  async history() {
+    this.historyReads += 1
+    await this.gate
+    if (this.failure) throw this.failure
+    return this.historyList
+  }
+
+  async historyItem(id: string) {
+    this.historyReads += 1
+    await this.gate
+    if (this.failure) throw this.failure
+    return this.historyTexts.get(id) ?? { status: 'gone' as const }
   }
 }
 

@@ -43,6 +43,7 @@ The message formats are in [protocol.md](protocol.md).
 ## Features
 
 - Text and passwords: sent either way; a password is masked on screen and never logged.
+- Clipboard history: the phone shows the Windows clipboard history (what Win+V shows) only when the button is tapped: the newest 25 items, each with the time and a visible preview of up to 200 characters, and the whole text of one item on a tap. Pictures and other items are listed as "Image" or "Not text" and cannot be opened. The laptop reads it through the Windows Runtime from PowerShell, with one 10 second time budget for all waits, inside the 20 second limit that every clipboard call has. Like the clipboard value, it goes only to an unlocked phone, is dropped if the phone locks first, and is never logged, not even a preview or a count. The phone keeps it in memory only and drops it on lock, disconnect or leaving the tab.
 - Files: up to 100 MB, sent in encrypted chunks with a SHA-256 check and resumed after a reconnect. They land in the Windows Downloads folder under a safe, unused name.
 - Terminals: `zsh` and PowerShell, each in its own tmux session on a separate tmux socket, so a dropped connection does not end them. A swipe scrolls tmux's own history, and the next key typed returns to the prompt.
 - Power: shut down, restart, sleep, hibernate, lock. The phone confirms first, and the agent accepts only these five names.

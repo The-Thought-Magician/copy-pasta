@@ -47,6 +47,49 @@ describe('Session', () => {
     expect(screen.getByLabelText('Choose files')).toBeInTheDocument()
   })
 
+  describe('clipboard history', () => {
+    async function listed() {
+      const ctx = setup()
+      await ctx.user.click(screen.getByRole('button', { name: 'Show history' }))
+      await act(async () =>
+        ctx.conn.last.resolve({
+          t: 'clip.list',
+          re: 'r1',
+          state: 'available',
+          items: [
+            {
+              id: '{0A1B2C3D-4E5F-6789-ABCD-EF0123456789}',
+              kind: 'text',
+              at: 1,
+              preview: 'private words',
+              cut: false,
+            },
+          ],
+        }),
+      )
+      expect(screen.getByText('private words')).toBeInTheDocument()
+      return ctx
+    }
+
+    it('is dropped when the phone leaves the Clipboard tab', async () => {
+      const { user } = await listed()
+      await user.click(screen.getByRole('tab', { name: 'Power' }))
+      expect(screen.queryByText('private words')).toBeNull()
+    })
+
+    it.each(['locked', 'connecting', 'offline'] as const)(
+      'is dropped when the phone is %s',
+      async (status) => {
+        const { conn } = await listed()
+        act(() => conn.set({ status }))
+        expect(screen.queryByText('private words')).toBeNull()
+        act(() => conn.set({ status: 'connected' }))
+        expect(screen.queryByText('private words')).toBeNull()
+        expect(screen.getByRole('button', { name: 'Show history' })).toBeEnabled()
+      },
+    )
+  })
+
   it('shows the connected state with a Lock button, and Lock locks', async () => {
     const { conn, user } = setup()
     expect(screen.getByRole('status')).toHaveTextContent('Connected to LAPTOP')

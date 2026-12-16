@@ -83,7 +83,12 @@ export function Session({ services }: { services: SessionServices }) {
           className="panel-area"
         >
           {name === 'clipboard' && (
-            <ClipboardTab conn={conn} clipboard={services.clipboard} schedule={services.schedule} />
+            <ClipboardTab
+              conn={conn}
+              clipboard={services.clipboard}
+              schedule={services.schedule}
+              visible={shown('clipboard')}
+            />
           )}
           {name === 'files' && <FilesTab transfers={transfers} save={services.save} />}
           {name === 'terminal' && (

@@ -23,12 +23,37 @@ const downloadsDir = process.env.DOWNLOADS ?? ''
 const log = makeLogger((line) => process.stderr.write(`${line}\n`))
 
 let clip = { text: '', secret: false }
+type HistoryItem = { id: string; kind: 'text' | 'image' | 'other'; at: number; text: string }
+let history: { enabled: boolean; items: HistoryItem[]; calls: number } = {
+  enabled: true,
+  items: [],
+  calls: 0,
+}
 const power: { file: string; args: readonly string[]; input?: string }[] = []
 const done = { code: 0, stdout: '', stderr: '' }
+
+const b64 = (text: string) => Buffer.from(text).toString('base64')
+
+function historyReply(input: string): string {
+  history.calls += 1
+  if (!history.enabled) return 'off\n'
+  const wanted = input.match(/\$_\.Id -eq '([^']*)'/)?.[1]
+  if (wanted === undefined) {
+    const lines = history.items.map(
+      (item) =>
+        `${item.id} ${item.kind} ${item.at} ${item.kind === 'text' ? b64(item.text.slice(0, 201)) : ''}`,
+    )
+    return `ok\n${lines.join('\n')}\n`
+  }
+  const found = history.items.find((item) => item.id === wanted)
+  if (!found) return 'gone\n'
+  return found.kind === 'text' ? `ok\n${b64(found.text)}\n` : 'not_text\n'
+}
 
 const run: Run = async (file, args, options) => {
   const input = options?.input ?? ''
   if (file === POWERSHELL) {
+    if (input.includes('GetHistoryItemsAsync')) return { ...done, stdout: historyReply(input) }
     if (input.includes('shell:Downloads')) return { ...done, stdout: 'C:\\Users\\e2e\\Downloads\n' }
     if (input.includes('ContainsText()')) {
       const body = Buffer.from(clip.text).toString('base64')
@@ -103,7 +128,15 @@ agent = createAgent({
 inbox.start()
 bus.start()
 
-type Request = { id: number; op: string; text?: string; secret?: boolean; path?: string }
+type Request = {
+  id: number
+  op: string
+  text?: string
+  secret?: boolean
+  path?: string
+  enabled?: boolean
+  items?: HistoryItem[]
+}
 
 async function handle(request: Request): Promise<unknown> {
   switch (request.op) {
@@ -122,6 +155,11 @@ async function handle(request: Request): Promise<unknown> {
       return null
     case 'clip.get':
       return clip
+    case 'history.set':
+      history = { ...history, enabled: request.enabled ?? true, items: request.items ?? [] }
+      return null
+    case 'history.calls':
+      return history.calls
     case 'power':
       return power
     case 'send-file': {

@@ -24,3 +24,7 @@ export function parseOrThrow<T extends z.ZodType>(schema: T, value: unknown): z.
 }
 
 export const tokenSchema = z.string().regex(/^[A-Za-z0-9._-]{1,1024}$/)
+
+export const historyIdSchema = z
+  .string()
+  .regex(/^\{[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}\}$/)

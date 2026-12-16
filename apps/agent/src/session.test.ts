@@ -16,6 +16,8 @@ import { TermError } from './terminals.ts'
 const MIN = 60_000
 const HOUR = 60 * MIN
 const ID = 'AAAAAAAAAAAAAAAAAAAAAA'
+const GUID = '{0A1B2C3D-4E5F-6789-ABCD-EF0123456789}'
+const GONE = '{11111111-2222-3333-4444-555555555555}'
 
 async function locked(): Promise<{ rig: Rig; phone: Phone }> {
   const rig = await makeRig()
@@ -40,6 +42,8 @@ describe('locked session', () => {
     { t: 'lock' },
     { t: 'clip.set', re: 'r1', text: 'secret stuff', secret: true },
     { t: 'clip.get', re: 'r2' },
+    { t: 'clip.history', re: 'r2' },
+    { t: 'clip.item', re: 'r2', id: GUID },
     { t: 'term.open', re: 'r3', shell: 'zsh', cols: 80, rows: 24 },
     { t: 'term.attach', re: 'r4', id: ID, cols: 80, rows: 24 },
     { t: 'term.input', id: ID, data: 'rm -rf ~\r' },
@@ -60,6 +64,7 @@ describe('locked session', () => {
     expect(reply).toMatchObject({ t: 'error', code: 'locked' })
     if (reply.t === 'error' && 're' in request) expect(reply.re).toBe(request.re)
     expect(rig.clipboard.writes).toEqual([])
+    expect(rig.clipboard.historyReads).toBe(0)
     expect(rig.power.performed).toEqual([])
     expect(rig.terminals.calls).toEqual([])
     expect(closed(rig, phone)).toBe(false)
@@ -325,6 +330,105 @@ describe('clipboard', () => {
     rig.clipboard.value = { text: 'x'.repeat(64 * 1024 + 1), secret: false }
     await phone.sendMessage({ t: 'clip.get', re: 'big' })
     expect(await phone.next()).toMatchObject({ t: 'error', code: 'too_large', re: 'big' })
+  })
+})
+
+describe('clipboard history', () => {
+  const items = [
+    { id: GUID, kind: 'text', at: 1_700_000_000_000, preview: 'first', cut: false },
+    { id: GONE, kind: 'image', at: 1_699_999_000_000, preview: '', cut: false },
+  ] as const
+
+  it('lists the history and answers the request', async () => {
+    const { rig, phone } = await unlocked()
+    rig.clipboard.historyList = { state: 'available', items: [...items] }
+    await phone.sendMessage({ t: 'clip.history', re: 'h' })
+    expect(await phone.next()).toEqual({
+      t: 'clip.list',
+      re: 'h',
+      state: 'available',
+      items: [...items],
+    })
+  })
+
+  it.each(['off', 'unsupported'] as const)('says when history is %s', async (state) => {
+    const { rig, phone } = await unlocked()
+    rig.clipboard.historyList = { state, items: [] }
+    await phone.sendMessage({ t: 'clip.history', re: 'h' })
+    expect(await phone.next()).toEqual({ t: 'clip.list', re: 'h', state, items: [] })
+  })
+
+  it('sends the whole text of one item', async () => {
+    const { rig, phone } = await unlocked()
+    rig.clipboard.historyTexts.set(GUID, { status: 'ok', text: 'a\r\nb 🎉' })
+    await phone.sendMessage({ t: 'clip.item', re: 'i', id: GUID })
+    expect(await phone.next()).toEqual({ t: 'clip.text', re: 'i', text: 'a\r\nb 🎉' })
+  })
+
+  it.each([
+    ['gone', { status: 'gone' }, 'gone'],
+    ['not text', { status: 'not_text' }, 'not_text'],
+    ['too large for the laptop script', { status: 'large' }, 'too_large'],
+    ['larger than 64 KiB', { status: 'ok', text: 'x'.repeat(64 * 1024 + 1) }, 'too_large'],
+    [
+      'larger than a frame once escaped',
+      { status: 'ok', text: '\u0001'.repeat(60 * 1024) },
+      'too_large',
+    ],
+  ] as const)('answers an error for an item that is %s', async (_name, found, code) => {
+    const { rig, phone } = await unlocked()
+    rig.clipboard.historyTexts.set(GUID, found)
+    await phone.sendMessage({ t: 'clip.item', re: 'i', id: GUID })
+    expect(await phone.next()).toMatchObject({ t: 'error', code, re: 'i' })
+  })
+
+  it('answers gone for an id that was never there', async () => {
+    const { phone } = await unlocked()
+    await phone.sendMessage({ t: 'clip.item', re: 'i', id: GONE })
+    expect(await phone.next()).toMatchObject({ t: 'error', code: 'gone', re: 'i' })
+  })
+
+  it('answers an error and never logs the history when the laptop fails', async () => {
+    const { rig, phone } = await unlocked()
+    rig.clipboard.historyList = { state: 'available', items: [...items] }
+    rig.clipboard.failure = Object.assign(new Error('first'), { code: 'EBUSY' })
+    await phone.sendMessage({ t: 'clip.history', re: 'a' })
+    expect(await phone.next()).toMatchObject({ t: 'error', code: 'clipboard', re: 'a' })
+    await phone.sendMessage({ t: 'clip.item', re: 'b', id: GUID })
+    expect(await phone.next()).toMatchObject({ t: 'error', code: 'clipboard', re: 'b' })
+    expect(rig.lines.join('\n')).not.toMatch(/first/)
+    expect(rig.lines).toEqual(expect.arrayContaining(['clip.failed code=EBUSY']))
+  })
+
+  it('logs nothing about a successful read, not even a count', async () => {
+    const { rig, phone } = await unlocked()
+    rig.clipboard.historyList = { state: 'available', items: [...items] }
+    rig.clipboard.historyTexts.set(GUID, { status: 'ok', text: 'secret words' })
+    const before = rig.lines.length
+    await phone.sendMessage({ t: 'clip.history', re: 'a' })
+    await phone.next()
+    await phone.sendMessage({ t: 'clip.item', re: 'b', id: GUID })
+    await phone.next()
+    expect(rig.lines.slice(before)).toEqual([])
+  })
+
+  it.each([
+    ['list', { t: 'clip.history', re: 'g' }],
+    ['item', { t: 'clip.item', re: 'g', id: GUID }],
+  ] as const)('never sends a %s that was read before the window ended', async (_name, request) => {
+    const { rig, phone } = await unlocked()
+    rig.clipboard.historyList = { state: 'available', items: [...items] }
+    rig.clipboard.historyTexts.set(GUID, { status: 'ok', text: 'secret words' })
+    let release: () => void = () => undefined
+    rig.clipboard.gate = new Promise<void>((resolve) => (release = resolve))
+    await phone.sendMessage(request)
+    await vi.waitFor(() => expect(rig.clipboard.historyReads).toBe(1))
+    rig.timers.advance(15 * MIN)
+    expect(await phone.next()).toMatchObject({ t: 'state', unlocked: false })
+    release()
+    await phone.sendMessage({ t: 'clip.history', re: 'after' })
+    expect(await phone.next()).toMatchObject({ t: 'error', code: 'locked', re: 'after' })
+    expect(rig.clipboard.historyReads).toBe(1)
   })
 })
 

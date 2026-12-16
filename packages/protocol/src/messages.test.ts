@@ -2,7 +2,14 @@ import { describe, expect, it } from 'vitest'
 import { concat, fromUtf8, randomId, toBase64Url, utf8 } from './bytes.ts'
 import { ProtocolError } from './errors.ts'
 import { assertion } from './fixtures.ts'
-import { CHUNK_SIZE, MAX_FILE_SIZE, MAX_PLAINTEXT, MAX_TEXT } from './limits.ts'
+import {
+  CHUNK_SIZE,
+  MAX_FILE_SIZE,
+  MAX_HISTORY,
+  MAX_PLAINTEXT,
+  MAX_PREVIEW,
+  MAX_TEXT,
+} from './limits.ts'
 import {
   AgentMessage,
   type AgentMessage as AgentMessageType,
@@ -15,12 +22,23 @@ import {
 
 const id = randomId()
 const sha = toBase64Url(new Uint8Array(32).fill(3))
+const guid = '{0A1B2C3D-4E5F-6789-ABCD-EF0123456789}'
+const textItem = {
+  id: guid,
+  kind: 'text',
+  at: 1_700_000_000_000,
+  preview: 'héllo',
+  cut: false,
+} as const
+const imageItem = { id: guid, kind: 'image', at: 0, preview: '', cut: false } as const
 
 const phoneSamples: PhoneMessageType[] = [
   { t: 'unlock', assertion },
   { t: 'lock' },
   { t: 'clip.set', re: 'r1', text: 'héllo', secret: false },
   { t: 'clip.get', re: 'r2' },
+  { t: 'clip.history', re: 'r2' },
+  { t: 'clip.item', re: 'r2', id: guid },
   { t: 'term.open', re: 'r3', shell: 'zsh', cols: 80, rows: 24 },
   { t: 'term.open', re: 'r3', shell: 'powershell', cols: 80, rows: 24 },
   { t: 'term.attach', re: 'r4', id, cols: 120, rows: 40 },
@@ -43,6 +61,11 @@ const agentSamples: AgentMessageType[] = [
   { t: 'error', code: 'denied', message: 'locked', re: 'r1' },
   { t: 'clip.value', text: 'abc', secret: true },
   { t: 'clip.value', text: 'abc', secret: false, re: 'r2' },
+  { t: 'clip.list', re: 'r2', state: 'available', items: [textItem, imageItem] },
+  { t: 'clip.list', re: 'r2', state: 'available', items: [] },
+  { t: 'clip.list', re: 'r2', state: 'off', items: [] },
+  { t: 'clip.list', re: 'r2', state: 'unsupported', items: [] },
+  { t: 'clip.text', re: 'r2', text: 'a\r\nb 🎉' },
   { t: 'term.opened', re: 'r3', id },
   { t: 'term.output', id, data: '\u001b[0mhello' },
   { t: 'term.exit', id },
@@ -159,6 +182,12 @@ describe('strictness', () => {
       { t: 'clip.set', re: 'r', text: 'x' },
       { t: 'clip.set', re: 'r', text: 'x', secret: 'no' },
       { t: 'clip.get' },
+      { t: 'clip.history' },
+      { t: 'clip.history', re: 'r', extra: 1 },
+      { t: 'clip.item', re: 'r' },
+      { t: 'clip.item', re: 'r', id },
+      { t: 'clip.item', re: 'r', id: guid.slice(1, -1) },
+      { t: 'clip.item', re: 'r', id: `${guid}'; calc` },
       { t: 'term.open', re: 'r', shell: 'bash', cols: 80, rows: 24 },
       { t: 'term.open', re: 'r', shell: 'zsh', cols: '80', rows: 24 },
       { t: 'term.open', re: 'r', shell: 'zsh', cols: 80.5, rows: 24 },
@@ -192,6 +221,20 @@ describe('strictness', () => {
       { t: 'state', unlocked: false, host: 'h', terms: [{ id, shell: 'zsh', x: 1 }] },
       { t: 'state', unlocked: 'yes', host: 'h', terms: [] },
       { t: 'state', unlocked: false, terms: [] },
+      { t: 'clip.list', state: 'off', items: [] },
+      { t: 'clip.list', re: 'r', state: 'on', items: [] },
+      { t: 'clip.list', re: 'r', state: 'available' },
+      { t: 'clip.list', re: 'r', state: 'off', items: [textItem] },
+      { t: 'clip.list', re: 'r', state: 'unsupported', items: [textItem] },
+      { t: 'clip.list', re: 'r', state: 'available', items: [{ ...textItem, kind: 'file' }] },
+      { t: 'clip.list', re: 'r', state: 'available', items: [{ ...textItem, id: 'x' }] },
+      { t: 'clip.list', re: 'r', state: 'available', items: [{ ...textItem, at: -1 }] },
+      { t: 'clip.list', re: 'r', state: 'available', items: [{ ...textItem, at: 1.5 }] },
+      { t: 'clip.list', re: 'r', state: 'available', items: [{ ...textItem, extra: 1 }] },
+      { t: 'clip.list', re: 'r', state: 'available', items: [{ ...imageItem, preview: 'x' }] },
+      { t: 'clip.list', re: 'r', state: 'available', items: [{ ...imageItem, cut: true }] },
+      { t: 'clip.text', text: 'x' },
+      { t: 'clip.text', re: 'r' },
       { t: 'ok' },
       { t: 'error', code: 'x' },
       { t: 'error', message: 'x' },
@@ -284,6 +327,29 @@ describe('size limits', () => {
     expect(() => decodeMessage(make(MAX_TEXT + 1), 'agent')).toThrow(ProtocolError)
   })
 
+  it('limits a preview to 200 characters and a list to 25 items', () => {
+    const list = (items: unknown[]) => json({ t: 'clip.list', re: 'r', state: 'available', items })
+    const withPreview = (n: number) => ({ ...textItem, preview: 'a'.repeat(n), cut: true })
+    expect(decodeMessage(list([withPreview(MAX_PREVIEW)]), 'agent')).toMatchObject({
+      t: 'clip.list',
+    })
+    expect(() => decodeMessage(list([withPreview(MAX_PREVIEW + 1)]), 'agent')).toThrow(
+      ProtocolError,
+    )
+    expect(decodeMessage(list(Array(MAX_HISTORY).fill(textItem)), 'agent')).toMatchObject({
+      t: 'clip.list',
+    })
+    expect(() => decodeMessage(list(Array(MAX_HISTORY + 1).fill(textItem)), 'agent')).toThrow(
+      ProtocolError,
+    )
+  })
+
+  it('allows clip.text of exactly 64 KiB and rejects one byte more', () => {
+    const make = (n: number) => json({ t: 'clip.text', re: 'r', text: 'a'.repeat(n) })
+    expect(decodeMessage(make(MAX_TEXT), 'agent')).toMatchObject({ t: 'clip.text' })
+    expect(() => decodeMessage(make(MAX_TEXT + 1), 'agent')).toThrow(ProtocolError)
+  })
+
   it('limits cols to 2..500 and rows to 1..300', () => {
     const open = (cols: number, rows: number) =>
       json({ t: 'term.open', re: 'r', shell: 'zsh', cols, rows })
@@ -370,6 +436,21 @@ describe('encodeMessage', () => {
   it('accepts a full 256 KiB chunk', () => {
     const full: FileChunk = { t: 'file.chunk', id, offset: 0, data: new Uint8Array(CHUNK_SIZE) }
     expect(encodeMessage(full)).toHaveLength(1 + 16 + 8 + CHUNK_SIZE)
+  })
+
+  it('always fits a full history list in one frame, even with every preview escaped', () => {
+    const full = {
+      t: 'clip.list',
+      re: 'a'.repeat(64),
+      state: 'available',
+      items: Array.from({ length: MAX_HISTORY }, () => ({
+        ...textItem,
+        at: Number.MAX_SAFE_INTEGER,
+        preview: '\u0001'.repeat(MAX_PREVIEW),
+        cut: true,
+      })),
+    } as const
+    expect(encodeMessage(full).length).toBeLessThan(MAX_PLAINTEXT / 4)
   })
 
   it('refuses a message whose encoding cannot fit in one frame', () => {

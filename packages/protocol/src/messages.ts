@@ -1,8 +1,15 @@
 import { z } from 'zod'
 import { concat, fromBase64Url, fromUtf8, toBase64Url, utf8 } from './bytes.ts'
 import { ProtocolError } from './errors.ts'
-import { CHUNK_SIZE, MAX_FILE_SIZE, MAX_PLAINTEXT, MAX_TEXT } from './limits.ts'
-import { b64uSchema, idSchema, parseOrThrow, tokenSchema } from './schemas.ts'
+import {
+  CHUNK_SIZE,
+  MAX_FILE_SIZE,
+  MAX_HISTORY,
+  MAX_PLAINTEXT,
+  MAX_PREVIEW,
+  MAX_TEXT,
+} from './limits.ts'
+import { b64uSchema, historyIdSchema, idSchema, parseOrThrow, tokenSchema } from './schemas.ts'
 import { assertionSchema } from './webauthn.ts'
 
 const re = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/)
@@ -10,6 +17,15 @@ const shell = z.enum(['zsh', 'powershell'])
 const cols = z.number().int().min(2).max(500)
 const rows = z.number().int().min(1).max(300)
 const limitedText = z.string().refine((text) => utf8(text).length <= MAX_TEXT)
+const historyItem = z
+  .strictObject({
+    id: historyIdSchema,
+    kind: z.enum(['text', 'image', 'other']),
+    at: z.number().int().min(0),
+    preview: z.string().max(MAX_PREVIEW),
+    cut: z.boolean(),
+  })
+  .refine((item) => item.kind === 'text' || (item.preview === '' && !item.cut))
 const fileSize = z.number().int().min(0).max(MAX_FILE_SIZE)
 
 const phoneOnly = [
@@ -17,6 +33,8 @@ const phoneOnly = [
   z.strictObject({ t: z.literal('lock') }),
   z.strictObject({ t: z.literal('clip.set'), re, text: limitedText, secret: z.boolean() }),
   z.strictObject({ t: z.literal('clip.get'), re }),
+  z.strictObject({ t: z.literal('clip.history'), re }),
+  z.strictObject({ t: z.literal('clip.item'), re, id: historyIdSchema }),
   z.strictObject({ t: z.literal('term.open'), re, shell, cols, rows }),
   z.strictObject({ t: z.literal('term.attach'), re, id: idSchema, cols, rows }),
   z.strictObject({ t: z.literal('term.input'), id: idSchema, data: limitedText }),
@@ -53,6 +71,15 @@ const agentOnly = [
     secret: z.boolean(),
     re: re.optional(),
   }),
+  z
+    .strictObject({
+      t: z.literal('clip.list'),
+      re,
+      state: z.enum(['available', 'off', 'unsupported']),
+      items: z.array(historyItem).max(MAX_HISTORY),
+    })
+    .refine((list) => list.state === 'available' || list.items.length === 0),
+  z.strictObject({ t: z.literal('clip.text'), re, text: limitedText }),
   z.strictObject({ t: z.literal('term.opened'), re, id: idSchema }),
   z.strictObject({ t: z.literal('term.output'), id: idSchema, data: z.string() }),
   z.strictObject({ t: z.literal('term.exit'), id: idSchema }),

@@ -10,7 +10,7 @@ function setup() {
   const conn = new FakeConnection()
   const scheduler = new FakeScheduler()
   const clipboard = { writeText: vi.fn(async () => {}) }
-  render(<ClipboardTab conn={conn} clipboard={clipboard} schedule={scheduler.schedule} />)
+  render(<ClipboardTab conn={conn} clipboard={clipboard} schedule={scheduler.schedule} visible />)
   return { conn, scheduler, clipboard, user: userEvent.setup() }
 }
 
@@ -219,10 +219,30 @@ describe('receiving', () => {
         conn={conn}
         clipboard={{ writeText: async () => {} }}
         schedule={scheduler.schedule}
+        visible
       />,
     )
     act(() => conn.emit({ t: 'clip.value', text: 'x', secret: true }))
     view.unmount()
     expect(scheduler.pending).toEqual([])
+  })
+})
+
+describe('history', () => {
+  it('offers Show history under Get from laptop and asks nothing until it is tapped', () => {
+    const { conn } = setup()
+    const buttons = screen.getAllByRole('button').map((button) => button.textContent)
+    expect(buttons.indexOf('Show history')).toBe(buttons.indexOf('Get from laptop') + 1)
+    expect(conn.waiting).toEqual([])
+  })
+
+  it('shows the history that was asked for', async () => {
+    const { conn, user } = setup()
+    await user.click(screen.getByRole('button', { name: 'Show history' }))
+    expect(conn.last.message).toEqual({ t: 'clip.history', re: 'r1' })
+    await act(async () =>
+      conn.last.resolve({ t: 'clip.list', re: 'r1', state: 'available', items: [] }),
+    )
+    expect(screen.getByText('The history is empty.')).toBeInTheDocument()
   })
 })
