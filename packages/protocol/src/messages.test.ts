@@ -20,6 +20,7 @@ import {
   PhoneMessage,
   type PhoneMessage as PhoneMessageType,
   SYSTEM_HINT,
+  TERM_TEXT_HINT,
 } from './messages.ts'
 
 const id = randomId()
@@ -53,6 +54,9 @@ const phoneSamples: PhoneMessageType[] = [
   { t: 'power', re: 'r5', action: 'sleep' },
   { t: 'power', re: 'r5', action: 'hibernate' },
   { t: 'power', re: 'r5', action: 'lock' },
+  { t: 'term.read', re: 'r7', id },
+  { t: 'term.line', re: 'r7', id, row: 0 },
+  { t: 'term.line', re: 'r7', id, row: 299 },
   { t: 'sys.get', re: 'r6' },
 ]
 
@@ -72,6 +76,8 @@ const agentSamples: AgentMessageType[] = [
   { t: 'term.opened', re: 'r3', id },
   { t: 'term.output', id, data: '\u001b[0mhello' },
   { t: 'term.exit', id },
+  { t: 'term.text', re: 'r7', text: 'a\n\nb 🎉' },
+  { t: 'term.text', re: 'r7', text: '' },
   {
     t: 'sys.info',
     re: 'r6',
@@ -95,6 +101,32 @@ const chunk: FileChunk = { t: 'file.chunk', id, offset: 262144, data: new Uint8A
 function json(value: unknown): Uint8Array {
   return concat(new Uint8Array([0]), utf8(JSON.stringify(value)))
 }
+
+describe('terminal text hint', () => {
+  it('is an ok message that an earlier phone already accepts and drops', () => {
+    expect(TERM_TEXT_HINT).toEqual({ t: 'ok', re: 'cp-term-text' })
+    expect(Object.keys(TERM_TEXT_HINT)).toEqual(['t', 're'])
+    expect(decodeMessage(encodeMessage(TERM_TEXT_HINT), 'agent')).toEqual(TERM_TEXT_HINT)
+    expect(TERM_TEXT_HINT.re).not.toBe(SYSTEM_HINT.re)
+    const old = z.strictObject({
+      t: z.literal('ok'),
+      re: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/),
+    })
+    expect(old.safeParse(TERM_TEXT_HINT).success).toBe(true)
+  })
+
+  it('is not a phone message, so only the agent sends it', () => {
+    expect(() => decodeMessage(encodeMessage(TERM_TEXT_HINT), 'phone')).toThrow(ProtocolError)
+  })
+
+  it('leaves the earlier messages as they were', () => {
+    const state = { t: 'state', unlocked: false, host: 'h', terms: [] }
+    expect(AgentMessage.parse(state)).toEqual(state)
+    expect(() =>
+      PhoneMessage.parse({ t: 'term.attach', re: 'r', id, cols: 80, rows: 24, x: 1 }),
+    ).toThrow()
+  })
+})
 
 describe('system hint', () => {
   it('is an ok message that a phone without system support already accepts', () => {
@@ -247,6 +279,15 @@ describe('strictness', () => {
       { t: 'power', re: 'r', action: 'reboot' },
       { t: 'sys.get' },
       { t: 'sys.get', re: 'r', extra: 1 },
+      { t: 'term.read', id },
+      { t: 'term.read', re: 'r' },
+      { t: 'term.read', re: 'r', id, extra: 1 },
+      { t: 'term.line', re: 'r', id },
+      { t: 'term.line', re: 'r', id, row: -1 },
+      { t: 'term.line', re: 'r', id, row: 300 },
+      { t: 'term.line', re: 'r', id, row: 1.5 },
+      { t: 'term.line', re: 'r', id, row: '1' },
+      { t: 'term.line', re: 'r', id: 'short', row: 1 },
       { t: 'power', re: 'r', action: 'SHUTDOWN' },
       { t: 'power', re: 'r' },
       { t: 'clip.get', re: '' },
@@ -294,6 +335,9 @@ describe('strictness', () => {
       { t: 'term.opened', re: 'r' },
       { t: 'term.output', id },
       { t: 'term.exit' },
+      { t: 'term.text', text: 'x' },
+      { t: 'term.text', re: 'r' },
+      { t: 'term.text', re: 'r', text: 'x', extra: 1 },
     ]
     for (const m of bad) {
       expect(() => decodeMessage(json(m), 'agent')).toThrow(ProtocolError)
@@ -399,6 +443,12 @@ describe('size limits', () => {
   it('allows clip.text of exactly 64 KiB and rejects one byte more', () => {
     const make = (n: number) => json({ t: 'clip.text', re: 'r', text: 'a'.repeat(n) })
     expect(decodeMessage(make(MAX_TEXT), 'agent')).toMatchObject({ t: 'clip.text' })
+    expect(() => decodeMessage(make(MAX_TEXT + 1), 'agent')).toThrow(ProtocolError)
+  })
+
+  it('allows term.text of exactly 64 KiB and rejects one byte more', () => {
+    const make = (n: number) => json({ t: 'term.text', re: 'r', text: 'a'.repeat(n) })
+    expect(decodeMessage(make(MAX_TEXT), 'agent')).toMatchObject({ t: 'term.text' })
     expect(() => decodeMessage(make(MAX_TEXT + 1), 'agent')).toThrow(ProtocolError)
   })
 

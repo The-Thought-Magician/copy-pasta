@@ -19,6 +19,8 @@ Everything between them is encrypted end to end, so the server in the middle can
 - **Files:** up to 100 MB each, both ways. A transfer carries on after a dropped connection.
 - **Terminals:** WSL (`zsh`) and PowerShell on Windows, your login shell (`zsh` or `bash`) on Linux and macOS.
   They keep running on the laptop when the phone disconnects.
+  The Text button shows the last 500 lines as plain text you can select, with long lines whole, and Copy all copies them.
+  In Select mode a tap on a line copies the whole line, even when it runs past the screen.
 - **Claude Code:** runs in those terminals like any other program.
 - **Power:** shut down, restart, sleep, hibernate and lock, each confirmed first. It cannot turn the laptop on.
   The phone shows only what the laptop can do: macOS has no hibernate.

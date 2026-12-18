@@ -4,6 +4,7 @@ import {
   randomId,
   SYSTEM_HINT,
   type SystemInfo,
+  TERM_TEXT_HINT,
   unlockChallenge,
 } from '@copy-pasta/protocol'
 import { describe, expect, it, vi } from 'vitest'
@@ -535,6 +536,15 @@ describe('system information', () => {
     expect(w.conn.getSnapshot().system).toBeUndefined()
   })
 
+  it('learns the system as before when the terminal text hint comes first', async () => {
+    const w = await connected()
+    answerSystem(w.agent, (re) => ({ t: 'sys.info', ...linux, re }))
+    await w.agent.last.send(TERM_TEXT_HINT)
+    await w.agent.last.send(SYSTEM_HINT)
+    await until(() => w.conn.getSnapshot().system !== undefined)
+    expect(w.conn.getSnapshot().termText).toBe(true)
+  })
+
   it('forgets it on a new connection', async () => {
     const w = await connected()
     answerSystem(w.agent, (re) => ({ t: 'sys.info', ...linux, re }))
@@ -544,6 +554,32 @@ describe('system information', () => {
     await fireRetry(w)
     await until(() => w.agent.opened.length === 2)
     expect(w.conn.getSnapshot().system).toBeUndefined()
+  })
+})
+
+describe('the hint for terminal text', () => {
+  it('is off until the laptop sends the hint, and then stays on', async () => {
+    const w = await connected()
+    expect(w.conn.getSnapshot().termText).toBe(false)
+    await w.agent.last.send({ t: 'ok', re: 'unknown' })
+    await w.agent.last.send(SYSTEM_HINT)
+    expect(w.conn.getSnapshot().termText).toBe(false)
+    await w.agent.last.send(TERM_TEXT_HINT)
+    await until(() => w.conn.getSnapshot().termText)
+    const seen = w.conn.getSnapshot()
+    await w.agent.last.send(TERM_TEXT_HINT)
+    await w.agent.last.send({ t: 'ok', re: 'later' })
+    expect(w.conn.getSnapshot()).toBe(seen)
+  })
+
+  it('is forgotten on a new connection', async () => {
+    const w = await connected()
+    await w.agent.last.send(TERM_TEXT_HINT)
+    await until(() => w.conn.getSnapshot().termText)
+    w.agent.last.closeWith(1006)
+    await fireRetry(w)
+    await until(() => w.agent.opened.length === 2)
+    expect(w.conn.getSnapshot().termText).toBe(false)
   })
 })
 

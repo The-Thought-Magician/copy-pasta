@@ -18,6 +18,8 @@ export class FakeTerminal implements TerminalHandle {
   selected = ''
   screenText = ''
   cleared = 0
+  rowTexts: string[] = []
+  tapListeners = new Set<(row: number) => void>()
 
   markScrolled(): void {
     this.scrolled = true
@@ -80,6 +82,21 @@ export class FakeTerminal implements TerminalHandle {
 
   screen(): string {
     return this.screenText
+  }
+
+  row(row: number): string {
+    return this.rowTexts[row] ?? ''
+  }
+
+  onTap(listener: (row: number) => void): () => void {
+    this.tapListeners.add(listener)
+    return () => {
+      this.tapListeners.delete(listener)
+    }
+  }
+
+  tap(row: number): void {
+    for (const listener of [...this.tapListeners]) listener(row)
   }
 
   clearSelection(): void {

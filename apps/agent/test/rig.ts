@@ -12,6 +12,7 @@ import {
   randomBytes,
   type SystemInfo,
   startPhone,
+  TERM_TEXT_HINT,
   type ToAgent,
   type ToConn,
   toBase64Url,
@@ -146,7 +147,12 @@ export async function makeRig(
     throw new Error('nothing was published')
   }
 
-  const core: RigCore = { agent, agentKey: identity.publicKey, nextPublished }
+  const core: RigCore = {
+    agent,
+    agentKey: identity.publicKey,
+    nextPublished,
+    os: options.system?.os ?? 'wsl',
+  }
 
   return {
     dir,
@@ -187,6 +193,7 @@ export async function makeRig(
 export type RigCore = {
   agent: Agent
   agentKey: Uint8Array
+  os: SystemInfo['os']
   nextPublished(conn: string, after: number): Promise<ToConn>
 }
 
@@ -242,10 +249,22 @@ export class Phone {
     return message
   }
 
-  async next(): Promise<AgentMessage | FileChunk> {
+  // The hint for terminal text follows every unlocked state. It is skipped here, so the tests of other things need not
+  // expect it; `nextAny` returns it.
+  hints = 0
+
+  async nextAny(): Promise<AgentMessage | FileChunk> {
     const raw = await this.nextRaw()
     if (raw.event !== 'data' || !this.channel) throw new Error(`unexpected ${raw.event}`)
     return decodeMessage(await this.channel.open(raw.data), 'agent')
+  }
+
+  async next(): Promise<AgentMessage | FileChunk> {
+    for (;;) {
+      const message = await this.nextAny()
+      if (message.t === 'ok' && message.re === TERM_TEXT_HINT.re) this.hints += 1
+      else return message
+    }
   }
 
   async nextOfKind<T extends AgentMessage['t']>(t: T): Promise<Extract<AgentMessage, { t: T }>> {
@@ -287,6 +306,8 @@ export class Phone {
     await this.handshake()
     const state = await this.unlock({ counter: 1 })
     if (state.t !== 'state' || !state.unlocked) throw new Error('not unlocked')
+    // On WSL the terminal text hint is the only message after the state. Elsewhere the system hint comes first.
+    if (this.rig.os === 'wsl' && (await this.nextAny()).t !== 'ok') throw new Error('no hint')
   }
 }
 

@@ -6,19 +6,13 @@ import {
   toHex,
 } from '@copy-pasta/protocol'
 import type { Clipboard } from './clipboard.ts'
+import { fitsMessage } from './fits.ts'
 import type { Inbox } from './inbox.ts'
 import { errorCode, type Logger } from './log.ts'
 import type { openSource } from './outbox.ts'
 import { createPairing, type PairIo, type PairJob } from './pairing.ts'
 import type { Power } from './power.ts'
-import {
-  createSession,
-  fitsMessage,
-  type Live,
-  type Session,
-  type SessionCtx,
-  type Target,
-} from './session.ts'
+import { createSession, type Live, type Session, type SessionCtx, type Target } from './session.ts'
 import type { DeviceStore } from './store.ts'
 import { WSL_SYSTEM } from './system.ts'
 import type { Terminals } from './terminals.ts'

@@ -10,20 +10,20 @@ import {
   type FileChunk,
   fromBase64Url,
   type Identity,
-  MAX_PLAINTEXT,
-  MAX_TEXT,
   type PhoneMessage,
   ProtocolError,
   parseHello,
   SYSTEM_HINT,
   type SystemInfo,
   signToken,
+  TERM_TEXT_HINT,
   type ToConn,
   toBase64Url,
   toHex,
   unlockChallenge,
 } from '@copy-pasta/protocol'
 import type { Clipboard, HistoryText } from './clipboard.ts'
+import { fitsMessage } from './fits.ts'
 import type { Inbox } from './inbox.ts'
 import { errorCode, type Logger } from './log.ts'
 import type { openSource } from './outbox.ts'
@@ -41,12 +41,6 @@ export const HANDSHAKE_MS = 15_000
 const MAX_QUEUED_FRAMES = 256
 const MAX_QUEUED_BYTES = 5 * 1024 * 1024
 const MAX_UNLOCK_FAILURES = 5
-export function fitsMessage(text: string): boolean {
-  return (
-    Buffer.byteLength(text) <= MAX_TEXT &&
-    Buffer.byteLength(JSON.stringify(text)) <= MAX_PLAINTEXT - 256
-  )
-}
 
 const GUARDED = new Set([
   'term.output',
@@ -54,6 +48,7 @@ const GUARDED = new Set([
   'clip.value',
   'clip.list',
   'clip.text',
+  'term.text',
   'file.offer',
   'file.chunk',
 ])
@@ -235,6 +230,7 @@ export function createSession(ctx: SessionCtx, conn: Uint8Array, target: Target)
         token,
       })
       if (ctx.system.os !== 'wsl') await post(SYSTEM_HINT)
+      await post(TERM_TEXT_HINT)
     }
 
     async function unlock(message: Extract<PhoneMessage, { t: 'unlock' }>): Promise<void> {
@@ -365,6 +361,8 @@ export function createSession(ctx: SessionCtx, conn: Uint8Array, target: Target)
         case 'term.resize':
         case 'term.detach':
         case 'term.kill':
+        case 'term.read':
+        case 'term.line':
           return control.handle(message)
         case 'file.offer':
         case 'file.ack':

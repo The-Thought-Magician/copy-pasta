@@ -62,6 +62,7 @@ export {
   encodeMessage,
   PhoneMessage,
   SYSTEM_HINT,
+  TERM_TEXT_HINT,
 } from './messages.ts'
 export type {
   AgentPairing,

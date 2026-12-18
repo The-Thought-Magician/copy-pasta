@@ -7,6 +7,7 @@ import {
   SYSTEM_HINT,
   type SystemInfo,
   sha256,
+  TERM_TEXT_HINT,
   toBase64Url,
   verifyToken,
 } from '@copy-pasta/protocol'
@@ -53,6 +54,8 @@ describe('locked session', () => {
     { t: 'term.resize', id: ID, cols: 80, rows: 24 },
     { t: 'term.detach', id: ID },
     { t: 'term.kill', id: ID },
+    { t: 'term.read', re: 'r6', id: ID },
+    { t: 'term.line', re: 'r7', id: ID, row: 3 },
     { t: 'power', re: 'r5', action: 'shutdown' },
     { t: 'file.offer', id: ID, name: 'a.txt', size: 1, sha256: toBase64Url(new Uint8Array(32)) },
     { t: 'file.ack', id: ID, offset: 0 },
@@ -514,6 +517,57 @@ describe('terminals', () => {
     expect(await phone.next()).toMatchObject({ t: 'error', code: 'internal' })
     expect(rig.lines).toContain('session.handler_failed code=EFAULT')
     expect(closed(rig, phone)).toBe(false)
+  })
+})
+
+describe('terminal text', () => {
+  it('answers term.read with the text of the terminal', async () => {
+    const { rig, phone } = await unlocked()
+    rig.terminals.text = 'line one\nline two'
+    await phone.sendMessage({ t: 'term.read', re: 'x', id: ID })
+    expect(await phone.next()).toEqual({ t: 'term.text', re: 'x', text: 'line one\nline two' })
+    expect(rig.terminals.calls).toEqual([`read ${ID}`])
+  })
+
+  it('answers term.line with the line that covers the row', async () => {
+    const { rig, phone } = await unlocked()
+    await phone.sendMessage({ t: 'term.line', re: 'y', id: ID, row: 5 })
+    expect(await phone.next()).toEqual({ t: 'term.text', re: 'y', text: 'a whole line' })
+    expect(rig.terminals.calls).toEqual([`line ${ID} 5`])
+  })
+
+  it('answers a failure with its code and the request id, and logs no text', async () => {
+    const { rig, phone } = await unlocked()
+    rig.terminals.failure = new TermError('unsupported', 'select the text instead')
+    await phone.sendMessage({ t: 'term.line', re: 'z', id: ID, row: 5 })
+    expect(await phone.next()).toMatchObject({ t: 'error', code: 'unsupported', re: 'z' })
+    expect(rig.lines.join('\n')).not.toContain('a whole line')
+  })
+
+  it('counts a read as use of the phone, so it keeps the unlock alive', async () => {
+    const { rig, phone } = await unlocked()
+    rig.timers.advance(14 * MIN)
+    await phone.sendMessage({ t: 'term.read', re: 'x', id: ID })
+    await phone.next()
+    rig.timers.advance(14 * MIN)
+    await phone.sendMessage({ t: 'term.read', re: 'x2', id: ID })
+    expect(await phone.next()).toMatchObject({ t: 'term.text', re: 'x2' })
+  })
+
+  it('never sends text that was read before the window ended', async () => {
+    const { rig, phone } = await unlocked()
+    let release: () => void = () => undefined
+    rig.terminals.gate = new Promise<void>((resolve) => (release = resolve))
+    await phone.sendMessage({ t: 'term.read', re: 'r', id: ID })
+    await vi.waitFor(() => expect(rig.terminals.calls).toContain(`read ${ID}`))
+    rig.timers.advance(15 * MIN)
+    expect(await phone.next()).toMatchObject({ t: 'state', unlocked: false })
+    const before = rig.published.length
+    release()
+    for (let i = 0; i < 10; i++) await new Promise((resolve) => setImmediate(resolve))
+    expect(rig.published.slice(before)).toEqual([])
+    await phone.sendMessage({ t: 'term.line', re: 'after', id: ID, row: 0 })
+    expect(await phone.next()).toMatchObject({ t: 'error', code: 'locked', re: 'after' })
   })
 })
 
@@ -1034,6 +1088,43 @@ async function answerTo(phone: Phone, re: string) {
   }
   throw new Error('no answer')
 }
+
+describe('the hint for terminal text', () => {
+  it('follows the unlocked state on WSL, and again after every state', async () => {
+    const rig = await makeRig()
+    const phone = await rig.addDevice()
+    await phone.handshake()
+    expect(await phone.unlock({ counter: 1 })).toMatchObject({ t: 'state', unlocked: true })
+    expect(await phone.nextAny()).toEqual(TERM_TEXT_HINT)
+    rig.agent.terminalsChanged()
+    expect(await phone.nextAny()).toMatchObject({ t: 'state', unlocked: true })
+    expect(await phone.nextAny()).toEqual(TERM_TEXT_HINT)
+  })
+
+  it('comes after the system hint on Linux and macOS', async () => {
+    for (const system of [LINUX_SYSTEM, MAC_SYSTEM]) {
+      const rig = await makeRig({ system })
+      const phone = await rig.addDevice()
+      await phone.handshake()
+      await phone.unlock({ counter: 1 })
+      expect(await phone.nextAny()).toEqual(SYSTEM_HINT)
+      expect(await phone.nextAny()).toEqual(TERM_TEXT_HINT)
+    }
+  })
+
+  it('is not sent while the phone is locked', async () => {
+    const rig = await makeRig()
+    const phone = await rig.addDevice()
+    expect(await phone.handshake()).toMatchObject({ t: 'state', unlocked: false })
+    rig.agent.terminalsChanged()
+    expect(await phone.nextAny()).toMatchObject({ t: 'state', unlocked: false })
+    expect(JSON.stringify(rig.published)).not.toContain('cp-term-text')
+  })
+
+  it('is an ok that an earlier phone drops, because no request waits for it', () => {
+    expect(TERM_TEXT_HINT).toEqual({ t: 'ok', re: 'cp-term-text' })
+  })
+})
 
 describe('system information', () => {
   it('sends no hint on WSL, so its traffic stays as it was', async () => {

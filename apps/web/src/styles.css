@@ -344,6 +344,40 @@ textarea:not(.xterm-helper-textarea) {
   touch-action: none;
 }
 
+/* A class that sets display would otherwise win over the hidden attribute. */
+.terminal [hidden] {
+  display: none;
+}
+
+.term-text-view {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  gap: 8px;
+  min-height: 0;
+}
+
+.term-text {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 8px;
+  overflow: auto;
+  background: #000000;
+  color: #ffffff;
+  border-radius: 8px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 13px;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.term-text pre {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 /* Over the terminal rather than above it: a line that comes and goes would resize the shell. */
 .term-note {
   position: absolute;

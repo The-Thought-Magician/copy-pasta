@@ -17,6 +17,10 @@ export type TerminalHandle = {
   setSelecting(on: boolean): void
   selection(): string
   screen(): string
+  // The text of one row as drawn, for when the laptop cannot give the whole line.
+  row(row: number): string
+  // A quick tap with no drag in select mode, with the row it landed on.
+  onTap(listener: (row: number) => void): () => void
   clearSelection(): void
   dispose(): void
 }
@@ -56,6 +60,9 @@ export const createXterm: CreateTerminal = (container) => {
   // A finger cannot drag a selection the way a mouse does, so select mode turns a drag into one.
   let selecting = false
   let anchor: Cell | undefined
+  // A finger that stays in the cell it went down on is a tap, not a drag.
+  let dragged = false
+  const tapListeners = new Set<(row: number) => void>()
   const screenBox = () => {
     const screen = term.element?.querySelector('.xterm-screen')
     const box = screen?.getBoundingClientRect()
@@ -78,6 +85,7 @@ export const createXterm: CreateTerminal = (container) => {
       if (selecting) {
         event.preventDefault()
         anchor = touch ? cellOf(touch) : undefined
+        dragged = false
         if (anchor) selectTo(anchor)
         return
       }
@@ -92,6 +100,8 @@ export const createXterm: CreateTerminal = (container) => {
       if (selecting) {
         event.preventDefault()
         const focus = touch ? cellOf(touch) : undefined
+        if (focus && anchor && (focus.col !== anchor.col || focus.row !== anchor.row))
+          dragged = true
         if (focus) selectTo(focus)
         return
       }
@@ -127,6 +137,9 @@ export const createXterm: CreateTerminal = (container) => {
     { passive: false },
   )
   container.addEventListener('touchend', () => {
+    if (selecting && anchor && !dragged) {
+      for (const listener of [...tapListeners]) listener(anchor.row)
+    }
     anchor = undefined
     fingerY = undefined
   })
@@ -170,6 +183,21 @@ export const createXterm: CreateTerminal = (container) => {
         else text += (text.length > 0 ? '\n' : '') + piece
       }
       return text.replace(/\n+$/, '')
+    },
+    row(row) {
+      const buffer = term.buffer.active
+      return (
+        buffer
+          .getLine(buffer.viewportY + row)
+          ?.translateToString(true)
+          .trimEnd() ?? ''
+      )
+    },
+    onTap(listener) {
+      tapListeners.add(listener)
+      return () => {
+        tapListeners.delete(listener)
+      }
     },
     clearSelection: () => term.clearSelection(),
     dispose: () => term.dispose(),

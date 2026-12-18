@@ -23,6 +23,7 @@ const systemInfo = {
 const systemShape = z.strictObject(systemInfo)
 const cols = z.number().int().min(2).max(500)
 const rows = z.number().int().min(1).max(300)
+const screenRow = z.number().int().min(0).max(299)
 const limitedText = z.string().refine((text) => utf8(text).length <= MAX_TEXT)
 const historyItem = z
   .strictObject({
@@ -48,6 +49,8 @@ const phoneOnly = [
   z.strictObject({ t: z.literal('term.resize'), id: idSchema, cols, rows }),
   z.strictObject({ t: z.literal('term.detach'), id: idSchema }),
   z.strictObject({ t: z.literal('term.kill'), id: idSchema }),
+  z.strictObject({ t: z.literal('term.read'), re, id: idSchema }),
+  z.strictObject({ t: z.literal('term.line'), re, id: idSchema, row: screenRow }),
   z.strictObject({ t: z.literal('power'), re, action: powerAction }),
   z.strictObject({ t: z.literal('sys.get'), re }),
 ] as const
@@ -87,6 +90,7 @@ const agentOnly = [
   z.strictObject({ t: z.literal('term.opened'), re, id: idSchema }),
   z.strictObject({ t: z.literal('term.output'), id: idSchema, data: z.string() }),
   z.strictObject({ t: z.literal('term.exit'), id: idSchema }),
+  z.strictObject({ t: z.literal('term.text'), re, text: limitedText }),
   z.strictObject({ t: z.literal('sys.info'), re, ...systemInfo }),
 ] as const
 
@@ -112,6 +116,10 @@ export type SystemInfo = z.infer<typeof systemShape>
 // An `ok` for a request no phone made. A phone that predates `sys.get` drops it, because no request waits for it.
 // A phone that knows it answers with `sys.get`. Only an agent on Linux or macOS sends it.
 export const SYSTEM_HINT = { t: 'ok', re: 'cp-system' } as const satisfies AgentMessage
+
+// The same idea for terminal text: an `ok` for a request no phone made, sent after every unlocked `state` on every system.
+// A phone that predates `term.read` drops it. A phone that knows it may send `term.read` and `term.line`.
+export const TERM_TEXT_HINT = { t: 'ok', re: 'cp-term-text' } as const satisfies AgentMessage
 
 const chunkSchema = z.strictObject({
   t: z.literal('file.chunk'),

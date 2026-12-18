@@ -15,12 +15,15 @@ import {
   lineAppears,
   numbers,
   phoneCheckCode,
+  rowEndingWith,
   screenLines,
   seen,
   shot,
   startPairing,
+  swipeBack,
   swipeBackUntil,
   swipeForward,
+  tapRow,
   tapTerminal,
   terminalLooksRight,
   typeLine,
@@ -106,6 +109,58 @@ export async function scenarioA(chrome: Chrome): Promise<void> {
     step('zsh prints 42 on the phone and on the laptop')
     await terminalLooksRight(page)
     step('the terminal is styled: no helper box, no measuring row, first row on top')
+
+    // A line of 309 characters, longer than the screen is wide, that the shell prints as one line.
+    const long = `long-${'0'.repeat(299)}7-fin`
+    await typeLine(page, "echo long-$(printf '%0300d' 7)-$(echo fin)")
+    await until(
+      'the long line on screen',
+      15_000,
+      async () => (await rowEndingWith(page, '-fin')) >= 0,
+    )
+    await phone.context.grantPermissions(['clipboard-read', 'clipboard-write'])
+    const readClipboard = () => page.evaluate(() => navigator.clipboard.readText())
+
+    await typeLine(page, 'seq 1 60')
+    await lineAppears(page, '60')
+    for (let swipes = 0; (await rowEndingWith(page, '-fin')) < 0; swipes += 1) {
+      assert.ok(swipes < 40, 'swiping back never showed the end of the long line')
+      await swipeBack(phone)
+    }
+    assert.match(
+      await page.locator('.xterm-rows').innerText(),
+      /\[\d+\/\d+\]/,
+      'the screen shows no tmux position marker, so the scroll test proves nothing',
+    )
+
+    await page.getByRole('button', { name: 'Select' }).click()
+    await seen(page, 'Tap a line to copy it, or drag over text to select it, then tap Copy.')
+    // The row before the end holds only zeros: a middle row of the wrapped line, not its first or last.
+    await tapRow(phone, (await rowEndingWith(page, '-fin')) - 1)
+    await seen(page, `Copied ${long.length} characters.`)
+    assert.equal(await readClipboard(), long, 'a tap did not copy the whole line')
+    step('Select mode: a tap on one row of a long line copies the whole line, even scrolled back')
+
+    await page.getByRole('button', { name: 'Text', exact: true }).click()
+    const textBox = page.locator('.term-text')
+    await textBox.waitFor({ timeout: 15_000 })
+    const text = (await textBox.textContent()) ?? ''
+    assert.ok(text.split('\n').includes(long), 'the long line is not whole in the text view')
+    assert.ok(text.split('\n').includes('60'), 'the newest line is missing from the text view')
+    assert.doesNotMatch(text, /\[\d+\/\d+\]/, 'the tmux position marker is in the text view')
+    assert.equal(
+      await page
+        .locator('.term-text')
+        .evaluate((e) => e.scrollHeight - e.clientHeight - e.scrollTop <= 2),
+      true,
+    )
+    await shot(phone, 'terminal-text')
+    await page.getByRole('button', { name: 'Copy all' }).click()
+    await seen(page, `Copied ${text.length} characters.`)
+    assert.equal(await readClipboard(), text, 'Copy all did not copy what is textBox')
+    await page.getByRole('button', { name: 'Back', exact: true }).click()
+    assert.equal(await textBox.count(), 0, 'the text stays after Back')
+    step('Text: the long line is whole, no tmux marker, scrolled to the end; Copy all copies it')
 
     await typeLine(page, 'seq 1 2000')
     await lineAppears(page, '2000')

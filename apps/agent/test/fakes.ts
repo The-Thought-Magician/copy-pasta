@@ -172,6 +172,8 @@ export class FakeTerminals implements Terminals {
   failure: Error | undefined
   gate: Promise<void> | undefined
   nextId = 'AAAAAAAAAAAAAAAAAAAAAA'
+  text = 'one\ntwo'
+  lineText = 'a whole line'
 
   async load(): Promise<void> {
     this.calls.push('load')
@@ -200,6 +202,20 @@ export class FakeTerminals implements Terminals {
     this.attachments.push(attachment)
     this.sinks.push(sink)
     return attachment
+  }
+
+  async read(id: string): Promise<string> {
+    this.calls.push(`read ${id}`)
+    await this.gate
+    if (this.failure) throw this.failure
+    return this.text
+  }
+
+  async line(id: string, row: number): Promise<string> {
+    this.calls.push(`line ${id} ${row}`)
+    await this.gate
+    if (this.failure) throw this.failure
+    return this.lineText
   }
 
   async kill(id: string): Promise<void> {

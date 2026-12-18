@@ -3,7 +3,17 @@ import { type Attachment, TermError, type Terminals, type TermSink } from './ter
 
 export type TermMessage = Extract<
   PhoneMessage,
-  { t: 'term.open' | 'term.attach' | 'term.input' | 'term.resize' | 'term.detach' | 'term.kill' }
+  {
+    t:
+      | 'term.open'
+      | 'term.attach'
+      | 'term.input'
+      | 'term.resize'
+      | 'term.detach'
+      | 'term.kill'
+      | 'term.read'
+      | 'term.line'
+  }
 >
 
 export type TermControl = {
@@ -73,6 +83,14 @@ export function createTermControl({ terminals, allowed, post }: TermControlDeps)
         attached.get(message.id)?.detach()
         attached.delete(message.id)
         return terminals.kill(message.id)
+      case 'term.read':
+        return post({ t: 'term.text', re: message.re, text: await terminals.read(message.id) })
+      case 'term.line':
+        return post({
+          t: 'term.text',
+          re: message.re,
+          text: await terminals.line(message.id, message.row),
+        })
     }
   }
 

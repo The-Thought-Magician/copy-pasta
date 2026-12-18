@@ -591,6 +591,134 @@ describe('kill', () => {
   })
 })
 
+describe('read', () => {
+  it('captures the newest rows joined and answers the newest whole lines', async () => {
+    const { fake, terminals } = setup()
+    const { id } = await terminals.open('zsh', 80, 24, sink().value)
+    fake.results.push(ok('old\nsome  \n\n$ \n\n'))
+    expect(await terminals.read(id)).toBe('old\nsome\n\n$')
+    expect(fake.calls.at(-1)?.args).toEqual(
+      tmux('capture-pane', '-p', '-J', '-t', `=${id}:`, '-S', '-499'),
+    )
+  })
+
+  it('refuses an unknown id without running tmux', async () => {
+    const { fake, terminals } = setup()
+    await expect(terminals.read('; kill-server')).rejects.toMatchObject({ code: 'unknown' })
+    expect(fake.calls).toEqual([])
+  })
+
+  it('fails when tmux refuses', async () => {
+    const { fake, terminals } = setup()
+    const { id } = await terminals.open('zsh', 80, 24, sink().value)
+    fake.results.push({ code: 1, stdout: '', stderr: 'boom' })
+    await expect(terminals.read(id)).rejects.toMatchObject({ code: 'failed' })
+  })
+
+  it('says too_large when the last line alone cannot fit one message', async () => {
+    const { fake, terminals } = setup()
+    const { id } = await terminals.open('zsh', 80, 24, sink().value)
+    fake.results.push(ok(`${'a'.repeat(70_000)}\n`))
+    await expect(terminals.read(id)).rejects.toMatchObject({ code: 'too_large' })
+  })
+})
+
+describe('line', () => {
+  const MARK = 'MARKMARKMARKMARKMARKMA'
+  const mark = `cp-mark-${MARK}`
+  // A 4 column screen of 4 rows with 2 rows of history: "aaaabbbbcc" wraps over rows 0 to 2, "dd" is row 3.
+  const rows = ['hist', 'ory ', 'aaaa', 'bbbb', 'cc  ', 'dd  ']
+  const joined = ['hist', 'ory', 'aaaabbbbcc', 'dd']
+  const reply = (position = '', alternate = '0', height = 4) =>
+    ok(
+      `${position}|${height}|${alternate}\n${mark}\n${joined.join('\n')}\n${mark}\n${rows.join('\n')}\n`,
+    )
+
+  async function ask(row: number, answer = reply()) {
+    const { fake, terminals } = setup({ ids: [ID, MARK] })
+    const { id } = await terminals.open('zsh', 4, 4, sink().value)
+    fake.results.push(answer)
+    return { fake, id, text: terminals.line(id, row) }
+  }
+
+  it('reads the position and both captures in one tmux call', async () => {
+    const { fake, id, text } = await ask(1)
+    await text
+    const call = fake.calls.at(-1)
+    const t = ['-t', `=${id}:`]
+    expect(call?.args).toEqual(
+      tmux(
+        ...[
+          'display-message',
+          '-p',
+          ...t,
+          '#{scroll_position}|#{pane_height}|#{alternate_on}',
+          ';',
+        ],
+        ...['display-message', '-p', ...t, mark, ';'],
+        ...['capture-pane', '-p', '-J', ...t, '-S', '-5000', ';'],
+        ...['display-message', '-p', ...t, mark, ';'],
+        ...['capture-pane', '-p', '-N', ...t, '-S', '-5000'],
+      ),
+    )
+    expect(call?.options.maxOutput).toBe(8 * 1024 * 1024)
+  })
+
+  it('answers the whole line for any row of a wrapped line', async () => {
+    for (const row of [0, 1, 2]) {
+      expect(await (await ask(row)).text).toBe('aaaabbbbcc')
+    }
+  })
+
+  it('answers a plain line and an unwrapped row', async () => {
+    expect(await (await ask(3)).text).toBe('dd')
+  })
+
+  it('counts rows from the top of the scrolled view', async () => {
+    // Scrolled up by 2: the view starts at "hist".
+    expect(await (await ask(0, reply('2'))).text).toBe('hist')
+    expect(await (await ask(3, reply('2'))).text).toBe('aaaabbbbcc')
+  })
+
+  it('falls back to the row text when the rows do not match the lines', async () => {
+    const odd = ok(`|4|0\n${mark}\nzzz\n${mark}\n${rows.join('\n')}\n`)
+    expect(await (await ask(3, odd)).text).toBe('dd')
+  })
+
+  it('refuses a row below the screen and a view further back than was captured', async () => {
+    await expect((await ask(4)).text).rejects.toMatchObject({ code: 'failed' })
+    await expect((await ask(0, reply('3'))).text).rejects.toMatchObject({ code: 'failed' })
+  })
+
+  it('refuses a full-screen program, whose rows tmux does not capture without -a', async () => {
+    await expect((await ask(1, reply('', '1'))).text).rejects.toMatchObject({
+      code: 'unsupported',
+    })
+  })
+
+  it('fails on a tmux error or on output that has the wrong shape', async () => {
+    await expect((await ask(1, { code: 1, stdout: '', stderr: 'x' })).text).rejects.toMatchObject({
+      code: 'failed',
+    })
+    await expect((await ask(1, ok('3|4|0\n'))).text).rejects.toMatchObject({ code: 'failed' })
+    await expect((await ask(1, ok(`x\n${mark}\n\n${mark}\n`))).text).rejects.toMatchObject({
+      code: 'failed',
+    })
+  })
+
+  it('says too_large when the line cannot fit one message', async () => {
+    const long = 'a'.repeat(70_000)
+    const answer = ok(`|1|0\n${mark}\n${long}\n${mark}\n${long}\n`)
+    await expect((await ask(0, answer)).text).rejects.toMatchObject({ code: 'too_large' })
+  })
+
+  it('refuses an unknown id without running tmux', async () => {
+    const { fake, terminals } = setup()
+    await expect(terminals.line('; kill-server', 0)).rejects.toMatchObject({ code: 'unknown' })
+    expect(fake.calls).toEqual([])
+  })
+})
+
 describe('defaults', () => {
   it('uses the copypasta socket, zsh -l and powershell.exe -NoLogo', async () => {
     const fake = new FakeRun()

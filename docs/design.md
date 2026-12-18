@@ -78,6 +78,16 @@ The message formats are in [protocol.md](protocol.md).
   Linux and macOS have no standard clipboard history, so there the list is always `unsupported`.
 - Files: up to 100 MB, sent in encrypted chunks with a SHA-256 check and resumed after a reconnect. They land in the Downloads folder of the system under a safe, unused name.
 - Terminals: `zsh` and PowerShell on Windows, one login shell on Linux and macOS, each in its own tmux session on a separate tmux socket, so a dropped connection does not end them. A swipe scrolls tmux's own history, and the next key typed returns to the prompt.
+- Terminal text: the phone's Select and Copy work on the rows xterm draws, and under tmux those rows are cut at the screen width, carry tmux's position marker while scrolled, and lack what has scrolled away.
+  The laptop still has the text, so the phone asks for it.
+  The Text button shows the newest 500 lines as plain page text, wrapped lines joined, so a long line is whole and the phone's own selection handles work; Copy all copies it.
+  In Select mode a tap with no drag on a row copies the whole line that covers the row.
+  The laptop runs `tmux capture-pane` on the session's pane, passing only the validated session id in an argument list.
+  For a tapped row it reads the scroll position, the pane joined (`-J`) and the pane row by row (`-N`) in one tmux call, because tmux gives no per-row wrap flag: a joined line is the rows whose text laid end to end gives it, so matching them gives the row's line without a guess about widths or wide characters.
+  This was chosen over sending the joined pane and the scroll position to the phone, which would put the matching on the phone and send the whole screen for every tap.
+  The text goes only to an unlocked phone, is dropped if the phone locks first, and is never logged.
+  The phone holds it in memory only and drops it on Back, lock, disconnect or leaving the tab.
+  A laptop that does not send the hint `cp-term-text` is never asked, and the phone then shows no Text button and a tap in Select mode does as before.
 - Power: shut down, restart, sleep, hibernate, lock. The phone confirms first, and the agent accepts only these five names.
   An action the system cannot do, such as hibernate on macOS, is not offered, and is refused with the error `unsupported` if an older phone asks.
 

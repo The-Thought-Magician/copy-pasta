@@ -83,6 +83,8 @@ const noTerminals: Terminals = {
   list: () => [],
   open: () => Promise.reject(new Error('no terminals in this run')),
   attach: () => Promise.reject(new Error('no terminals in this run')),
+  read: () => Promise.reject(new Error('no terminals in this run')),
+  line: () => Promise.reject(new Error('no terminals in this run')),
   kill: () => Promise.reject(new Error('no terminals in this run')),
 }
 

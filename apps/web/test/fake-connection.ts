@@ -16,6 +16,7 @@ export class FakeConnection implements Connection {
     unlocking: false,
     problem: undefined,
     system: undefined,
+    termText: false,
   }
   listeners = new Set<() => void>()
   messageListeners = new Set<(message: AgentMessage | FileChunk) => void>()

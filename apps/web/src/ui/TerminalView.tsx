@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { Connection } from '../net/connection.ts'
 import {
   applyModifiers,
@@ -14,6 +14,7 @@ import type { CreateTerminal, TerminalHandle } from '../terminal/xterm.ts'
 import type { Viewport } from '../viewport.ts'
 import { ConfirmDialog } from './ConfirmDialog.tsx'
 import { errorText } from './errors.ts'
+import { TerminalText } from './TerminalText.tsx'
 
 const MODIFIER_KEYS: { name: 'Ctrl' | 'Alt' | 'Shift'; field: keyof Modifiers }[] = [
   { name: 'Ctrl', field: 'ctrl' },
@@ -68,6 +69,13 @@ export function TerminalView({
   const copiedTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const [problem, setProblem] = useState<string | undefined>()
   const [closing, setClosing] = useState(false)
+  // The text view holds terminal text, so it lives in memory only and is dropped when the phone locks or leaves.
+  const [text, setText] = useState<string | undefined>()
+  const [loadingText, setLoadingText] = useState(false)
+  const [textCopied, setTextCopied] = useState<number | undefined>()
+  const [textProblem, setTextProblem] = useState<string | undefined>()
+  const textRound = useRef(0)
+  const reading = text !== undefined
 
   function setModifiers(next: Modifiers) {
     modifiers.current = next
@@ -103,6 +111,8 @@ export function TerminalView({
 
   const send = useRef(sendInput)
   send.current = sendInput
+  const tap = useRef(copyLine)
+  tap.current = copyLine
 
   function press(data: string) {
     handle.current?.settle()
@@ -127,6 +137,18 @@ export function TerminalView({
   useEffect(() => () => clearTimeout(letterTimer.current), [])
   useEffect(() => () => clearTimeout(copiedTimer.current), [])
 
+  const dropText = useCallback(() => {
+    textRound.current += 1
+    setText(undefined)
+    setLoadingText(false)
+    setTextCopied(undefined)
+    setTextProblem(undefined)
+  }, [])
+
+  useEffect(() => {
+    if (!visible || snapshot.status !== 'connected') dropText()
+  }, [visible, snapshot.status, dropText])
+
   useEffect(() => {
     if (!element) return
     const terminal = createTerminal(element)
@@ -134,6 +156,7 @@ export function TerminalView({
     terminal.setSelecting(selectingRef.current)
     if (target.kind === 'attach') terminal.markScrolled()
     const off = terminal.onData((data) => send.current(data))
+    const offTap = terminal.onTap((row) => void tap.current(row))
     size.current = terminal.fit()
     const { cols, rows } = size.current
     const start =
@@ -149,6 +172,7 @@ export function TerminalView({
     start.catch((error: unknown) => setProblem(errorText(error)))
     return () => {
       off()
+      offTap()
       terminal.dispose()
       handle.current = undefined
     }
@@ -179,7 +203,8 @@ export function TerminalView({
   }, [conn, id, snapshot.status, snapshot.epoch])
 
   useEffect(() => {
-    if (!visible) return
+    // The terminal is hidden while the text shows, and a hidden element has no size to fit.
+    if (!visible || reading) return
     const refit = () => {
       const next = handle.current?.fit()
       const current = idRef.current
@@ -189,7 +214,7 @@ export function TerminalView({
     }
     refit()
     return viewport.subscribe(refit)
-  }, [conn, viewport, visible])
+  }, [conn, viewport, visible, reading])
 
   function select(on: boolean) {
     selectingRef.current = on
@@ -197,26 +222,79 @@ export function TerminalView({
     handle.current?.setSelecting(on)
   }
 
-  async function copy() {
-    const terminal = handle.current
-    // The selection if there is one; otherwise the rows on screen, so a long line can be lifted in one tap.
-    const text = terminal?.selection() || terminal?.screen()
-    if (!text) {
-      setProblem('There is nothing to copy yet.')
-      return
-    }
+  async function copyText(value: string) {
     try {
-      await clipboard.writeText(text)
+      await clipboard.writeText(value)
     } catch {
       setProblem('Could not copy. Allow clipboard access and try again.')
       return
     }
     setProblem(undefined)
-    terminal?.clearSelection()
+    handle.current?.clearSelection()
     select(false)
     clearTimeout(copiedTimer.current)
-    setCopied(text.length)
+    setCopied(value.length)
     copiedTimer.current = setTimeout(() => setCopied(undefined), COPIED_MS)
+  }
+
+  async function copy() {
+    const terminal = handle.current
+    // The selection if there is one; otherwise the rows on screen, so a long line can be lifted in one tap.
+    const value = terminal?.selection() || terminal?.screen()
+    if (!value) {
+      setProblem('There is nothing to copy yet.')
+      return
+    }
+    await copyText(value)
+  }
+
+  // A tap on a row asks the laptop for the whole line, which may run past the screen. If it cannot say, the row as drawn is copied.
+  async function copyLine(row: number) {
+    const current = idRef.current
+    if (!snapshot.termText || !current) return
+    let line: string
+    try {
+      const reply = await conn.request((re) => ({ t: 'term.line', re, id: current, row }))
+      if (reply.t !== 'term.text') throw new Error('unexpected reply')
+      line = reply.text
+    } catch {
+      line = handle.current?.row(row) ?? ''
+    }
+    if (!line) {
+      setProblem('That line is empty.')
+      return
+    }
+    await copyText(line)
+  }
+
+  async function showText(current: string) {
+    const mine = textRound.current
+    setLoadingText(true)
+    setProblem(undefined)
+    try {
+      const reply = await conn.request((re) => ({ t: 'term.read', re, id: current }))
+      if (reply.t !== 'term.text') throw new Error('unexpected reply')
+      if (mine === textRound.current) setText(reply.text)
+    } catch (error) {
+      if (mine === textRound.current) setProblem(errorText(error))
+    } finally {
+      if (mine === textRound.current) setLoadingText(false)
+    }
+  }
+
+  async function copyAll() {
+    if (!text) {
+      setTextProblem('There is nothing to copy yet.')
+      return
+    }
+    try {
+      await clipboard.writeText(text)
+    } catch {
+      setTextProblem('Could not copy. Select the text and copy it by hand.')
+      return
+    }
+    setTextProblem(undefined)
+    setTextCopied(text.length)
   }
 
   async function paste() {
@@ -245,7 +323,16 @@ export function TerminalView({
 
   return (
     <section className="terminal">
-      <div className="row">
+      {text !== undefined && (
+        <TerminalText
+          text={text}
+          copied={textCopied}
+          problem={textProblem}
+          onCopyAll={() => void copyAll()}
+          onBack={dropText}
+        />
+      )}
+      <div className="row" hidden={reading}>
         <button type="button" className="btn" onClick={leave}>
           Back
         </button>
@@ -260,20 +347,32 @@ export function TerminalView({
         <button type="button" className="btn" onClick={() => void copy()}>
           Copy
         </button>
+        {snapshot.termText && id && !ended && (
+          <button
+            type="button"
+            className="btn"
+            disabled={loadingText}
+            onClick={() => void showText(id)}
+          >
+            {loadingText ? 'Loading text' : 'Text'}
+          </button>
+        )}
         {id && !ended && (
           <button type="button" className="btn danger" onClick={() => setClosing(true)}>
             Close this terminal
           </button>
         )}
       </div>
-      {problem && <p role="alert">{problem}</p>}
-      {ended && <p role="status">This session has ended.</p>}
-      <div className="screen">
+      {problem && !reading && <p role="alert">{problem}</p>}
+      {ended && !reading && <p role="status">This session has ended.</p>}
+      <div className="screen" hidden={reading}>
         <div ref={setElement} className="term" />
         {(selecting || copied !== undefined) && (
           <p className="term-note" role="status">
             {selecting
-              ? 'Drag over the text to select it, then tap Copy.'
+              ? snapshot.termText
+                ? 'Tap a line to copy it, or drag over text to select it, then tap Copy.'
+                : 'Drag over the text to select it, then tap Copy.'
               : `Copied ${copied} characters.`}
           </p>
         )}
@@ -282,6 +381,7 @@ export function TerminalView({
         role="toolbar"
         aria-label="Terminal keys"
         className="keys"
+        hidden={reading}
         onPointerDown={keepFocus}
         onMouseDown={keepFocus}
       >

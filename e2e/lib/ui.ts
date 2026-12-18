@@ -194,6 +194,23 @@ export async function swipeBackUntil(phone: Phone, early: number): Promise<void>
   throw new Error(`swiping back never showed a number up to ${early}`)
 }
 
+export async function swipeBack(phone: Phone): Promise<void> {
+  await swipe(phone, 'back')
+}
+
+/** The index of the screen row whose text ends with the given text, or -1. */
+export async function rowEndingWith(page: Page, ending: string): Promise<number> {
+  const rows = await page.locator('.xterm-rows > div').allInnerTexts()
+  return rows.findIndex((row) => row.replace(/ /g, ' ').trimEnd().endsWith(ending))
+}
+
+/** A finger tap in the middle of one screen row. */
+export async function tapRow(phone: Phone, row: number): Promise<void> {
+  const box = await phone.page.locator('.xterm-rows > div').nth(row).boundingBox()
+  assert.ok(box, `row ${row} has no box`)
+  await phone.page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2)
+}
+
 export async function swipeForward(phone: Phone): Promise<void> {
   await swipe(phone, 'forward')
 }

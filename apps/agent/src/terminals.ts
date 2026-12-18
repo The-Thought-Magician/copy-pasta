@@ -1,7 +1,9 @@
 import { z } from 'zod'
 import { POWERSHELL } from './clipboard.ts'
+import { fitsMessage } from './fits.ts'
 import { errorCode, type Logger } from './log.ts'
-import type { Run } from './run.ts'
+import type { Run, RunOptions } from './run.ts'
+import { captured, lineAt, newestText, TEXT_LINES } from './termtext.ts'
 import type { Timers } from './timers.ts'
 
 export type Shell = 'zsh' | 'powershell'
@@ -11,6 +13,9 @@ export const OUTPUT_BUDGET = 48 * 1024
 const BATCH_MS = 30
 const HIGH_WATER = 512 * 1024
 const LOW_WATER = 128 * 1024
+// How far back a tap looks for the start of a line, and the most output that can bring.
+const LINE_HISTORY = 5000
+const LINE_OUTPUT = 8 * 1024 * 1024
 
 export type PtyLike = {
   onData(listener: (data: string) => void): unknown
@@ -47,10 +52,12 @@ export type Attachment = {
 
 export type ShellCommand = { argv: string[]; cwd: string }
 
-export class TermError extends Error {
-  code: 'too_many' | 'unknown' | 'failed'
+type TermErrorCode = 'too_many' | 'unknown' | 'failed' | 'unsupported' | 'too_large'
 
-  constructor(code: 'too_many' | 'unknown' | 'failed', message: string) {
+export class TermError extends Error {
+  code: TermErrorCode
+
+  constructor(code: TermErrorCode, message: string) {
     super(message)
     this.name = 'TermError'
     this.code = code
@@ -67,6 +74,10 @@ export type Terminals = {
     sink: TermSink,
   ): Promise<{ id: string; attachment: Attachment }>
   attach(id: string, cols: number, rows: number, sink: TermSink): Promise<Attachment>
+  // The newest lines of the terminal, wrapped lines joined into one.
+  read(id: string): Promise<string>
+  // The whole line that covers a row of the screen as the phone sees it, scrolled or not.
+  line(id: string, row: number): Promise<string>
   kill(id: string): Promise<void>
 }
 
@@ -135,8 +146,13 @@ export function createTerminals(deps: TerminalDeps): Terminals {
   const known = new Map<string, Shell>()
   let creating = 0
 
-  const tmux = (args: string[]) =>
-    run('tmux', ['-L', socket, '-f', confPath, ...args], { env, cwd: home, timeoutMs: 10_000 })
+  const tmux = (args: string[], options: RunOptions = {}) =>
+    run('tmux', ['-L', socket, '-f', confPath, ...args], {
+      env,
+      cwd: home,
+      timeoutMs: 10_000,
+      ...options,
+    })
 
   async function listSessions(): Promise<Map<string, Shell>> {
     const result = await tmux(['list-sessions', '-F', '#{session_name}\t#{@cp_shell}'])
@@ -303,6 +319,87 @@ export function createTerminals(deps: TerminalDeps): Terminals {
     },
     async attach(id, cols, rows, sink) {
       return attachTo(id, shellOf(id), cols, rows, sink)
+    },
+    async read(id) {
+      shellOf(id)
+      const result = await tmux([
+        'capture-pane',
+        '-p',
+        '-J',
+        '-t',
+        `=${id}:`,
+        '-S',
+        String(1 - TEXT_LINES),
+      ])
+      if (result.code !== 0) throw new TermError('failed', 'tmux could not read the terminal')
+      const text = newestText(captured(result.stdout))
+      if (text === undefined)
+        throw new TermError('too_large', 'the last line is larger than 64 KiB')
+      return text
+    },
+    async line(id, row) {
+      shellOf(id)
+      const target = `=${id}:`
+      const mark = `cp-mark-${newId()}`
+      // One tmux call, so the screen cannot move between the position and the two captures.
+      const result = await tmux(
+        [
+          'display-message',
+          '-p',
+          '-t',
+          target,
+          '#{scroll_position}|#{pane_height}|#{alternate_on}',
+          ';',
+          'display-message',
+          '-p',
+          '-t',
+          target,
+          mark,
+          ';',
+          'capture-pane',
+          '-p',
+          '-J',
+          '-t',
+          target,
+          '-S',
+          String(-LINE_HISTORY),
+          ';',
+          'display-message',
+          '-p',
+          '-t',
+          target,
+          mark,
+          ';',
+          'capture-pane',
+          '-p',
+          '-N',
+          '-t',
+          target,
+          '-S',
+          String(-LINE_HISTORY),
+        ],
+        { maxOutput: LINE_OUTPUT },
+      )
+      const parts = result.stdout.split(`${mark}\n`)
+      const head = /^(\d*)\|(\d+)\|([01])\n$/.exec(parts[0] as string)
+      if (result.code !== 0 || parts.length !== 3 || !head) {
+        throw new TermError('failed', 'tmux could not read the terminal')
+      }
+      if (head[3] === '1') {
+        throw new TermError(
+          'unsupported',
+          'a full-screen program is showing; select the text instead',
+        )
+      }
+      const rows = captured(parts[2] as string)
+      const height = Number(head[2])
+      const index = rows.length - height + row - Number(head[1])
+      if (row >= height || index < 0)
+        throw new TermError('failed', 'that line is not on the screen')
+      const line =
+        lineAt(captured(parts[1] as string), rows, index) ?? (rows[index] as string).trimEnd()
+      if (!fitsMessage(line)) throw new TermError('too_large', 'the line is larger than 64 KiB')
+      return line
     },
     async kill(id) {
       shellOf(id)

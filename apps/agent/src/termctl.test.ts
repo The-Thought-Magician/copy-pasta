@@ -219,3 +219,37 @@ describe('a session that locks while tmux is busy', () => {
     expect(sent).toEqual([{ t: 'term.opened', re: 'r1', id: ID }])
   })
 })
+
+describe('term.read and term.line', () => {
+  it('answers term.read with the text of the terminal', async () => {
+    const { terminals, sent, control } = setup()
+    await control.handle({ t: 'term.read', re: 'r1', id: ID })
+    expect(terminals.calls).toEqual([`read ${ID}`])
+    expect(sent).toEqual([{ t: 'term.text', re: 'r1', text: 'one\ntwo' }])
+  })
+
+  it('answers term.line with the line that covers the row', async () => {
+    const { terminals, sent, control } = setup()
+    await control.handle({ t: 'term.line', re: 'r2', id: ID, row: 7 })
+    expect(terminals.calls).toEqual([`line ${ID} 7`])
+    expect(sent).toEqual([{ t: 'term.text', re: 'r2', text: 'a whole line' }])
+  })
+
+  it('does not need the terminal to be attached', async () => {
+    const { sent, control } = setup()
+    await control.handle({ t: 'term.read', re: 'r1', id: OTHER })
+    expect(sent).toHaveLength(1)
+  })
+
+  it('answers a failure with its code and the request id', async () => {
+    const { terminals, sent, control } = setup()
+    terminals.failure = new TermError('unsupported', 'select the text instead')
+    await control.handle({ t: 'term.line', re: 'r3', id: ID, row: 0 })
+    terminals.failure = new TermError('unknown', 'unknown terminal')
+    await control.handle({ t: 'term.read', re: 'r4', id: ID })
+    expect(sent).toEqual([
+      { t: 'error', code: 'unsupported', message: 'select the text instead', re: 'r3' },
+      { t: 'error', code: 'unknown', message: 'unknown terminal', re: 'r4' },
+    ])
+  })
+})

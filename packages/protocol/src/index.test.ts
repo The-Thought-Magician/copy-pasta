@@ -19,6 +19,7 @@ describe('public API', () => {
         'PhoneMessage',
         'ProtocolError',
         'SYSTEM_HINT',
+        'TERM_TEXT_HINT',
         'WINDOW',
         'agentPairing',
         'answerHello',

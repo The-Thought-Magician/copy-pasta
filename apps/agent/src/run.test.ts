@@ -7,6 +7,14 @@ import { run } from './run.ts'
 const node = process.execPath
 
 describe('run', () => {
+  it('keeps at most maxOutput bytes of each stream', async () => {
+    const script = 'process.stdout.write("a".repeat(5000)); process.stderr.write("b".repeat(5000))'
+    const result = await run(node, ['-e', script], { maxOutput: 100 })
+    expect(result.stdout).toBe('a'.repeat(100))
+    expect(result.stderr).toBe('b'.repeat(100))
+    expect((await run(node, ['-e', script])).stdout).toHaveLength(5000)
+  })
+
   it('returns the output and exit code', async () => {
     const result = await run(node, [
       '-e',

@@ -126,6 +126,8 @@ Phone to agent:
 | `term.input`               | `id`, `data` (up to 64 KiB)                                            |
 | `term.resize`              | `id`, `cols`, `rows`                                                   |
 | `term.detach`, `term.kill` | `id`                                                                   |
+| `term.read`                | `re`, `id`                                                             |
+| `term.line`                | `re`, `id`, `row` (0 to 299)                                           |
 | `power`                    | `re`, `action` (`shutdown`, `restart`, `sleep`, `hibernate` or `lock`) |
 | `sys.get`                  | `re`                                                                   |
 
@@ -142,6 +144,7 @@ Agent to phone:
 | `term.opened` | `re`, `id`                                                                       |
 | `term.output` | `id`, `data`                                                                     |
 | `term.exit`   | `id`                                                                             |
+| `term.text`   | `re`, `text` (up to 64 KiB)                                                      |
 | `sys.info`    | `re`, `os` (`wsl`, `linux` or `darwin`), `power` (actions), `shells`             |
 
 Either way:
@@ -185,6 +188,31 @@ A phone that gets no `sys.info` offers all five power actions and both shells, a
 A newer agent still refuses a power action it does not list: it answers `error` with code `unsupported` and runs nothing, which is what an older phone sees if it asks for hibernate on a Mac.
 An older phone that opens `powershell` on Linux or macOS gets an `error` with code `failed`.
 `sys.get` does not count as use of the phone, so it does not extend the unlock.
+
+## Terminal text
+
+A phone can ask for the text of a terminal as the laptop holds it, which a phone cannot rebuild from the rows it draws.
+Under tmux every row is drawn on its own, so a long line reaches the phone broken at the screen width, with tmux's own position marker over the last row, and what has scrolled off is not there at all.
+
+The agent sends `{ t: 'ok', re: 'cp-term-text' }` (`TERM_TEXT_HINT`) after every `state` that says `unlocked`, on every system, after the system hint where there is one.
+An older phone has no request with that `re`, so it drops the message.
+A phone that has seen it may send `term.read` and `term.line`, and shows no button for them before.
+It forgets the hint with each new connection, and an agent that does not send it is never asked, because an older agent would end the session on a message it does not know.
+Both requests answer with `term.text`, or with an `error` that carries the same `re`.
+
+`term.read` answers with the newest lines of the terminal, wrapped lines joined into one line and the end of each line trimmed, at most 500 lines.
+Blank lines at the end are dropped.
+If the text is over 64 KiB, or over what one message can hold once escaped, the oldest whole lines are dropped until it fits.
+A last line that does not fit alone gets the error `too_large`.
+
+`term.line` answers with the whole line that covers one row of the screen, `row` counting from the top row the phone shows, 0 first, even when the terminal is scrolled back.
+A blank row gives an empty `text`, and a line over 64 KiB gets the error `too_large`.
+A terminal running a full-screen program, which tmux holds on a second screen, gets the error `unsupported`, and a row that is not on the screen gets `failed`.
+The agent reads the scroll position, the lines joined and the lines row by row in one tmux call, so output that arrives meanwhile cannot move the rows, and it works out which row belongs to which joined line from the text itself.
+
+An unknown terminal gets the error `unknown`, as for other terminal messages.
+Both requests need an unlocked phone and count as use of it.
+The agent drops `term.text`, like `clip.value`, when the phone locks before it is sent, and never logs the text.
 
 ## Files
 
