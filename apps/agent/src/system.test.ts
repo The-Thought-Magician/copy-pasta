@@ -5,6 +5,17 @@ import { scratchDir } from '../test/scratch.ts'
 import { POWERSHELL } from './clipboard.ts'
 import { buildSystem, detectOs, unixCommands, WSL_SYSTEM } from './system.ts'
 
+const WINDOWS = [
+  'status',
+  'link',
+  'screen',
+  'input',
+  'input.mods',
+  'open.path',
+  'screen.monitors',
+  'screen.live',
+]
+
 describe('detectOs', () => {
   it.each([
     ['linux', '5.15.153.1-microsoft-standard-WSL2', 'wsl'],
@@ -147,5 +158,105 @@ describe('buildSystem', () => {
       exists: () => false,
     })
     expect(system.info.shells).toEqual([])
+  })
+
+  it('offers the desktop features on Linux and macOS only when their tools are on the PATH', () => {
+    const present = new Set<string>()
+    const make = (os: 'linux' | 'darwin', env: NodeJS.ProcessEnv) =>
+      buildSystem(os, {
+        run: new FakeRun().run,
+        wait: async () => undefined,
+        env: { PATH: '/usr/bin', ...env },
+        home: '/home/me',
+        uid: 1000,
+        exists: (path) => present.has(path),
+        tmp: '/scratch',
+      }).laptop
+    const linux = make('linux', { DISPLAY: ':0' })
+    const mac = make('darwin', {})
+    expect(linux.features).toEqual(['status', 'link'])
+    expect(mac.features).toEqual(['status', 'link'])
+    expect(linux.notes?.()).toEqual(['screen and input are off: xdotool, import not found'])
+    expect(linux.desktop).toBeDefined()
+    expect(linux.paths).toBeDefined()
+    for (const tool of [
+      'xdotool',
+      'import',
+      'xdg-open',
+      'osascript',
+      'screencapture',
+      'sips',
+      'open',
+    ]) {
+      present.add(`/usr/bin/${tool}`)
+    }
+    return Promise.all([linux.refresh?.(), mac.refresh?.()]).then(() => {
+      expect(linux.features).toEqual(['status', 'link', 'screen', 'input', 'open.path'])
+      expect(mac.features).toEqual(['status', 'link', 'screen', 'input', 'open.path'])
+      expect(mac.notes?.()).toEqual([])
+    })
+  })
+
+  it('also offers the screen, input and open.path on WSL, with the modules behind them', () => {
+    const { laptop } = build('wsl').system
+    expect(laptop.features).toEqual(WINDOWS)
+    expect(laptop.desktop).toBeDefined()
+    expect(laptop.desktop?.monitors).toBeDefined()
+    expect(laptop.desktop?.watch).toBeDefined()
+    expect(laptop.paths).toBeDefined()
+    laptop.close?.()
+  })
+
+  it('has no worker to close on Linux and macOS', () => {
+    expect(build('linux').system.laptop.close).toBeUndefined()
+  })
+
+  it('lists unlock on WSL only after the helper says a PIN is stored', async () => {
+    const { fake, system } = build('wsl')
+    const { laptop } = system
+    fake.results.push({ code: 0, stdout: '{"ok":true,"pin":true}', stderr: '' })
+    await laptop.refresh?.()
+    expect(laptop.features).toEqual([...WINDOWS, 'unlock'])
+    fake.results.push({ code: 0, stdout: '{"ok":false,"code":"unavailable"}', stderr: '' })
+    await laptop.refresh?.()
+    expect(laptop.features).toEqual(WINDOWS)
+    fake.results.push({ code: 0, stdout: '{"ok":true,"unlocked":true}', stderr: '' })
+    await laptop.unlock?.()
+    expect(fake.calls.at(-1)?.file).toBe('/mnt/c/Program Files/copy-pasta/copypasta-helper.exe')
+  })
+
+  it('has no unlock on Linux and macOS', () => {
+    const { laptop } = build('linux').system
+    expect(laptop.unlock).toBeUndefined()
+  })
+
+  it('reads the status and opens links through Windows on WSL', async () => {
+    const { fake, system } = build('wsl')
+    fake.results.push({ code: 0, stdout: '60\nnone\n', stderr: '' })
+    expect(await system.laptop.status.read()).toEqual({ uptime: 60, battery: null })
+    await system.laptop.links.open('https://example.com/')
+    expect(fake.calls.map((call) => call.file)).toEqual([
+      POWERSHELL,
+      '/mnt/c/Windows/System32/rundll32.exe',
+    ])
+  })
+
+  it('opens links with xdg-open on Linux and open on macOS', async () => {
+    const linux = build('linux')
+    await linux.system.laptop.links.open('https://example.com/')
+    expect(linux.fake.calls[0]?.file).toBe('xdg-open')
+    const mac = build('darwin')
+    await mac.system.laptop.links.open('https://example.com/')
+    expect(mac.fake.calls[0]?.file).toBe('open')
+  })
+
+  it('reads the macOS status with pmset and sysctl', async () => {
+    const mac = build('darwin')
+    mac.fake.results.push(
+      { code: 0, stdout: '', stderr: '' },
+      { code: 0, stdout: '{ sec = 1700000000, usec = 0 }', stderr: '' },
+    )
+    expect((await mac.system.laptop.status.read()).battery).toBeNull()
+    expect(mac.fake.calls.map((call) => call.file)).toEqual(['pmset', 'sysctl'])
   })
 })

@@ -1,5 +1,5 @@
 import { chmod, stat, writeFile } from 'node:fs/promises'
-import { createServer } from 'node:net'
+import { connect, createServer } from 'node:net'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { scratchDir } from '../test/scratch.ts'
@@ -9,23 +9,54 @@ import type { SendResult } from './transfers.ts'
 
 type Calls = string[]
 
+const ASKED = { id: 'a1', tool: 'Bash', term: null, label: null, at: 0, detail: '' }
+
 function fakeAgent(overrides: Partial<ControlAgent> = {}): { agent: ControlAgent; calls: Calls } {
   const calls: Calls = []
   const agent: ControlAgent = {
     status: () => ({ sessions: 2, unlocked: 1, terminals: 3 }),
     devices: () => [
-      { id: 'd1', name: 'Pixel', addedAt: 1_700_000_000_000, connected: true, unlocked: true },
+      {
+        id: 'd1',
+        name: 'Pixel',
+        addedAt: 1_700_000_000_000,
+        connected: true,
+        unlocked: true,
+        owner: true,
+        lastSeen: null,
+      },
       {
         id: 'd2',
         name: 'Old phone',
         addedAt: 1_600_000_000_000,
         connected: false,
         unlocked: false,
+        owner: false,
+        lastSeen: null,
       },
     ],
     revoke: async (id) => {
       calls.push(`revoke ${id}`)
       return id === 'd1'
+    },
+    setOwner: async (id) => {
+      calls.push(`owner ${id}`)
+      return id === 'd2'
+    },
+    activity: (device) => {
+      calls.push(`activity ${device}`)
+      return device === 'none'
+        ? []
+        : [
+            {
+              at: 1_700_000_000_000,
+              id: 'd1',
+              name: 'Pixel',
+              action: 'file.received',
+              detail: '2.0 KB',
+            },
+            { at: 1_700_000_060_000, id: 'd1', name: 'Pixel', action: 'clip.read', detail: '' },
+          ]
     },
     sendText: async (text, secret) => {
       calls.push(`text ${text} ${secret}`)
@@ -45,6 +76,18 @@ function fakeAgent(overrides: Partial<ControlAgent> = {}): { agent: ControlAgent
       result: Promise.resolve<PairResult>({ ok: false, reason: 'x' }),
       cancel() {},
     }),
+    notify: async (kind, ref) => {
+      calls.push(`notify ${kind} ${JSON.stringify(ref)}`)
+      return 1
+    },
+    ask: async (input) => {
+      calls.push(`ask ${input.tool} ${input.waitMs} ${JSON.stringify(input.ref)}`)
+      return {
+        ask: ASKED,
+        answer: Promise.resolve<'allow' | 'deny' | 'none'>('allow'),
+        cancel: () => calls.push('cancel'),
+      }
+    },
     ...overrides,
   }
   return { agent, calls }
@@ -71,6 +114,15 @@ describe('control socket', () => {
     await server.close()
   })
 
+  it('prints why a feature is off after the counts', async () => {
+    const status = () => ({ sessions: 0, unlocked: 0, terminals: 0, notes: ['screen is off: x'] })
+    const { path, server } = await serve(fakeAgent({ status }).agent)
+    const out: string[] = []
+    await callControl(path, { cmd: 'status' }, { ...quiet, out: (t) => out.push(t) })
+    expect(out.join('\n')).toBe('phones connected: 0\nunlocked: 0\nterminals: 0\nscreen is off: x')
+    await server.close()
+  })
+
   it('answers status', async () => {
     const { path, server } = await serve(fakeAgent().agent)
     const out: string[] = []
@@ -84,7 +136,54 @@ describe('control socket', () => {
     const { path, server } = await serve(fakeAgent().agent)
     const out: string[] = []
     await callControl(path, { cmd: 'devices' }, { ...quiet, out: (t) => out.push(t) })
-    expect(out).toEqual(['d1  Pixel  2023-11-14  unlocked', 'd2  Old phone  2020-09-13  offline'])
+    expect(out).toEqual([
+      'd1  Pixel  2023-11-14  unlocked  owner',
+      'd2  Old phone  2020-09-13  offline',
+    ])
+    await server.close()
+  })
+
+  it('makes a device the owner', async () => {
+    const { agent, calls } = fakeAgent()
+    const { path, server } = await serve(agent)
+    expect(await callControl(path, { cmd: 'owner', id: 'd2' }, quiet)).toEqual({
+      ok: true,
+      text: 'd2 is now the owner',
+    })
+    expect(await callControl(path, { cmd: 'owner', id: 'x' }, quiet)).toEqual({
+      ok: false,
+      text: 'no device with id x',
+    })
+    expect(calls).toEqual(['owner d2', 'owner x'])
+    await server.close()
+  })
+
+  it('prints the activity, one line each, with the time in UTC', async () => {
+    const { agent, calls } = fakeAgent()
+    const { path, server } = await serve(agent)
+    const out: string[] = []
+    await callControl(
+      path,
+      { cmd: 'activity', device: 'd1' },
+      { ...quiet, out: (t) => out.push(t) },
+    )
+    expect(out).toEqual([
+      '2023-11-14 22:13:20  Pixel  received a file (2.0 KB)',
+      '2023-11-14 22:14:20  Pixel  read the clipboard',
+    ])
+    expect(calls).toEqual(['activity d1'])
+    await server.close()
+  })
+
+  it('says so when nothing has been logged', async () => {
+    const { path, server } = await serve(fakeAgent().agent)
+    const out: string[] = []
+    await callControl(
+      path,
+      { cmd: 'activity', device: 'none' },
+      { ...quiet, out: (t) => out.push(t) },
+    )
+    expect(out).toEqual(['nothing has been logged yet'])
     await server.close()
   })
 
@@ -99,7 +198,17 @@ describe('control socket', () => {
   it('shows a connected phone that is locked', async () => {
     const { path, server } = await serve(
       fakeAgent({
-        devices: () => [{ id: 'd', name: 'P', addedAt: 0, connected: true, unlocked: false }],
+        devices: () => [
+          {
+            id: 'd',
+            name: 'P',
+            addedAt: 0,
+            connected: true,
+            unlocked: false,
+            owner: false,
+            lastSeen: 5,
+          },
+        ],
       }).agent,
     )
     const out: string[] = []
@@ -611,5 +720,121 @@ describe('control socket', () => {
       expect(await callControl(path, { cmd: 'status' }, quiet)).toEqual({ ok: true })
       await new Promise<void>((resolve) => odd.close(() => resolve()))
     })
+  })
+})
+
+describe('notify and ask', () => {
+  it('pushes a kind, for a terminal when it is named', async () => {
+    const { agent, calls } = fakeAgent()
+    const { path, server } = await serve(agent)
+    expect(await callControl(path, { cmd: 'notify', kind: 'done' }, quiet)).toEqual({
+      ok: true,
+      text: 'sent to 1 device',
+    })
+    await callControl(path, { cmd: 'notify', kind: 'needs', terminal: { pane: '%3' } }, quiet)
+    expect(calls).toEqual(['notify done undefined', 'notify needs {"pane":"%3"}'])
+    await server.close()
+  })
+
+  it('says devices when it is not one', async () => {
+    const { agent } = fakeAgent({ notify: async () => 0 })
+    const { path, server } = await serve(agent)
+    expect(await callControl(path, { cmd: 'notify', kind: 'command' }, quiet)).toEqual({
+      ok: true,
+      text: 'sent to 0 devices',
+    })
+    await server.close()
+  })
+
+  it('answers an ask with the decision', async () => {
+    const { agent, calls } = fakeAgent()
+    const { path, server } = await serve(agent)
+    const request = {
+      cmd: 'ask',
+      tool: 'Bash',
+      detail: 'ls',
+      seconds: 5,
+      terminal: { id: 'T' },
+    } as const
+    expect(await callControl(path, request, quiet)).toEqual({ ok: true, text: 'allow' })
+    expect(calls).toEqual(['ask Bash 5000 {"id":"T"}'])
+    await server.close()
+  })
+
+  it('passes the folder, the session and what the rules look at to the agent', async () => {
+    const seen: object[] = []
+    const { agent } = fakeAgent({
+      ask: async (input) => {
+        seen.push(input)
+        return { ask: ASKED, answer: Promise.resolve('none' as const), cancel() {} }
+      },
+    })
+    const { path, server } = await serve(agent)
+    const request = {
+      cmd: 'ask',
+      tool: 'Edit',
+      detail: 'x',
+      seconds: 5,
+      cwd: '/home/me/app',
+      session: 'abc',
+      command: 'ls',
+      path: '/home/me/app/a.ts',
+    } as const
+    await callControl(path, request, quiet)
+    expect(seen).toEqual([
+      {
+        tool: 'Edit',
+        detail: 'x',
+        waitMs: 5000,
+        cwd: '/home/me/app',
+        session: 'abc',
+        command: 'ls',
+        path: '/home/me/app/a.ts',
+      },
+    ])
+    await server.close()
+  })
+
+  it('stops asking when the hook goes away', async () => {
+    let cancelled = false
+    let release: (value: 'none') => void = () => undefined
+    const { agent } = fakeAgent({
+      ask: async () => ({
+        ask: ASKED,
+        answer: new Promise<'none'>((resolve) => {
+          release = resolve
+        }),
+        cancel: () => {
+          cancelled = true
+          release('none')
+        },
+      }),
+    })
+    const { path, server } = await serve(agent)
+    const socket = connect(path)
+    socket.on('error', () => undefined)
+    socket.write(`${JSON.stringify({ cmd: 'ask', tool: 'Bash', detail: '', seconds: 5 })}\n`)
+    await vi.waitFor(() => expect(server.server.listening).toBe(true))
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    socket.destroy()
+    await vi.waitFor(() => expect(cancelled).toBe(true))
+    await server.close()
+  })
+
+  it('refuses a bad tool name, a long wait and a bad pane', async () => {
+    const { agent } = fakeAgent()
+    const { path, server } = await serve(agent)
+    for (const bad of [
+      { cmd: 'ask', tool: 'rm -rf', detail: '', seconds: 5 },
+      { cmd: 'ask', tool: 'Bash', detail: '', seconds: 99999 },
+      { cmd: 'notify', kind: 'done', terminal: { pane: '3; x' } },
+      { cmd: 'notify', kind: 'loud' },
+    ]) {
+      expect(await callControl(path, bad as never, quiet)).toEqual({
+        ok: false,
+        text: 'unknown request',
+      })
+    }
+    await server.close()
   })
 })

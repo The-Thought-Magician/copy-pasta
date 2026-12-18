@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import { concat, fromUtf8, randomId, toBase64Url, utf8 } from './bytes.ts'
+import { isPath } from './desktop.ts'
 import { ProtocolError } from './errors.ts'
 import { assertion } from './fixtures.ts'
 import {
@@ -9,13 +10,19 @@ import {
   MAX_HISTORY,
   MAX_PLAINTEXT,
   MAX_PREVIEW,
+  MAX_SCREEN_HEIGHT,
+  MAX_SCREEN_PARTS,
+  MAX_SCREEN_WIDTH,
   MAX_TEXT,
+  MAX_TYPED,
+  SCREEN_PART,
 } from './limits.ts'
 import {
   AgentMessage,
   type AgentMessage as AgentMessageType,
   decodeMessage,
   encodeMessage,
+  FEATURES_HINT,
   type FileChunk,
   PhoneMessage,
   type PhoneMessage as PhoneMessageType,
@@ -47,13 +54,46 @@ const phoneSamples: PhoneMessageType[] = [
   { t: 'term.input', id, data: 'ls\r' },
   { t: 'term.resize', id, cols: 100, rows: 30 },
   { t: 'term.detach', id },
+  { t: 'term.typed', id, length: 7 },
   { t: 'term.kill', id },
   { t: 'power', re: 'r5', action: 'shutdown' },
   { t: 'power', re: 'r5', action: 'restart' },
   { t: 'power', re: 'r5', action: 'sleep' },
   { t: 'power', re: 'r5', action: 'hibernate' },
   { t: 'power', re: 'r5', action: 'lock' },
+  { t: 'term.read', re: 'r7', id },
+  { t: 'term.line', re: 'r7', id, row: 0 },
+  { t: 'term.line', re: 'r7', id, row: 299 },
   { t: 'sys.get', re: 'r6' },
+  { t: 'features.get', re: 'r7' },
+  { t: 'status.get', re: 'r8' },
+  { t: 'link.open', re: 'r9', url: 'https://example.com/a?b=1&c=2' },
+  { t: 'dev.get', re: 'r10' },
+  { t: 'dev.disconnect', re: 'r10', id: 'dev-1' },
+  { t: 'dev.remove', re: 'r10', id: 'dev-1' },
+  { t: 'term.who', re: 'r10' },
+  { t: 'activity.get', re: 'r10' },
+  { t: 'activity.get', re: 'r10', device: 'dev-1' },
+  { t: 'screen.get', re: 'r10' },
+  { t: 'input.mouse', re: 'r11', action: 'click', x: 0, y: 5 },
+  { t: 'input.mouse', re: 'r11', action: 'right', x: 1599, y: 8191 },
+  { t: 'input.mouse', re: 'r11', action: 'double', x: 10, y: 10 },
+  { t: 'input.mouse', re: 'r11', action: 'move', x: 10, y: 10 },
+  { t: 'input.click', re: 'r11', action: 'right', x: 3, y: 4, mods: ['shift', 'ctrl'] },
+  { t: 'input.click', re: 'r11', action: 'click', x: 3, y: 4, mods: [] },
+  { t: 'input.drag', re: 'r12', x: 1, y: 2, toX: 300, toY: 400 },
+  { t: 'input.scroll', re: 'r13', x: 1, y: 2, steps: -3 },
+  { t: 'input.scroll', re: 'r13', x: 1, y: 2, steps: 20 },
+  { t: 'input.text', re: 'r14', text: 'Grüße + ^ % ~ { } 🎉\n' },
+  { t: 'input.keys', re: 'r15', key: 'c', mods: ['ctrl'] },
+  { t: 'input.keys', re: 'r15', key: 'esc', mods: ['ctrl', 'shift'] },
+  { t: 'input.keys', re: 'r15', key: 'f12', mods: [] },
+  { t: 'open.path', re: 'r16', path: 'C:\\Users\\me\\My Files' },
+  { t: 'open.path', re: 'r16', path: 'D:/data' },
+  { t: 'open.path', re: 'r16', path: '/home/me/docs' },
+  { t: 'open.place', re: 'r17', place: 'documents' },
+  { t: 'open.place', re: 'r17', place: 'home' },
+  { t: 'desk.unlock', re: 'r18' },
 ]
 
 const agentSamples: AgentMessageType[] = [
@@ -72,6 +112,8 @@ const agentSamples: AgentMessageType[] = [
   { t: 'term.opened', re: 'r3', id },
   { t: 'term.output', id, data: '\u001b[0mhello' },
   { t: 'term.exit', id },
+  { t: 'term.text', re: 'r7', text: 'a\n\nb 🎉' },
+  { t: 'term.text', re: 'r7', text: '' },
   {
     t: 'sys.info',
     re: 'r6',
@@ -81,6 +123,61 @@ const agentSamples: AgentMessageType[] = [
   },
   { t: 'sys.info', re: 'r6', os: 'darwin', power: ['sleep', 'lock'], shells: ['zsh'] },
   { t: 'sys.info', re: 'r6', os: 'wsl', power: [], shells: ['zsh', 'powershell'] },
+  { t: 'features.info', re: 'r7', features: [] },
+  { t: 'features.info', re: 'r7', features: ['status', 'link', 'screenshot.v2'] },
+  { t: 'status.info', re: 'r8', uptime: 172800, battery: { percent: 34, charging: true } },
+  { t: 'status.info', re: 'r8', uptime: 0, battery: null },
+  {
+    t: 'dev.list',
+    re: 'r10',
+    self: 'dev-1',
+    devices: [
+      {
+        id: 'dev-1',
+        name: 'My Pixel',
+        online: true,
+        unlocked: true,
+        seen: 1_700_000_000_000,
+        owner: true,
+      },
+      { id: 'dev-2', name: 'Old tablet', online: false, unlocked: false, seen: null, owner: false },
+    ],
+  },
+  {
+    t: 'term.owners',
+    re: 'r10',
+    owners: [
+      { id, by: 'My Pixel' },
+      { id, by: null },
+    ],
+  },
+  {
+    t: 'activity.list',
+    re: 'r10',
+    entries: [
+      { at: 1_700_000_000_000, id: 'dev-1', name: 'My Pixel', action: 'clip.read', detail: '' },
+      {
+        at: 1_700_000_000_001,
+        id: 'dev-1',
+        name: 'My Pixel',
+        action: 'file.sent',
+        detail: '2.0 KB',
+      },
+    ],
+  },
+  { t: 'screen.part', shot: 'r10', index: 0, data: toBase64Url(new Uint8Array([255, 216, 255])) },
+  {
+    t: 'screen.image',
+    re: 'r10',
+    parts: 1,
+    bytes: 3,
+    width: 1600,
+    height: 900,
+    left: -1920,
+    top: 0,
+    desktopWidth: 3840,
+    desktopHeight: 1080,
+  },
 ]
 
 const fileSamples = [
@@ -131,6 +228,194 @@ describe('system hint', () => {
   it('is not sent by phones', () => {
     const info = { t: 'sys.info', re: 'r', os: 'linux', power: [], shells: [] }
     expect(() => decodeMessage(json(info), 'phone')).toThrow(ProtocolError)
+  })
+})
+
+describe('features hint', () => {
+  it('is an ok message that a phone without features support already accepts', () => {
+    expect(FEATURES_HINT).toEqual({ t: 'ok', re: 'cp-features' })
+    expect(FEATURES_HINT.re).not.toBe(SYSTEM_HINT.re)
+    expect(decodeMessage(encodeMessage(FEATURES_HINT), 'agent')).toEqual(FEATURES_HINT)
+    const old = z.strictObject({
+      t: z.literal('ok'),
+      re: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/),
+    })
+    expect(old.safeParse(FEATURES_HINT).success).toBe(true)
+  })
+
+  it('is not a phone message', () => {
+    expect(() => decodeMessage(encodeMessage(FEATURES_HINT), 'phone')).toThrow(ProtocolError)
+  })
+
+  it('lets a feature name that this version does not know through', () => {
+    const info = { t: 'features.info', re: 'r', features: ['notifications', 'approvals.v2'] }
+    expect(decodeMessage(json(info), 'agent')).toEqual(info)
+  })
+
+  it.each([
+    ['upper case name', { t: 'features.info', re: 'r', features: ['Status'] }],
+    ['long name', { t: 'features.info', re: 'r', features: ['a'.repeat(33)] }],
+    ['too many names', { t: 'features.info', re: 'r', features: Array(65).fill('a') }],
+    ['extra field', { t: 'features.info', re: 'r', features: [], x: 1 }],
+    [
+      'battery over 100',
+      { t: 'status.info', re: 'r', uptime: 1, battery: { percent: 101, charging: false } },
+    ],
+    ['negative uptime', { t: 'status.info', re: 'r', uptime: -1, battery: null }],
+    ['fractional uptime', { t: 'status.info', re: 'r', uptime: 1.5, battery: null }],
+    ['no battery field', { t: 'status.info', re: 'r', uptime: 1 }],
+    [
+      'battery extra field',
+      { t: 'status.info', re: 'r', uptime: 1, battery: { percent: 1, charging: false, x: 1 } },
+    ],
+  ])('rejects %s', (_name, message) => {
+    expect(() => decodeMessage(json(message), 'agent')).toThrow(ProtocolError)
+  })
+
+  it.each([
+    ['file url', 'file:///etc/passwd'],
+    ['credentials', 'https://user:pass@example.com/'],
+    ['not a url', 'example.com'],
+    ['too long', `https://example.com/${'a'.repeat(2048)}`],
+  ])('rejects link.open with %s', (_name, url) => {
+    expect(() => decodeMessage(json({ t: 'link.open', re: 'r', url }), 'phone')).toThrow(
+      ProtocolError,
+    )
+  })
+
+  it('hands the receiver the serialized form of a link', () => {
+    const message = { t: 'link.open', re: 'r', url: 'HTTPS://Example.com/a b' }
+    expect(decodeMessage(json(message), 'phone')).toEqual({
+      ...message,
+      url: 'https://example.com/a%20b',
+    })
+  })
+
+  it('does not accept the agent-only messages from a phone', () => {
+    const info = { t: 'status.info', re: 'r', uptime: 1, battery: null }
+    expect(() => decodeMessage(json(info), 'phone')).toThrow(ProtocolError)
+  })
+})
+
+describe('desktop messages', () => {
+  it('knows a path when it sees one', () => {
+    expect(isPath('C:\\a')).toBe(true)
+    expect(isPath('\\\\a')).toBe(false)
+    expect(isPath('/a\u0007')).toBe(false)
+  })
+
+  it.each([
+    [
+      'x past the picture',
+      { t: 'input.mouse', re: 'r', action: 'click', x: MAX_SCREEN_WIDTH, y: 0 },
+    ],
+    [
+      'y past the limit',
+      { t: 'input.mouse', re: 'r', action: 'click', x: 0, y: MAX_SCREEN_HEIGHT },
+    ],
+    ['negative x', { t: 'input.mouse', re: 'r', action: 'click', x: -1, y: 0 }],
+    ['fractional y', { t: 'input.mouse', re: 'r', action: 'click', x: 0, y: 1.5 }],
+    ['unknown action', { t: 'input.mouse', re: 'r', action: 'middle', x: 0, y: 0 }],
+    ['an extra field', { t: 'input.mouse', re: 'r', action: 'click', x: 0, y: 0, extra: 1 }],
+    ['a click that is a move', { t: 'input.click', re: 'r', action: 'move', x: 0, y: 0, mods: [] }],
+    [
+      'a click with a repeated key',
+      { t: 'input.click', re: 'r', action: 'click', x: 0, y: 0, mods: ['alt', 'alt'] },
+    ],
+    ['a click without keys listed', { t: 'input.click', re: 'r', action: 'click', x: 0, y: 0 }],
+    ['drag target outside', { t: 'input.drag', re: 'r', x: 0, y: 0, toX: 5000, toY: 0 }],
+    ['zero scroll', { t: 'input.scroll', re: 'r', x: 0, y: 0, steps: 0 }],
+    ['scroll too far', { t: 'input.scroll', re: 'r', x: 0, y: 0, steps: 21 }],
+    ['fractional scroll', { t: 'input.scroll', re: 'r', x: 0, y: 0, steps: 1.5 }],
+    ['empty text', { t: 'input.text', re: 'r', text: '' }],
+    ['text over 4 KiB', { t: 'input.text', re: 'r', text: 'a'.repeat(MAX_TYPED + 1) }],
+    ['text over 4 KiB in bytes', { t: 'input.text', re: 'r', text: 'é'.repeat(MAX_TYPED / 2 + 1) }],
+    ['an unknown key', { t: 'input.keys', re: 'r', key: 'printscreen', mods: [] }],
+    ['a key in upper case', { t: 'input.keys', re: 'r', key: 'C', mods: [] }],
+    ['an unknown modifier', { t: 'input.keys', re: 'r', key: 'c', mods: ['meta'] }],
+    ['a repeated modifier', { t: 'input.keys', re: 'r', key: 'c', mods: ['ctrl', 'ctrl'] }],
+    ['a network path', { t: 'open.path', re: 'r', path: '\\\\host\\share' }],
+    ['a double slash path', { t: 'open.path', re: 'r', path: '//host/share' }],
+    ['a relative path', { t: 'open.path', re: 'r', path: 'docs/a' }],
+    ['a bare drive', { t: 'open.path', re: 'r', path: 'C:' }],
+    ['a control character in a path', { t: 'open.path', re: 'r', path: '/home/a\nb' }],
+    ['a path over 1024 characters', { t: 'open.path', re: 'r', path: `/${'a'.repeat(1024)}` }],
+    ['an unknown place', { t: 'open.place', re: 'r', place: 'music' }],
+    ['a PIN field on desk.unlock', { t: 'desk.unlock', re: 'r', pin: '1234' }],
+    ['desk.unlock without re', { t: 'desk.unlock' }],
+  ])('rejects %s', (_name, message) => {
+    expect(() => decodeMessage(json(message), 'phone')).toThrow(ProtocolError)
+  })
+
+  it('accepts text of exactly 4 KiB and a path of exactly 1024 characters', () => {
+    const text = 'é'.repeat(MAX_TYPED / 2)
+    expect(decodeMessage(json({ t: 'input.text', re: 'r', text }), 'phone')).toMatchObject({ text })
+    const path = `/${'a'.repeat(1023)}`
+    expect(decodeMessage(json({ t: 'open.path', re: 'r', path }), 'phone')).toMatchObject({ path })
+  })
+
+  it('does not take the agent answers from a phone', () => {
+    const part = { t: 'screen.part', shot: 'r', index: 0, data: 'AAAA' }
+    expect(() => decodeMessage(json(part), 'phone')).toThrow(ProtocolError)
+  })
+
+  it.each([
+    ['an empty part', { t: 'screen.part', shot: 'r', index: 0, data: '' }],
+    ['text that is not base64url', { t: 'screen.part', shot: 'r', index: 0, data: '+/==' }],
+    [
+      'a part over the part size',
+      { t: 'screen.part', shot: 'r', index: 0, data: toBase64Url(new Uint8Array(SCREEN_PART + 1)) },
+    ],
+    [
+      'a part index past the limit',
+      { t: 'screen.part', shot: 'r', index: MAX_SCREEN_PARTS, data: 'AAAA' },
+    ],
+    ['a part with a re', { t: 'screen.part', shot: 'r', index: 0, data: 'AAAA', re: 'r' }],
+    [
+      'zero parts',
+      {
+        t: 'screen.image',
+        re: 'r',
+        parts: 0,
+        bytes: 1,
+        width: 1,
+        height: 1,
+        left: 0,
+        top: 0,
+        desktopWidth: 1,
+        desktopHeight: 1,
+      },
+    ],
+    [
+      'a picture wider than the limit',
+      {
+        t: 'screen.image',
+        re: 'r',
+        parts: 1,
+        bytes: 1,
+        width: 1601,
+        height: 1,
+        left: 0,
+        top: 0,
+        desktopWidth: 1,
+        desktopHeight: 1,
+      },
+    ],
+  ])('rejects %s', (_name, message) => {
+    expect(() => decodeMessage(json(message), 'agent')).toThrow(ProtocolError)
+  })
+
+  it('fits a full part in one message', () => {
+    const data = toBase64Url(new Uint8Array(SCREEN_PART).fill(7))
+    const message = {
+      t: 'screen.part',
+      shot: 'a'.repeat(64),
+      index: MAX_SCREEN_PARTS - 1,
+      data,
+    } as const
+    const bytes = encodeMessage(message)
+    expect(bytes.length).toBeLessThanOrEqual(MAX_PLAINTEXT)
+    expect(decodeMessage(bytes, 'agent')).toEqual(message)
   })
 })
 
@@ -247,6 +532,15 @@ describe('strictness', () => {
       { t: 'power', re: 'r', action: 'reboot' },
       { t: 'sys.get' },
       { t: 'sys.get', re: 'r', extra: 1 },
+      { t: 'term.read', id },
+      { t: 'term.read', re: 'r' },
+      { t: 'term.read', re: 'r', id, extra: 1 },
+      { t: 'term.line', re: 'r', id },
+      { t: 'term.line', re: 'r', id, row: -1 },
+      { t: 'term.line', re: 'r', id, row: 300 },
+      { t: 'term.line', re: 'r', id, row: 1.5 },
+      { t: 'term.line', re: 'r', id, row: '1' },
+      { t: 'term.line', re: 'r', id: 'short', row: 1 },
       { t: 'power', re: 'r', action: 'SHUTDOWN' },
       { t: 'power', re: 'r' },
       { t: 'clip.get', re: '' },
@@ -294,6 +588,9 @@ describe('strictness', () => {
       { t: 'term.opened', re: 'r' },
       { t: 'term.output', id },
       { t: 'term.exit' },
+      { t: 'term.text', text: 'x' },
+      { t: 'term.text', re: 'r' },
+      { t: 'term.text', re: 'r', text: 'x', extra: 1 },
     ]
     for (const m of bad) {
       expect(() => decodeMessage(json(m), 'agent')).toThrow(ProtocolError)
@@ -402,6 +699,12 @@ describe('size limits', () => {
     expect(() => decodeMessage(make(MAX_TEXT + 1), 'agent')).toThrow(ProtocolError)
   })
 
+  it('allows term.text of exactly 64 KiB and rejects one byte more', () => {
+    const make = (n: number) => json({ t: 'term.text', re: 'r', text: 'a'.repeat(n) })
+    expect(decodeMessage(make(MAX_TEXT), 'agent')).toMatchObject({ t: 'term.text' })
+    expect(() => decodeMessage(make(MAX_TEXT + 1), 'agent')).toThrow(ProtocolError)
+  })
+
   it('limits cols to 2..500 and rows to 1..300', () => {
     const open = (cols: number, rows: number) =>
       json({ t: 'term.open', re: 'r', shell: 'zsh', cols, rows })
@@ -426,6 +729,21 @@ describe('size limits', () => {
       expect(() => decodeMessage(make(1, 1), 'phone')).toThrow(ProtocolError)
       expect(() => decodeMessage(make(2, 301), 'phone')).toThrow(ProtocolError)
       expect(() => decodeMessage(make(2, 0), 'phone')).toThrow(ProtocolError)
+    }
+  })
+
+  it('limits the length a saved command reports to 1..MAX_TYPED, and allows nothing else in it', () => {
+    const typed = (length: unknown, extra = {}) => json({ t: 'term.typed', id, length, ...extra })
+    expect(decodeMessage(typed(1), 'phone')).toMatchObject({ length: 1 })
+    expect(decodeMessage(typed(MAX_TYPED), 'phone')).toMatchObject({ length: MAX_TYPED })
+    for (const bad of [
+      typed(0),
+      typed(MAX_TYPED + 1),
+      typed(1.5),
+      typed('1'),
+      typed(1, { text: 'x' }),
+    ]) {
+      expect(() => decodeMessage(bad, 'phone')).toThrow(ProtocolError)
     }
   })
 
@@ -514,5 +832,66 @@ describe('encodeMessage', () => {
     expect(
       encodeMessage({ t: 'clip.set', re: 'r', text: fits, secret: false }).length,
     ).toBeLessThanOrEqual(MAX_PLAINTEXT)
+  })
+})
+
+describe('devices and activity messages', () => {
+  const entry = { at: 1, id: 'dev-1', name: 'My Pixel', action: 'clip.read', detail: '' }
+  const device = { id: 'dev-1', name: 'n', online: true, unlocked: true, seen: null, owner: false }
+
+  it('lets an action name that this version does not know through', () => {
+    const list = {
+      t: 'activity.list',
+      re: 'r',
+      entries: [{ ...entry, action: 'screen.viewed2' }],
+    }
+    expect(decodeMessage(json(list), 'agent')).toEqual(list)
+  })
+
+  it.each([
+    ['upper case action', { t: 'activity.list', re: 'r', entries: [{ ...entry, action: 'Clip' }] }],
+    [
+      'long detail',
+      { t: 'activity.list', re: 'r', entries: [{ ...entry, detail: 'a'.repeat(101) }] },
+    ],
+    ['extra entry field', { t: 'activity.list', re: 'r', entries: [{ ...entry, text: 'x' }] }],
+    ['too many entries', { t: 'activity.list', re: 'r', entries: Array(201).fill(entry) }],
+    [
+      'long name',
+      { t: 'dev.list', re: 'r', self: 'a', devices: [{ ...device, name: 'a'.repeat(65) }] },
+    ],
+    ['extra device field', { t: 'dev.list', re: 'r', self: 'a', devices: [{ ...device, x: 1 }] }],
+    ['no self', { t: 'dev.list', re: 'r', devices: [] }],
+    ['too many devices', { t: 'dev.list', re: 'r', self: 'a', devices: Array(65).fill(device) }],
+    ['fractional seen', { t: 'dev.list', re: 'r', self: 'a', devices: [{ ...device, seen: 1.5 }] }],
+    ['bad terminal id', { t: 'term.owners', re: 'r', owners: [{ id: 'x', by: null }] }],
+  ])('rejects %s', (_name, message) => {
+    expect(() => decodeMessage(json(message), 'agent')).toThrow(ProtocolError)
+  })
+
+  it.each([
+    ['a bad device id', { t: 'dev.remove', re: 'r', id: 'a b' }],
+    ['no id', { t: 'dev.disconnect', re: 'r' }],
+    ['a bad filter', { t: 'activity.get', re: 'r', device: '' }],
+    ['an extra field', { t: 'term.who', re: 'r', x: 1 }],
+  ])('rejects a phone request with %s', (_name, message) => {
+    expect(() => decodeMessage(json(message), 'phone')).toThrow(ProtocolError)
+  })
+
+  it('fits the largest answers in one message', () => {
+    const name = '😀'.repeat(32)
+    const full = {
+      t: 'activity.list',
+      re: 'r',
+      entries: Array(200).fill({ ...entry, id: 'a'.repeat(64), name, detail: '😀'.repeat(25) }),
+    } as const
+    expect(encodeMessage(full).length).toBeLessThan(MAX_PLAINTEXT)
+    const devices = {
+      t: 'dev.list',
+      re: 'r',
+      self: 'a',
+      devices: Array(64).fill({ ...device, name }),
+    } as const
+    expect(encodeMessage(devices).length).toBeLessThan(MAX_PLAINTEXT)
   })
 })

@@ -101,6 +101,9 @@ export async function startStack(name: string): Promise<Stack> {
           PORT: String(webPort),
           DIST: join(webDir, 'dist'),
           RELAY: join(webDir, '.vercel/output/functions/api/ws.func/index.mjs'),
+          ICE: join(webDir, '.vercel/output/functions/api/ice.func/index.mjs'),
+          // No network beyond this machine: no STUN server to ask, and no TURN server.
+          ICE_STUN: 'none',
           HEADERS: JSON.stringify(headers),
           REDIS_URL: `redis://127.0.0.1:${redisPort}`,
           RELAY_SECRET: SECRET,
@@ -140,6 +143,7 @@ export async function startStack(name: string): Promise<Stack> {
     HOME: home,
     TMUX_TMPDIR: tmux,
     TERM: 'xterm-256color',
+    COPYPASTA_TEST_PUSH: '1',
   }
   return {
     home,

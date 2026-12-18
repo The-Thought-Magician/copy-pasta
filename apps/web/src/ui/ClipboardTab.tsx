@@ -3,12 +3,15 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import type { Connection } from '../net/connection.ts'
 import { ClipboardHistory } from './ClipboardHistory.tsx'
 import { errorText } from './errors.ts'
+import { OpenLink } from './OpenLink.tsx'
 
 type Props = {
   conn: Connection
   clipboard: { writeText(text: string): Promise<void> }
   schedule(task: () => void, ms: number): () => void
   visible: boolean
+  // Set only when the laptop listed "link" in its features.
+  canOpenLinks?: boolean
 }
 
 type Notice = { error: boolean; text: string }
@@ -27,7 +30,7 @@ async function ask<T extends AgentMessage['t']>(
   return reply as Extract<AgentMessage, { t: T }>
 }
 
-export function ClipboardTab({ conn, clipboard, schedule, visible }: Props) {
+export function ClipboardTab({ conn, clipboard, schedule, visible, canOpenLinks }: Props) {
   const [text, setText] = useState('')
   const [password, setPassword] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -101,61 +104,71 @@ export function ClipboardTab({ conn, clipboard, schedule, visible }: Props) {
 
   return (
     <section className="tab">
-      <h2>Send to laptop</h2>
-      <div className="field">
-        <label htmlFor={inputId}>Text to send</label>
-        {password ? (
-          <input
-            id={inputId}
-            type="password"
-            autoComplete="off"
-            value={text}
-            onChange={(event) => setText(event.target.value)}
-          />
-        ) : (
-          <textarea
-            id={inputId}
-            rows={4}
-            value={text}
-            onChange={(event) => setText(event.target.value)}
-          />
-        )}
-      </div>
-      <label className="switch">
-        <input
-          type="checkbox"
-          role="switch"
-          aria-checked={password}
-          checked={password}
-          onChange={(event) => setPassword(event.target.checked)}
-        />
-        Password
-      </label>
-      <button type="button" className="btn primary block" disabled={busy || !text} onClick={send}>
-        {busy ? 'Sending' : 'Send to laptop'}
-      </button>
-
-      <h2>From laptop</h2>
-      <button type="button" className="btn" onClick={get}>
-        Get from laptop
-      </button>
-      {received && (
-        <div className="received">
-          {received.pushed && <p>Sent by the laptop</p>}
-          <pre>{received.secret && !shown ? MASK : received.text}</pre>
-          <div className="row">
-            {received.secret && (
-              <button type="button" className="btn" onClick={() => setShown(!shown)}>
-                {shown ? 'Hide' : 'Show'}
-              </button>
+      <section className="group">
+        <h2 className="group-title">Send to laptop</h2>
+        <div className="list">
+          <div className="list-pad field">
+            <label htmlFor={inputId}>Text to send</label>
+            {password ? (
+              <input
+                id={inputId}
+                type="password"
+                autoComplete="off"
+                value={text}
+                onChange={(event) => setText(event.target.value)}
+              />
+            ) : (
+              <textarea
+                id={inputId}
+                rows={4}
+                value={text}
+                onChange={(event) => setText(event.target.value)}
+              />
             )}
-            <button type="button" className="btn" onClick={() => copy(received.text)}>
-              Copy
-            </button>
           </div>
+          <label className="switch list-row">
+            <input
+              type="checkbox"
+              role="switch"
+              aria-checked={password}
+              checked={password}
+              onChange={(event) => setPassword(event.target.checked)}
+            />
+            Password
+          </label>
         </div>
-      )}
-      <ClipboardHistory conn={conn} clipboard={clipboard} visible={visible} />
+        <button type="button" className="btn primary block" disabled={busy || !text} onClick={send}>
+          {busy ? 'Sending' : 'Send to laptop'}
+        </button>
+      </section>
+
+      {canOpenLinks && <OpenLink conn={conn} />}
+
+      <section className="group">
+        <h2 className="group-title">From laptop</h2>
+        <div className="list">
+          <button type="button" className="list-row action" onClick={get}>
+            Get from laptop
+          </button>
+          {received && (
+            <div className="list-pad received">
+              {received.pushed && <p className="hint">Sent by the laptop</p>}
+              <pre>{received.secret && !shown ? MASK : received.text}</pre>
+              <div className="row">
+                {received.secret && (
+                  <button type="button" className="btn text" onClick={() => setShown(!shown)}>
+                    {shown ? 'Hide' : 'Show'}
+                  </button>
+                )}
+                <button type="button" className="btn text" onClick={() => copy(received.text)}>
+                  Copy
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      </section>
+      <ClipboardHistory conn={conn} clipboard={clipboard} visible={visible} onGet={get} />
       {notice && <p role={notice.error ? 'alert' : 'status'}>{notice.text}</p>}
     </section>
   )

@@ -11,15 +11,39 @@ function setup() {
   const terminals = new FakeTerminals()
   const sent: AgentMessage[] = []
   const state = { allowed: true }
+  const audited: string[] = []
   const control = createTermControl({
     terminals,
     allowed: () => state.allowed,
+    owner: 'dev-1',
+    audit: (action, detail) => audited.push(detail === undefined ? action : `${action} ${detail}`),
     post: async (message) => {
       sent.push(message)
     },
   })
-  return { terminals, sent, control, state }
+  return { terminals, sent, control, state, audited }
 }
+
+describe('activity', () => {
+  it('records which device opened a terminal, and the shell', async () => {
+    const { terminals, control, audited } = setup()
+    await control.handle({ t: 'term.open', re: 'r1', shell: 'powershell', cols: 80, rows: 24 })
+    expect(terminals.openers.get(ID)).toBe('dev-1')
+    expect(audited).toEqual(['terminal.opened powershell'])
+  })
+
+  it('records a terminal that is closed, and nothing when closing fails', async () => {
+    const { terminals, control, audited } = setup()
+    await control.handle({ t: 'term.open', re: 'r1', shell: 'zsh', cols: 80, rows: 24 })
+    audited.length = 0
+    terminals.failure = new TermError('failed', 'x')
+    await control.handle({ t: 'term.kill', id: ID })
+    expect(audited).toEqual([])
+    terminals.failure = undefined
+    await control.handle({ t: 'term.kill', id: ID })
+    expect(audited).toEqual(['terminal.closed'])
+  })
+})
 
 describe('term.open', () => {
   it('opens, attaches and answers with the new id', async () => {
@@ -148,6 +172,15 @@ describe('input, resize and detach', () => {
   })
 })
 
+describe('term.typed', () => {
+  it('logs how many characters a saved command typed, and nothing else', async () => {
+    const { control, sent, audited } = setup()
+    await control.handle({ t: 'term.typed', id: ID, length: 12 })
+    expect(audited).toEqual(['text.typed 12 characters'])
+    expect(sent).toEqual([])
+  })
+})
+
 describe('term.kill', () => {
   it('detaches locally and kills the session', async () => {
     const { terminals, control, sent } = setup()
@@ -217,5 +250,39 @@ describe('a session that locks while tmux is busy', () => {
     await pending
     expect(terminals.attachments[0]?.detaches).toBe(0)
     expect(sent).toEqual([{ t: 'term.opened', re: 'r1', id: ID }])
+  })
+})
+
+describe('term.read and term.line', () => {
+  it('answers term.read with the text of the terminal', async () => {
+    const { terminals, sent, control } = setup()
+    await control.handle({ t: 'term.read', re: 'r1', id: ID })
+    expect(terminals.calls).toEqual([`read ${ID}`])
+    expect(sent).toEqual([{ t: 'term.text', re: 'r1', text: 'one\ntwo' }])
+  })
+
+  it('answers term.line with the line that covers the row', async () => {
+    const { terminals, sent, control } = setup()
+    await control.handle({ t: 'term.line', re: 'r2', id: ID, row: 7 })
+    expect(terminals.calls).toEqual([`line ${ID} 7`])
+    expect(sent).toEqual([{ t: 'term.text', re: 'r2', text: 'a whole line' }])
+  })
+
+  it('does not need the terminal to be attached', async () => {
+    const { sent, control } = setup()
+    await control.handle({ t: 'term.read', re: 'r1', id: OTHER })
+    expect(sent).toHaveLength(1)
+  })
+
+  it('answers a failure with its code and the request id', async () => {
+    const { terminals, sent, control } = setup()
+    terminals.failure = new TermError('unsupported', 'select the text instead')
+    await control.handle({ t: 'term.line', re: 'r3', id: ID, row: 0 })
+    terminals.failure = new TermError('unknown', 'unknown terminal')
+    await control.handle({ t: 'term.read', re: 'r4', id: ID })
+    expect(sent).toEqual([
+      { t: 'error', code: 'unsupported', message: 'select the text instead', re: 'r3' },
+      { t: 'error', code: 'unknown', message: 'unknown terminal', re: 'r4' },
+    ])
   })
 })

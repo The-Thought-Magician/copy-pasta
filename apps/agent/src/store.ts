@@ -47,7 +47,7 @@ export async function readSecretFile(path: string): Promise<string | undefined> 
   return readFile(path, 'utf8')
 }
 
-function parseJson(text: string, name: string): unknown {
+export function parseJson(text: string, name: string): unknown {
   try {
     return JSON.parse(text)
   } catch {
@@ -55,7 +55,7 @@ function parseJson(text: string, name: string): unknown {
   }
 }
 
-function check<T extends z.ZodType>(schema: T, value: unknown, name: string): z.infer<T> {
+export function check<T extends z.ZodType>(schema: T, value: unknown, name: string): z.infer<T> {
   const parsed = schema.safeParse(value)
   if (parsed.success) return parsed.data
   const fields = [...new Set(parsed.error.issues.map((issue) => issue.path.join('.') || '(file)'))]

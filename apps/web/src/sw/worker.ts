@@ -1,5 +1,13 @@
+import { SHARE_PATH, type Shared, sharedFromForm } from '../share.ts'
+
 type Respondable = {
-  request: { url: string; method: string; mode: string }
+  request: {
+    url: string
+    method: string
+    mode: string
+    headers: { get(name: string): string | null }
+    formData(): Promise<FormData>
+  }
   respondWith(response: Promise<Response>): void
 }
 
@@ -21,7 +29,13 @@ export type WorkerScope = {
   location: { origin: string }
 }
 
-export type WorkerOptions = { version: string; shell: string[] }
+export type WorkerOptions = {
+  version: string
+  shell: string[]
+  // Where a share from the phone's share menu waits for the app to open.
+  shares: { put(item: Shared): Promise<void> }
+  now(): number
+}
 
 const PREFIX = 'copy-pasta-'
 
@@ -55,6 +69,29 @@ export function installWorker(scope: WorkerScope, options: WorkerOptions): void 
 
   scope.addEventListener('fetch', (event: Respondable) => {
     const url = new URL(event.request.url)
+    if (
+      event.request.method === 'POST' &&
+      url.origin === scope.location.origin &&
+      url.pathname === SHARE_PATH
+    ) {
+      // A share from the phone's share menu is a navigation with no web page behind it, so the browser marks it `none`
+      // (or sends no mark, in an older browser). A form on another site is `cross-site` or `same-site` and is refused,
+      // so that no page can plant a share. This reading of Fetch Metadata is not tested on every phone.
+      const site = event.request.headers.get('Sec-Fetch-Site')
+      const fromPage = site === 'cross-site' || site === 'same-site'
+      // The share is kept on the phone and the app opens; a share that cannot be kept opens the app with nothing to send.
+      const read: Promise<FormData | undefined> = fromPage
+        ? Promise.resolve(undefined)
+        : event.request.formData()
+      event.respondWith(
+        read
+          .then((form) => form && sharedFromForm(form, options.now()))
+          .then((item) => item && options.shares.put(item))
+          .catch(() => undefined)
+          .then(() => Response.redirect(`${scope.location.origin}/`, 303)),
+      )
+      return
+    }
     if (event.request.method !== 'GET' || url.origin !== scope.location.origin) return
     if (url.pathname.startsWith('/api/')) return
     if (event.request.mode === 'navigate') {

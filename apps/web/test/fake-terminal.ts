@@ -1,3 +1,4 @@
+import type { Direction } from '../src/terminal/gestures.ts'
 import type { CreateTerminal, TerminalHandle } from '../src/terminal/xterm.ts'
 import type { Viewport } from '../src/viewport.ts'
 
@@ -18,6 +19,8 @@ export class FakeTerminal implements TerminalHandle {
   selected = ''
   screenText = ''
   cleared = 0
+  rowTexts: string[] = []
+  tapListeners = new Set<(row: number) => void>()
 
   markScrolled(): void {
     this.scrolled = true
@@ -80,6 +83,56 @@ export class FakeTerminal implements TerminalHandle {
 
   screen(): string {
     return this.screenText
+  }
+
+  row(row: number): string {
+    return this.rowTexts[row] ?? ''
+  }
+
+  onTap(listener: (row: number) => void): () => void {
+    this.tapListeners.add(listener)
+    return () => {
+      this.tapListeners.delete(listener)
+    }
+  }
+
+  tap(row: number): void {
+    for (const listener of [...this.tapListeners]) listener(row)
+  }
+
+  font = 14
+  pinchListeners = new Set<(size: number) => void>()
+  flickListeners = new Set<(direction: Direction) => void>()
+
+  fontSize(): number {
+    return this.font
+  }
+
+  setFontSize(size: number): void {
+    this.font = size
+  }
+
+  onPinch(listener: (size: number) => void): () => void {
+    this.pinchListeners.add(listener)
+    return () => {
+      this.pinchListeners.delete(listener)
+    }
+  }
+
+  onFlick(listener: (direction: Direction) => void): () => void {
+    this.flickListeners.add(listener)
+    return () => {
+      this.flickListeners.delete(listener)
+    }
+  }
+
+  pinch(size: number): void {
+    this.font = size
+    for (const listener of [...this.pinchListeners]) listener(size)
+  }
+
+  flick(direction: Direction): void {
+    for (const listener of [...this.flickListeners]) listener(direction)
   }
 
   clearSelection(): void {

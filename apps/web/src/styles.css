@@ -1,29 +1,61 @@
+/*
+ * Tokens first, then the shared components (lists, buttons, segmented control, sheet, empty state).
+ * Screen sections follow; features append their own sections at the very end of the file.
+ * --line is an outline that carries meaning (a control edge) and keeps 3:1 against --bg and --surface.
+ * --separator is a hairline between rows and is decoration only.
+ */
 :root {
-  --bg: #ffffff;
-  --fg: #1a1a1a;
-  --muted: #555555;
-  --line: #c8c8c8;
-  --surface: #f2f2f2;
+  --bg: #f2f2f7;
+  --surface: #ffffff;
+  --fg: #111111;
+  --muted: #5c5c61;
+  --line: #7c7c82;
+  --separator: #d1d1d6;
+  --track: #e3e3e8;
+  --segment: #ffffff;
+  --pressed: #e5e5ea;
   --accent: #1d4ed8;
   --on-accent: #ffffff;
   --danger: #b00020;
+  --ok: #1a7f37;
+  --shadow: 0 1px 3px rgb(0 0 0 / 0.25);
+  --scrim: rgb(0 0 0 / 0.4);
+  --s1: 4px;
+  --s2: 8px;
+  --s3: 12px;
+  --s4: 16px;
+  --s6: 24px;
+  --s8: 32px;
+  --r-control: 10px;
+  --r-sheet: 14px;
+  --fs-body: 17px;
+  --fs-secondary: 15px;
+  --fs-footnote: 13px;
+  --fs-title: 20px;
   --vvh: 100dvh;
   color-scheme: light dark;
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  font-size: 17px;
-  line-height: 1.45;
+  font-size: var(--fs-body);
+  line-height: 1.4;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #121212;
-    --fg: #ededed;
-    --muted: #b0b0b0;
-    --line: #4a4a4a;
-    --surface: #1f1f1f;
+    --bg: #000000;
+    --surface: #1c1c1e;
+    --fg: #f5f5f7;
+    --muted: #a1a1a6;
+    --line: #8e8e93;
+    --separator: #38383a;
+    --track: #2c2c2e;
+    --segment: #636366;
+    --pressed: #2c2c2e;
     --accent: #8ab4ff;
     --on-accent: #0b1b3a;
     --danger: #ff8a96;
+    --ok: #3fb950;
+    --shadow: 0 1px 3px rgb(0 0 0 / 0.6);
+    --scrim: rgb(0 0 0 / 0.6);
   }
 }
 
@@ -39,21 +71,34 @@ body,
   background: var(--bg);
   color: var(--fg);
   overscroll-behavior: none;
-}
-
-.app {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: calc(env(safe-area-inset-top) + 8px) calc(env(safe-area-inset-right) + 12px)
-    calc(env(safe-area-inset-bottom) + 8px) calc(env(safe-area-inset-left) + 12px);
   overflow: hidden;
 }
 
+/* Top bar, one scrolling area, tab bar. The page itself never scrolls. */
+.app {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* Positioned, so that a hidden field far down the tab cannot make the page itself taller. */
 .panel-area {
+  position: relative;
+  display: flex;
   flex: 1;
+  flex-direction: column;
+  gap: var(--s6);
   min-height: 0;
+  padding: var(--s4) calc(env(safe-area-inset-right) + var(--s4)) var(--s4)
+    calc(env(safe-area-inset-left) + var(--s4));
+  /* A focused field is scrolled to with this much room around it. */
+  scroll-padding: var(--s6) 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.panel-area > * {
+  flex: none;
 }
 
 .panel-area[hidden] {
@@ -65,15 +110,12 @@ body,
 .tab {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding: 12px;
+  gap: var(--s6);
+  padding: var(--s4);
 }
 
 .app .panel,
-.app .tab {
-  padding-inline: 0;
-}
-
+.app .tab,
 .app .stack {
   padding: 0;
 }
@@ -81,18 +123,24 @@ body,
 .row {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--s2);
   align-items: center;
 }
 
 h1,
 h2 {
   margin: 0;
-  font-size: 1.2rem;
+  font-size: var(--fs-title);
+  font-weight: 600;
 }
 
-.tab h2:not(:first-child) {
-  margin-top: 12px;
+/* A heading belongs to what follows it more than to what came before. */
+.tab > h2 {
+  margin-bottom: calc(var(--s2) * -1);
+}
+
+.tab > h2:not(:first-child) {
+  margin-top: var(--s4);
 }
 
 p {
@@ -101,22 +149,21 @@ p {
 
 .hint {
   color: var(--muted);
-  font-size: 0.9rem;
+  font-size: var(--fs-secondary);
 }
 
 .btn,
-.tab-button,
 input:not(.xterm-helper-textarea),
 textarea:not(.xterm-helper-textarea),
 select {
   min-height: 44px;
   min-width: 44px;
-  padding: 8px 14px;
+  padding: var(--s2) var(--s3);
   font: inherit;
   color: var(--fg);
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--r-control);
 }
 
 .btn {
@@ -131,10 +178,19 @@ select {
   width: 100%;
 }
 
+/* The one main action of a screen. */
 .btn.primary {
   background: var(--accent);
   color: var(--on-accent);
   border-color: var(--accent);
+  font-weight: 600;
+}
+
+/* A secondary action: plain blue text. */
+.btn.text {
+  background: transparent;
+  color: var(--accent);
+  border-color: transparent;
 }
 
 .btn.danger {
@@ -142,15 +198,25 @@ select {
   border-color: var(--danger);
 }
 
-.btn[aria-pressed="true"],
-.tab-button[aria-selected="true"] {
-  background: var(--accent);
-  color: var(--on-accent);
-  border-color: var(--accent);
+.btn.text.danger {
+  border-color: transparent;
 }
 
-.btn:disabled {
-  opacity: 0.6;
+/* A choice that is on, outside a segmented control: tinted, never the filled look of an action. */
+.btn[aria-pressed="true"] {
+  background: var(--pressed);
+  color: var(--accent);
+  border-color: var(--accent);
+  font-weight: 600;
+}
+
+/* One disabled look for every control. */
+.btn:disabled,
+input:disabled,
+textarea:disabled,
+select:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
 }
 
 :focus-visible {
@@ -158,46 +224,355 @@ select {
   outline-offset: 2px;
 }
 
-.tabs {
+/* A grouped list, as in iPhone Settings: a rounded card of rows on the grey page. */
+.group {
   display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
+  flex-direction: column;
+  gap: var(--s2);
+  min-width: 0;
 }
 
-.tab-button {
-  flex: 1 1 auto;
-  padding-inline: 8px;
-  white-space: nowrap;
+.group-title {
+  margin: 0 var(--s4);
+  color: var(--muted);
+  font-size: var(--fs-footnote);
+  font-weight: 400;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
 }
 
-.statusbar {
+.group-note {
+  margin: 0 var(--s4);
+  color: var(--muted);
+  font-size: var(--fs-footnote);
+}
+
+.list {
   display: flex;
-  justify-content: space-between;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  list-style: none;
+  background: var(--surface);
+  border-radius: var(--r-control);
+}
+
+.list > li {
+  display: flex;
+  flex-direction: column;
+}
+
+.list > * + * {
+  border-top: 1px solid var(--separator);
+}
+
+.list-row {
+  display: flex;
+  flex: none;
   align-items: center;
-  gap: 8px;
+  gap: var(--s3);
+  width: 100%;
+  min-height: 44px;
+  padding: var(--s2) var(--s4);
+  font: inherit;
+  text-align: left;
+  color: var(--fg);
+  background: transparent;
+  border: 0;
+  border-radius: 0;
 }
 
-.status {
+.list-row:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+button.list-row:active {
+  background: var(--pressed);
+}
+
+.list-row:focus-visible,
+.history-item:focus-visible {
+  outline-offset: -3px;
+}
+
+.list-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.list-value {
+  flex: none;
+  max-width: 55%;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+  text-align: right;
+}
+
+.list-detail {
+  display: block;
+  color: var(--muted);
+  font-size: var(--fs-secondary);
+}
+
+.list-chevron {
+  flex: none;
+  color: var(--muted);
+}
+
+.list-row.action {
+  color: var(--accent);
+}
+
+.list-row.danger {
+  color: var(--danger);
+}
+
+.list-pad {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  padding: var(--s3) var(--s4);
+}
+
+/* A choice of one: a grey track with a raised selected segment. */
+.segmented {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  background: var(--track);
+  border: 1px solid var(--line);
+  border-radius: var(--r-control);
+}
+
+.segmented > .btn {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 40px;
+  padding-inline: var(--s2);
+  color: var(--fg);
+  background: transparent;
+  border-color: transparent;
+  border-radius: 8px;
+  font-weight: 400;
+}
+
+.segmented > .btn[aria-pressed="true"],
+.segmented > .btn[aria-checked="true"] {
+  background: var(--segment);
+  color: var(--fg);
+  border-color: var(--line);
+  box-shadow: var(--shadow);
+  font-weight: 600;
+}
+
+/* A bottom sheet over the tab bar. */
+.sheet-layer {
+  position: fixed;
+  z-index: 30;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+}
+
+.sheet-scrim {
+  position: absolute;
+  inset: 0;
+  padding: 0;
+  background: var(--scrim);
+  border: 0;
+}
+
+.sheet {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s4);
+  width: min(100%, 520px);
+  max-height: 85dvh;
+  margin-inline: auto;
+  padding: var(--s2) calc(env(safe-area-inset-right) + var(--s4))
+    calc(env(safe-area-inset-bottom) + var(--s4)) calc(env(safe-area-inset-left) + var(--s4));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--bg);
+  border-radius: var(--r-sheet) var(--r-sheet) 0 0;
+}
+
+.sheet-handle {
+  flex: none;
+  align-self: center;
+  width: 36px;
+  height: 5px;
+  background: var(--line);
+  border-radius: 3px;
+}
+
+.sheet-title {
+  font-size: var(--fs-title);
+  font-weight: 600;
+  text-align: center;
+}
+
+/* Says why a list is empty and what to do next. */
+.empty {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  padding: var(--s4);
+  background: var(--surface);
+  border-radius: var(--r-control);
+}
+
+.empty-title {
+  font-weight: 600;
+}
+
+.empty-text {
+  color: var(--muted);
+  font-size: var(--fs-secondary);
+}
+
+.topbar {
+  position: relative;
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--s2);
+  padding: calc(env(safe-area-inset-top) + var(--s2)) calc(env(safe-area-inset-right) + var(--s4))
+    var(--s2) calc(env(safe-area-inset-left) + var(--s4));
+  background: var(--surface);
+  border-bottom: 1px solid var(--separator);
+}
+
+.topbar-conn {
+  position: relative;
+  flex: none;
+}
+
+.topbar-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding-inline: var(--s2);
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--fs-footnote);
+  font-weight: 600;
+  white-space: nowrap;
+  background: transparent;
+  border: 0;
+  border-radius: var(--r-control);
+}
+
+.topbar-dot {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border: 2px solid currentColor;
+  border-radius: 50%;
+}
+
+.state-direct,
+.state-turn,
+.state-relay {
+  color: var(--ok);
+}
+
+.state-offline,
+.state-identity-failed,
+.state-unpaired {
+  color: var(--danger);
+}
+
+.state-connecting,
+.state-locked {
+  color: var(--muted);
+}
+
+/* A filled dot is a connection that is up; a ring is one that is not. */
+.state-direct .topbar-dot,
+.state-turn .topbar-dot,
+.state-relay .topbar-dot {
+  background: currentColor;
+}
+
+.topbar-pop {
+  position: absolute;
+  z-index: 6;
+  top: 100%;
+  right: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  width: max-content;
+  max-width: min(18rem, calc(100vw - 2 * var(--s4)));
+  padding: var(--s3) var(--s4);
+  font-size: var(--fs-secondary);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-control);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.3);
+}
+
+.topbar-pop-title {
+  font-weight: 600;
+}
+
+.topbar-lock {
+  flex: none;
+  padding-inline: var(--s3);
+}
+
+.tabbar {
+  display: flex;
+  flex: none;
+  padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  background: var(--surface);
+  border-top: 1px solid var(--separator);
+}
+
+.tabbar-tab {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-width: 0;
+  min-height: 56px;
+  padding: var(--s2) 0;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--muted);
+  background: transparent;
+  border: 0;
+  border-top: 3px solid transparent;
+}
+
+.tabbar-label {
+  max-width: 100%;
   min-width: 0;
   overflow: hidden;
-  font-weight: 600;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
 
-.status.connected {
+.tabbar-tab[aria-selected="true"] {
   color: var(--accent);
-}
-
-.status.offline,
-.status.identity-failed {
-  color: var(--danger);
+  border-top-color: var(--accent);
 }
 
 .field {
+  position: relative;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--s1);
 }
 
 textarea:not(.xterm-helper-textarea) {
@@ -205,14 +580,18 @@ textarea:not(.xterm-helper-textarea) {
   width: 100%;
 }
 
-.field input[type="password"] {
+.field input[type="password"],
+.field input[type="url"] {
   width: 100%;
 }
 
+/* The text sits left and the switch right; the switch stays first in the page order. */
 .switch {
   display: flex;
+  flex-direction: row-reverse;
   align-items: center;
-  gap: 12px;
+  justify-content: space-between;
+  gap: var(--s4);
   min-height: 44px;
 }
 
@@ -263,11 +642,6 @@ textarea:not(.xterm-helper-textarea) {
   border: 0;
 }
 
-.visually-hidden:focus-visible + .btn {
-  outline: 3px solid var(--accent);
-  outline-offset: 2px;
-}
-
 .code {
   font-size: 2rem;
   font-weight: 700;
@@ -277,39 +651,40 @@ textarea:not(.xterm-helper-textarea) {
 
 .check {
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--r-control);
 }
 
 .camera video {
   width: 100%;
-  border-radius: 8px;
+  border-radius: var(--r-control);
 }
 
 .overlay {
   position: fixed;
+  z-index: 20;
   inset: 0;
   display: grid;
   place-items: center;
-  padding: 16px;
+  padding: var(--s4);
 }
 
 .backdrop {
   position: absolute;
   inset: 0;
-  background: rgb(0 0 0 / 0.55);
+  background: var(--scrim);
   border: 0;
 }
 
 .dialog {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--s4);
   position: relative;
   max-width: 420px;
-  padding: 20px;
-  background: var(--bg);
+  padding: var(--s6);
+  background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--r-sheet);
 }
 
 .sessions {
@@ -344,6 +719,40 @@ textarea:not(.xterm-helper-textarea) {
   touch-action: none;
 }
 
+/* A class that sets display would otherwise win over the hidden attribute. */
+.terminal [hidden] {
+  display: none;
+}
+
+.term-text-view {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  gap: 8px;
+  min-height: 0;
+}
+
+.term-text {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 8px;
+  overflow: auto;
+  background: #000000;
+  color: #ffffff;
+  border-radius: 8px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 13px;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.term-text pre {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 /* Over the terminal rather than above it: a line that comes and goes would resize the shell. */
 .term-note {
   position: absolute;
@@ -375,47 +784,11 @@ textarea:not(.xterm-helper-textarea) {
   grid-column: span 2;
 }
 
-.transfers {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.settings summary {
-  min-height: 44px;
-  display: flex;
-  align-items: center;
-}
-
-.field {
-  position: relative;
-}
-
 .transfer {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 12px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-}
-
-.history {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.history-box {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+  gap: var(--s2);
+  padding: var(--s3) var(--s4);
 }
 
 .history-item {
@@ -426,13 +799,13 @@ textarea:not(.xterm-helper-textarea) {
   width: 100%;
   min-width: 0;
   min-height: 44px;
-  padding: 8px 14px;
+  padding: var(--s2) var(--s4);
   font: inherit;
   text-align: left;
   color: var(--fg);
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: 8px;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
 }
 
 .history-preview {
@@ -448,4 +821,909 @@ textarea:not(.xterm-helper-textarea) {
   margin: 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.term-owner {
+  flex-basis: 100%;
+  color: var(--muted);
+  font-size: 0.9rem;
+  overflow-wrap: anywhere;
+}
+
+.devices-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s6);
+  overflow-y: auto;
+  scroll-padding: var(--s6) 0;
+  padding: calc(env(safe-area-inset-top) + 8px) calc(env(safe-area-inset-right) + 16px)
+    calc(env(safe-area-inset-bottom) + 16px) calc(env(safe-area-inset-left) + 16px);
+  background: var(--bg);
+  color: var(--fg);
+}
+
+.device {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+}
+
+.nav-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.device-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.device-tag {
+  padding: 0 8px;
+  font-size: var(--fs-footnote);
+  font-weight: 400;
+  color: var(--muted);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+}
+
+.device-line {
+  color: var(--muted);
+  font-size: var(--fs-secondary);
+}
+
+.activity-item {
+  display: flex;
+  flex-direction: column;
+  overflow-wrap: anywhere;
+}
+
+.activity-time {
+  color: var(--muted);
+  font-size: var(--fs-footnote);
+}
+
+.devices-screen .field select {
+  width: 100%;
+}
+
+.notify-kind select {
+  flex: none;
+  max-width: 50%;
+}
+
+.ask {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ask-dialog {
+  width: min(100%, 420px);
+  max-height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  border: 2px solid var(--accent);
+}
+
+.ask-count {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.ask-actions {
+  display: flex;
+  flex-wrap: nowrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.ask-actions .btn {
+  flex: 1 1 0;
+  min-width: 0;
+  padding-inline: 8px;
+}
+
+.ask-title {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.ask-detail {
+  margin: 0;
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: 50dvh;
+  overflow: auto;
+  padding: 8px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 0.8125rem;
+}
+
+.ask-hint {
+  margin: 0;
+  font-size: 0.875rem;
+}
+
+.ask-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+}
+
+.laptop-switch {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.laptop-switch-button {
+  justify-content: flex-start;
+  gap: 8px;
+  max-width: 100%;
+  padding-inline: 4px;
+  font-size: 1rem;
+  font-weight: 700;
+  background: transparent;
+  border-color: transparent;
+}
+
+.laptop-switch-name {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.laptop-switch-list {
+  position: absolute;
+  z-index: 5;
+  inset-inline: 16px;
+  top: calc(100% - 4px);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 60dvh;
+  margin: 0;
+  padding: 8px;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.3);
+  overflow-y: auto;
+  list-style: none;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.laptop-switch-item {
+  width: 100%;
+  justify-content: flex-start;
+  overflow-wrap: anywhere;
+}
+
+.laptop-switch-item[aria-current="true"] {
+  border-color: var(--accent);
+  font-weight: 600;
+}
+
+.share-sheet,
+.saved-commands {
+  width: min(100%, 420px);
+  max-height: 85dvh;
+  overflow-y: auto;
+}
+
+.share-target {
+  color: var(--muted);
+}
+
+.share-preview {
+  max-height: 8em;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  padding: 8px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.share-files {
+  margin: 0;
+  padding-left: 1.2em;
+  overflow-wrap: anywhere;
+}
+
+.share-actions,
+.saved-commands-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.share-actions .btn,
+.saved-commands-actions .btn {
+  flex: 1 1 auto;
+}
+
+.saved-commands-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.saved-commands-item {
+  display: flex;
+  gap: 8px;
+}
+
+.saved-commands-use {
+  flex: 1 1 auto;
+  min-width: 0;
+  justify-content: space-between;
+  gap: 8px;
+  text-align: left;
+}
+
+.saved-commands-text {
+  min-width: 0;
+  overflow: hidden;
+  font-family: ui-monospace, monospace;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.saved-commands-enter {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+}
+
+.saved-commands-note {
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+/* After the rules for .btn inside other classes, so that the focus ring is the more specific last word. */
+.visually-hidden:focus-visible + .btn {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Approve sheet and waiting banner */
+.approve-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  gap: 12px;
+  min-height: 0;
+}
+
+/* The request scrolls; the buttons below it stay in view. */
+.sheet:has(.approve-body) {
+  max-height: calc(100dvh - env(safe-area-inset-top) - 8px);
+  overflow: hidden;
+}
+
+.approve-scroll {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.approve-scroll > * {
+  flex: none;
+}
+
+@media (max-height: 700px) {
+  .approve-first {
+    font-size: 1.05rem;
+  }
+
+  .approve-actions {
+    flex-direction: row;
+  }
+
+  .approve-actions .btn {
+    flex: 1 1 0;
+    min-width: 0;
+    font-size: 0.875rem;
+  }
+
+  .approve-apart {
+    margin-top: 0;
+    padding-top: 8px;
+  }
+}
+
+.approve-meta {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.approve-first {
+  margin: 0;
+  font-size: 1.25rem;
+  font-weight: 600;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.approve-more {
+  margin: 0;
+  max-height: 40dvh;
+  overflow: auto;
+  padding: 8px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 0.8125rem;
+}
+
+.approve-fold {
+  align-self: flex-start;
+  min-height: 44px;
+  padding: 0 4px;
+  font: inherit;
+  color: var(--accent);
+  background: transparent;
+  border: 0;
+}
+
+.approve-hint {
+  margin: 0;
+  font-size: 0.875rem;
+}
+
+.approve-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.approve-apart {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.waiting-banner {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px calc(env(safe-area-inset-right) + 16px) 4px calc(env(safe-area-inset-left) + 16px);
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+  font-size: 0.875rem;
+}
+
+.waiting-text {
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.waiting-review {
+  flex: none;
+  min-height: 44px;
+  padding: 0 8px;
+  font: inherit;
+  font-weight: 600;
+  color: var(--accent);
+  background: transparent;
+  border: 0;
+}
+
+.tabbar-tab {
+  position: relative;
+}
+
+.tabbar-badge {
+  position: absolute;
+  top: 4px;
+  left: calc(50% + 6px);
+  min-width: 18px;
+  padding: 0 5px;
+  font-size: 0.7rem;
+  font-weight: 700;
+  line-height: 18px;
+  text-align: center;
+  color: #ffffff;
+  background: #c62828;
+  border-radius: 9px;
+}
+
+/* Terminal gestures */
+.term-menu-box {
+  position: relative;
+  margin-left: auto;
+}
+
+.term-menu {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  z-index: 5;
+  margin-top: 4px;
+  padding: 4px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 4px 12px #00000040;
+  white-space: nowrap;
+}
+
+/* One tap: lit for the next key, drawn as an outline so it differs from a locked key. */
+.btn.key[data-hold="once"] {
+  background: var(--surface);
+  color: var(--accent);
+  border: 2px solid var(--accent);
+}
+
+/* Double tap: filled, with a lock in the corner. */
+.btn.key[data-hold="locked"] {
+  position: relative;
+  background: var(--accent);
+  color: var(--on-accent);
+  border-color: var(--accent);
+}
+
+.key-lock {
+  position: absolute;
+  top: 1px;
+  right: 2px;
+  font-size: 9px;
+  line-height: 1;
+}
+
+/* Top bar status and empty states */
+button.topbar-state {
+  /* The word takes only its own width, so the laptop name gets the rest of the line.
+     Lock is shown only while connected, so the longer words never share the line with it. */
+  appearance: none;
+  gap: 5px;
+  padding-inline: 4px;
+  font: inherit;
+  font-size: var(--fs-footnote);
+  font-weight: 600;
+  text-align: left;
+}
+
+.topbar-state.state-connected {
+  color: var(--ok);
+}
+
+.topbar-state.state-connected .topbar-dot {
+  background: currentColor;
+}
+
+.topbar-state.state-connecting .topbar-dot,
+.topbar-state.state-locked .topbar-dot {
+  border-style: solid;
+}
+
+.topbar-state.state-offline .topbar-dot,
+.topbar-state.state-identity-failed .topbar-dot,
+.topbar-state.state-unpaired .topbar-dot {
+  border-style: dashed;
+}
+
+.topbar-status {
+  position: relative;
+  flex: none;
+}
+
+.topbar-pop {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  z-index: 20;
+  min-width: 14rem;
+  max-width: calc(100vw - 32px);
+  padding: 12px 16px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--fg);
+}
+
+.topbar-pop dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 12px;
+  margin: 0;
+}
+
+.topbar-pop dt {
+  color: var(--muted);
+}
+
+.topbar-pop dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.empty-state {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+}
+
+.empty-state p {
+  margin: 0;
+}
+
+.empty-why {
+  font-weight: 600;
+}
+
+.empty-next {
+  color: var(--muted);
+}
+
+/* Approvals */
+.approvals {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s4);
+  min-width: 0;
+}
+
+.approvals-head {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+}
+
+.approvals-title {
+  font-size: var(--fs-title);
+  font-weight: 600;
+}
+
+.approvals-notice {
+  margin: 0;
+  padding: var(--s2) var(--s4);
+  color: var(--danger);
+  font-size: var(--fs-secondary);
+}
+
+.approvals-rule {
+  font-family: ui-monospace, monospace;
+  font-size: var(--fs-secondary);
+}
+
+.approvals-state-waiting {
+  color: var(--danger);
+}
+
+.approvals-input {
+  width: 100%;
+  min-height: 44px;
+  padding: 0 var(--s3);
+  font: inherit;
+  font-family: ui-monospace, monospace;
+  color: var(--fg);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-control);
+}
+
+/* Screen and terminal gestures */
+/* The Screen tab fills the room between the bars; every class here starts with desk- or menu-. */
+.panel-area:has(> .desk-tab) {
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+}
+
+.panel-area > .desk-tab {
+  flex: 1;
+  gap: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.desk-bar {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  min-height: 44px;
+  padding: 2px 8px;
+}
+
+/* Labels set the width of the monitor buttons, so large text never clips them. */
+.desk-bar .segmented {
+  flex: none;
+}
+
+.desk-bar .segmented > .btn {
+  flex: 0 0 auto;
+  min-width: max-content;
+  padding-inline: var(--s3);
+  white-space: nowrap;
+}
+
+.desk-bar-fill {
+  flex: 1;
+}
+
+.desk-body {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+/* The picture is moved and zoomed by the page's own code, so the browser must not scroll, zoom or refresh on a touch. */
+.desk-pad {
+  position: relative;
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  place-items: center;
+  overflow: hidden;
+  background: var(--track);
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.desk-stage {
+  position: relative;
+  transform-origin: center;
+}
+
+.desk-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  -webkit-user-drag: none;
+}
+
+.desk-empty {
+  padding: 16px;
+}
+
+.desk-pointer {
+  position: absolute;
+  width: 0;
+  height: 0;
+  transform-origin: 0 0;
+  pointer-events: none;
+}
+
+.desk-pointer::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 18px;
+  height: 26px;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 26'%3E%3Cpath d='M1 1v20l5-5 4 9 3-1.5-4-9h7z' fill='%23fff' stroke='%23000' stroke-width='1.5' stroke-linejoin='round'/%3E%3C/svg%3E")
+    no-repeat;
+  filter: drop-shadow(0 1px 2px #00000080);
+}
+
+.desk-pointer-down::before {
+  filter: drop-shadow(0 0 0 var(--accent)) drop-shadow(0 0 3px var(--accent));
+}
+
+/* Over the picture, so a message that comes and goes does not move anything. */
+.desk-note {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  left: 8px;
+  margin: 0;
+  padding: 6px 10px;
+  border-radius: var(--r-control);
+  background: var(--surface);
+  border: 1px solid var(--separator);
+  font-size: var(--fs-secondary);
+  pointer-events: none;
+}
+
+.desk-note:empty {
+  display: none;
+}
+
+.desk-tip {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  left: 8px;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-height: calc(100% - 16px);
+  padding: 12px;
+  overflow: auto;
+  background: var(--surface);
+  border: 1px solid var(--separator);
+  border-radius: var(--r-sheet);
+  box-shadow: var(--shadow);
+}
+
+.desk-tip ul {
+  margin: 0;
+  padding-left: 1.2em;
+}
+
+.desk-set {
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+
+/* One field, out of sight, that the keyboard button focuses to bring up the phone keyboard. */
+textarea.desk-field {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  width: 1px;
+  min-width: 0;
+  height: 1px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  resize: none;
+  pointer-events: none;
+}
+
+.desk-keys {
+  display: grid;
+  flex: none;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+  padding: 4px 8px;
+}
+
+/* A modifier on for one key is outlined; one that stays on is filled. */
+.btn.mod-once {
+  color: var(--accent);
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.btn.mod-locked {
+  color: var(--on-accent);
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.menu {
+  position: relative;
+}
+
+.menu-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  padding: 0;
+  background: transparent;
+  border: 0;
+}
+
+.menu-list {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  z-index: 21;
+  display: flex;
+  flex-direction: column;
+  min-width: 14rem;
+  max-height: 70dvh;
+  padding: 4px;
+  overflow: auto;
+  background: var(--surface);
+  border: 1px solid var(--separator);
+  border-radius: var(--r-sheet);
+  box-shadow: var(--shadow);
+}
+
+.menu-item {
+  min-height: 44px;
+  padding: 8px 12px;
+  font: inherit;
+  color: var(--fg);
+  text-align: start;
+  background: none;
+  border: 0;
+  border-radius: var(--r-control);
+}
+
+.menu-item:disabled {
+  opacity: 0.45;
+}
+
+.menu-item:not(:disabled):active {
+  background: var(--pressed);
+}
+
+.approvals-row {
+  min-height: 44px;
+  padding-block: 0;
+}
+
+.approvals-row .btn.text {
+  flex: none;
+  padding-inline: var(--s2);
+}
+
+/* The result of an answer: a full-width line above the tab bar, not part of the page. */
+.ask {
+  position: fixed;
+  z-index: 20;
+  right: calc(env(safe-area-inset-right) + var(--s3));
+  bottom: calc(env(safe-area-inset-bottom) + 64px);
+  left: calc(env(safe-area-inset-left) + var(--s3));
+}
+
+.ask .ask-notice {
+  justify-content: space-between;
+  flex-wrap: nowrap;
+  padding: var(--s2) var(--s2) var(--s2) var(--s4);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-control);
+}
+
+/* The last item scrolls fully clear of the tab bar on every tab. */
+.panel-area:not(:has(> .desk-tab))::after {
+  content: "";
+  flex: none;
+  height: var(--s6);
+}
+
+/* A 390 px line holds a 15-letter laptop name, the word and Lock; a 320 px line shortens only the name. */
+.topbar {
+  gap: var(--s1);
+  padding-inline: calc(env(safe-area-inset-left) + 12px) calc(env(safe-area-inset-right) + 12px);
+}
+
+.topbar .laptop-switch-button {
+  gap: 6px;
+  font-size: 0.95rem;
+}
+
+.topbar .topbar-lock {
+  padding-inline: 10px;
 }

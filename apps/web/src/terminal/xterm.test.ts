@@ -86,9 +86,21 @@ describe('createXterm', () => {
   })
 
   describe('finger scrolling', () => {
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date'] })
+    })
+
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    // A drag is slow: every move comes a while after the last, so none of it is a flick.
     function touch(container: HTMLElement, type: string, ...ys: number[]) {
+      if (type === 'touchmove') vi.advanceTimersByTime(300)
       const event = new Event(type, { bubbles: true })
-      Object.defineProperty(event, 'touches', { value: ys.map((clientY) => ({ clientY })) })
+      Object.defineProperty(event, 'touches', {
+        value: ys.map((clientY) => ({ clientX: 0, clientY })),
+      })
       container.dispatchEvent(event)
     }
 
@@ -286,10 +298,20 @@ describe('createXterm', () => {
 })
 
 describe('taking text off the screen', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
   // A finger, which carries a point in both directions where the scroll tests only need one.
   function finger(container: HTMLElement, type: string, x: number, y: number) {
     const event = new Event(type, { bubbles: true, cancelable: true })
-    Object.defineProperty(event, 'touches', { value: [{ clientX: x, clientY: y }] })
+    // A finger that lifted is no longer among the touches.
+    const touches = type === 'touchend' ? [] : [{ clientX: x, clientY: y }]
+    Object.defineProperty(event, 'touches', { value: touches })
     container.dispatchEvent(event)
     return event
   }
@@ -338,6 +360,7 @@ describe('taking text off the screen', () => {
     finger(container, 'touchstart', 5, 5)
     handle.setSelecting(false)
     finger(container, 'touchstart', 5, 5)
+    vi.advanceTimersByTime(300)
     finger(container, 'touchmove', 5, 5 + 17 * 4)
     expect(select).toHaveBeenCalledTimes(1)
     expect(scroll).toHaveBeenLastCalledWith(-4)
@@ -380,6 +403,61 @@ describe('taking text off the screen', () => {
     handle.dispose()
   })
 
+  it('reports a tap that stays in one cell, with its row, and not a drag or a scroll', () => {
+    const { container, handle } = setup()
+    const { cols, rows } = handle.fit()
+    measure(container, cols, rows)
+    const taps: number[] = []
+    const off = handle.onTap((row) => taps.push(row))
+    handle.setSelecting(true)
+    finger(container, 'touchstart', 5, 17 * 2 + 5)
+    finger(container, 'touchmove', 7, 17 * 2 + 9)
+    finger(container, 'touchend', 7, 17 * 2 + 9)
+    expect(taps).toEqual([2])
+    finger(container, 'touchstart', 5, 5)
+    finger(container, 'touchmove', 25, 5)
+    finger(container, 'touchend', 25, 5)
+    finger(container, 'touchstart', 5, 5)
+    finger(container, 'touchmove', 5, 25)
+    finger(container, 'touchend', 5, 25)
+    expect(taps).toEqual([2])
+    finger(container, 'touchstart', 5, 5)
+    finger(container, 'touchend', 5, 5)
+    expect(taps).toEqual([2, 0])
+    off()
+    finger(container, 'touchstart', 5, 5)
+    finger(container, 'touchend', 5, 5)
+    expect(taps).toEqual([2, 0])
+    handle.dispose()
+  })
+
+  it('does not report a tap outside select mode, or after the finger left no cell', () => {
+    const { container, handle } = setup()
+    const { cols, rows } = handle.fit()
+    measure(container, cols, rows)
+    const taps: number[] = []
+    handle.onTap((row) => taps.push(row))
+    finger(container, 'touchstart', 5, 5)
+    finger(container, 'touchend', 5, 5)
+    handle.setSelecting(true)
+    container.querySelector('.xterm-screen')?.remove()
+    finger(container, 'touchstart', 5, 5)
+    finger(container, 'touchend', 5, 5)
+    expect(taps).toEqual([])
+    handle.dispose()
+  })
+
+  it('gives one row as drawn', async () => {
+    const { handle } = setup()
+    handle.fit()
+    await handle.write('first\r\nsecond   ')
+    expect(handle.row(0)).toBe('first')
+    expect(handle.row(1)).toBe('second')
+    expect(handle.row(2)).toBe('')
+    expect(handle.row(9999)).toBe('')
+    handle.dispose()
+  })
+
   it('selects nothing for a finger without a point, a drag with no start, or a screen not drawn yet', () => {
     const select = vi.spyOn(Terminal.prototype, 'select')
     const { container, handle } = setup()
@@ -413,6 +491,185 @@ describe('taking text off the screen', () => {
   it('gives nothing for a screen that has not been written to', () => {
     const { handle } = setup()
     expect(handle.screen()).toBe('')
+    handle.dispose()
+  })
+})
+
+describe('flicks and pinches', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  type Finger = { clientX: number; clientY: number }
+  function touches(container: HTMLElement, type: string, ...fingers: Finger[]) {
+    const event = new Event(type, { bubbles: true, cancelable: true })
+    Object.defineProperty(event, 'touches', { value: fingers })
+    container.dispatchEvent(event)
+    return event
+  }
+  const at = (clientX: number, clientY: number): Finger => ({ clientX, clientY })
+
+  function flicks() {
+    const made = setup()
+    const seen: string[] = []
+    made.handle.onFlick((direction) => seen.push(direction))
+    return { ...made, seen }
+  }
+
+  it('reports a quick stroke in the direction the finger went', () => {
+    const { container, handle, seen } = flicks()
+    const stroke = (to: Finger) => {
+      touches(container, 'touchstart', at(100, 100))
+      vi.advanceTimersByTime(100)
+      touches(container, 'touchmove', to)
+      touches(container, 'touchend')
+    }
+    stroke(at(100, 40))
+    stroke(at(100, 160))
+    stroke(at(40, 100))
+    stroke(at(160, 100))
+    expect(seen).toEqual(['up', 'down', 'left', 'right'])
+    handle.dispose()
+  })
+
+  it('does not scroll while a stroke could still be a flick', () => {
+    const scroll = vi.spyOn(Terminal.prototype, 'scrollLines')
+    const { container, handle } = flicks()
+    touches(container, 'touchstart', at(100, 100))
+    vi.advanceTimersByTime(100)
+    touches(container, 'touchmove', at(100, 20))
+    expect(scroll).not.toHaveBeenCalled()
+    handle.dispose()
+  })
+
+  it('scrolls at once for a long quick swipe and sends no arrow, even if it ends short', () => {
+    const scroll = vi.spyOn(Terminal.prototype, 'scrollLines')
+    const { container, handle, seen } = flicks()
+    touches(container, 'touchstart', at(100, 400))
+    vi.advanceTimersByTime(10)
+    touches(container, 'touchmove', at(100, 400 - 17 * 10))
+    expect(scroll).toHaveBeenLastCalledWith(10)
+    touches(container, 'touchmove', at(100, 400 - 40))
+    touches(container, 'touchend')
+    expect(seen).toEqual([])
+    handle.dispose()
+  })
+
+  it('keeps scrolling for a slow drag and sends no arrow', () => {
+    const scroll = vi.spyOn(Terminal.prototype, 'scrollLines')
+    const { container, handle, seen } = flicks()
+    touches(container, 'touchstart', at(100, 100))
+    vi.advanceTimersByTime(400)
+    touches(container, 'touchmove', at(100, 100 - 17 * 3))
+    touches(container, 'touchend')
+    expect(scroll).toHaveBeenLastCalledWith(3)
+    expect(seen).toEqual([])
+    handle.dispose()
+  })
+
+  it('sends nothing for a short stroke or a tap', () => {
+    const { container, handle, seen } = flicks()
+    touches(container, 'touchstart', at(100, 100))
+    touches(container, 'touchmove', at(100, 80))
+    touches(container, 'touchend')
+    touches(container, 'touchstart', at(100, 100))
+    touches(container, 'touchend')
+    touches(container, 'touchstart')
+    touches(container, 'touchend')
+    expect(seen).toEqual([])
+    handle.dispose()
+  })
+
+  it('stops reporting to a listener that left', () => {
+    const { container, handle } = setup()
+    const seen: string[] = []
+    const off = handle.onFlick((direction) => seen.push(direction))
+    off()
+    touches(container, 'touchstart', at(100, 100))
+    touches(container, 'touchmove', at(100, 20))
+    touches(container, 'touchend')
+    expect(seen).toEqual([])
+    handle.dispose()
+  })
+
+  it('does not flick in select mode', () => {
+    const { container, handle, seen } = flicks()
+    handle.setSelecting(true)
+    touches(container, 'touchstart', at(100, 100))
+    touches(container, 'touchmove', at(100, 20))
+    touches(container, 'touchend')
+    expect(seen).toEqual([])
+    handle.dispose()
+  })
+
+  it('changes the font size with two fingers, between 10 and 22', () => {
+    const { container, handle } = setup()
+    const sizes: number[] = []
+    handle.onPinch((size) => sizes.push(size))
+    expect(handle.fontSize()).toBe(14)
+    touches(container, 'touchstart', at(0, 0), at(100, 0))
+    const move = touches(container, 'touchmove', at(0, 0), at(150, 0))
+    expect(move.defaultPrevented).toBe(true)
+    touches(container, 'touchmove', at(0, 0), at(150, 0))
+    touches(container, 'touchmove', at(0, 0), at(1000, 0))
+    touches(container, 'touchmove', at(0, 0), at(10, 0))
+    expect(sizes).toEqual([21, 22, 10])
+    expect(handle.fontSize()).toBe(10)
+    expect(container.querySelector('.xterm')).not.toBeNull()
+    handle.dispose()
+  })
+
+  it('draws with the font it is given, kept in range', () => {
+    const { handle } = setup()
+    handle.setFontSize(18)
+    expect(handle.fontSize()).toBe(18)
+    handle.setFontSize(99)
+    expect(handle.fontSize()).toBe(22)
+    handle.dispose()
+  })
+
+  it('stops reporting a pinch to a listener that left', () => {
+    const { container, handle } = setup()
+    const sizes: number[] = []
+    const off = handle.onPinch((size) => sizes.push(size))
+    off()
+    touches(container, 'touchstart', at(0, 0), at(100, 0))
+    touches(container, 'touchmove', at(0, 0), at(150, 0))
+    expect(sizes).toEqual([])
+    handle.dispose()
+  })
+
+  it('ignores the finger left after a pinch, and does not flick or scroll with it', () => {
+    const scroll = vi.spyOn(Terminal.prototype, 'scrollLines')
+    const { container, handle, seen } = flicks()
+    touches(container, 'touchstart', at(0, 100))
+    touches(container, 'touchstart', at(0, 100), at(100, 100))
+    touches(container, 'touchend', at(0, 100))
+    vi.advanceTimersByTime(400)
+    touches(container, 'touchmove', at(0, 0))
+    touches(container, 'touchend')
+    expect(scroll).not.toHaveBeenCalled()
+    expect(seen).toEqual([])
+    touches(container, 'touchstart', at(100, 100))
+    vi.advanceTimersByTime(100)
+    touches(container, 'touchmove', at(100, 20))
+    touches(container, 'touchend')
+    expect(seen).toEqual(['up'])
+    handle.dispose()
+  })
+
+  it('scrolls by rows that grow with the font', () => {
+    const scroll = vi.spyOn(Terminal.prototype, 'scrollLines')
+    const { container, handle } = setup()
+    handle.setFontSize(22)
+    touches(container, 'touchstart', at(0, 200))
+    vi.advanceTimersByTime(400)
+    touches(container, 'touchmove', at(0, 200 - 27 * 2))
+    expect(scroll).toHaveBeenLastCalledWith(2)
     handle.dispose()
   })
 })

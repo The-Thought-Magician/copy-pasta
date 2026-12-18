@@ -243,6 +243,33 @@ describe('history', () => {
     await act(async () =>
       conn.last.resolve({ t: 'clip.list', re: 'r1', state: 'available', items: [] }),
     )
-    expect(screen.getByText('The history is empty.')).toBeInTheDocument()
+    expect(screen.getByText('No history yet.')).toBeInTheDocument()
+  })
+})
+
+describe('open on laptop', () => {
+  function render2(canOpenLinks: boolean) {
+    const conn = new FakeConnection()
+    render(
+      <ClipboardTab
+        conn={conn}
+        clipboard={{ writeText: async () => {} }}
+        schedule={new FakeScheduler().schedule}
+        visible
+        canOpenLinks={canOpenLinks}
+      />,
+    )
+  }
+
+  it('shows the section under "Send to laptop" when the laptop can open links', () => {
+    render2(true)
+    const headings = screen.getAllByRole('heading').map((heading) => heading.textContent)
+    expect(headings.slice(0, 3)).toEqual(['Send to laptop', 'Open on laptop', 'From laptop'])
+  })
+
+  it('hides it otherwise, so an older laptop is never asked', () => {
+    render2(false)
+    expect(screen.queryByText('Open on laptop')).toBeNull()
+    expect(screen.queryByLabelText('Link to open')).toBeNull()
   })
 })

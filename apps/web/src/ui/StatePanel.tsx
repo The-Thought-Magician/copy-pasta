@@ -29,37 +29,34 @@ export function StatePanel({
       return (
         <section className="panel">
           <h1>Connecting</h1>
-          <p>Reaching your laptop. This takes a few seconds.</p>
+          <p>Reaching your laptop.</p>
         </section>
       )
     case 'offline':
       return (
         <section className="panel">
           <h1>Laptop offline</h1>
-          <p>
-            Check that the laptop is on and the copy-pasta agent is running. This app keeps trying
-            and connects by itself when the laptop is back.
-          </p>
+          <p>The laptop is off, asleep or offline, or the copy-pasta agent is not running.</p>
+          <p>This app connects by itself when the laptop is back.</p>
+          <button type="button" className="btn" onClick={onRetry}>
+            Try now
+          </button>
         </section>
       )
     case 'identity-failed':
       return (
         <section className="panel">
           <h1>Laptop not recognised</h1>
-          <p>
-            The laptop did not prove it is the laptop you paired, so the app stopped. If you
-            reinstalled copy-pasta on the laptop, use Forget this laptop in Settings and pair again.
-          </p>
+          <p>This laptop did not prove it is the one you paired, so the app stopped.</p>
+          <p>If you reinstalled copy-pasta on it, use Forget this laptop below and pair again.</p>
         </section>
       )
     case 'unpaired':
       return (
         <section className="panel">
           <h1>This laptop no longer accepts this phone</h1>
-          <p>
-            The pairing has expired or was removed on the laptop. Use Forget this laptop in Settings
-            and pair again. If you think this is temporary, try again.
-          </p>
+          <p>The pairing expired or was removed on the laptop.</p>
+          <p>Use Forget this laptop below and pair again, or try again if this may be temporary.</p>
           <button type="button" className="btn" onClick={onRetry}>
             Try again
           </button>

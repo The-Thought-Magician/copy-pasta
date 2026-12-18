@@ -1,6 +1,7 @@
 import type { PhoneMessage } from '@copy-pasta/protocol'
-import { useState, useSyncExternalStore } from 'react'
+import { useId, useState, useSyncExternalStore } from 'react'
 import { type Connection, ConnectionLostError } from '../net/connection.ts'
+import { BottomSheet } from './BottomSheet.tsx'
 import { ConfirmDialog } from './ConfirmDialog.tsx'
 import { errorText } from './errors.ts'
 
@@ -9,44 +10,50 @@ type Action = Extract<PhoneMessage, { t: 'power' }>['action']
 const ACTIONS: {
   action: Action
   label: string
-  title: string
+  // Said in the sheet, under the label.
+  about: string
+  // The question in the confirm dialog; it names the laptop.
+  ask(name: string): string
   effect: string
   offline: boolean
 }[] = [
   {
     action: 'shutdown',
     label: 'Shut down',
-    title: 'Shut down the laptop?',
-    effect:
-      'The laptop turns off. It must be woken by hand, at the laptop, before you can use it again.',
+    about: 'Turns the laptop off. Wake it at the laptop.',
+    ask: (name) => `Shut down ${name}?`,
+    effect: 'The laptop turns off. It must be woken by hand, at the laptop.',
     offline: true,
   },
   {
     action: 'restart',
     label: 'Restart',
-    title: 'Restart the laptop?',
-    effect:
-      'The laptop goes offline for a minute or two while it restarts. It reconnects by itself.',
+    about: 'Back online in a minute or two.',
+    ask: (name) => `Restart ${name}?`,
+    effect: 'The laptop goes offline for a minute or two, then reconnects by itself.',
     offline: true,
   },
   {
     action: 'sleep',
     label: 'Sleep',
-    title: 'Put the laptop to sleep?',
+    about: 'Wakes on a key press at the laptop.',
+    ask: (name) => `Put ${name} to sleep?`,
     effect: 'The laptop goes offline. It must be woken by hand, at the laptop.',
     offline: true,
   },
   {
     action: 'hibernate',
     label: 'Hibernate',
-    title: 'Hibernate the laptop?',
-    effect: 'The laptop saves its session and turns off. It must be woken by hand, at the laptop.',
+    about: 'Saves your work and turns off. Wake it at the laptop.',
+    ask: (name) => `Hibernate ${name}?`,
+    effect: 'The laptop saves its work and turns off. It must be woken by hand, at the laptop.',
     offline: true,
   },
   {
     action: 'lock',
     label: 'Lock screen',
-    title: 'Lock the laptop screen?',
+    about: 'Locks the screen. Terminals and transfers keep running.',
+    ask: (name) => `Lock the screen of ${name}?`,
     effect: 'The Windows screen locks. Terminals and transfers keep running.',
     offline: false,
   },
@@ -62,14 +69,20 @@ const OTHER_LOCK = 'The laptop screen locks. Terminals and transfers keep runnin
 
 type Notice = { error: boolean; text: string }
 
+const RED: Action[] = ['shutdown', 'restart']
+
+// One row in More that opens a sheet with the power actions of the laptop; each asks before it acts.
 export function PowerTab({ conn }: { conn: Connection }) {
-  const { system } = useSyncExternalStore(conn.subscribe, conn.getSnapshot)
+  const headingId = useId()
+  const { system, host } = useSyncExternalStore(conn.subscribe, conn.getSnapshot)
+  const name = host || 'this laptop'
   const choices = ACTIONS.filter((choice) => !system || system.power.includes(choice.action)).map(
     (choice) => {
       if (choice.action !== 'lock' || system?.os === 'wsl' || !system) return choice
       return { ...choice, effect: system.os === 'darwin' ? MAC_LOCK.effect : OTHER_LOCK }
     },
   )
+  const [open, setOpen] = useState(false)
   const [asking, setAsking] = useState<(typeof ACTIONS)[number] | undefined>()
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState<Notice | undefined>()
@@ -99,25 +112,54 @@ export function PowerTab({ conn }: { conn: Connection }) {
   }
 
   return (
-    <section className="tab">
-      <h2>Power</h2>
-      <div className="stack">
-        {choices.map((choice) => (
-          <button
-            key={choice.action}
-            type="button"
-            className="btn"
-            disabled={busy}
-            onClick={() => setAsking(choice)}
-          >
-            {choice.label}
-          </button>
-        ))}
+    <section className="group" aria-labelledby={headingId}>
+      <h2 id={headingId} className="group-title">
+        Power
+      </h2>
+      <div className="list">
+        <button
+          type="button"
+          className="list-row"
+          disabled={busy}
+          aria-haspopup="dialog"
+          onClick={() => setOpen(true)}
+        >
+          <span className="list-label">Power…</span>
+          <span className="list-chevron" aria-hidden="true">
+            ›
+          </span>
+        </button>
       </div>
-      {notice && <p role={notice.error ? 'alert' : 'status'}>{notice.text}</p>}
+      {notice && (
+        <p className="group-note" role={notice.error ? 'alert' : 'status'}>
+          {notice.text}
+        </p>
+      )}
+      {open && (
+        <BottomSheet title={`Power · ${name}`} onClose={() => setOpen(false)}>
+          <div className="list">
+            {choices.map((choice) => (
+              <button
+                key={choice.action}
+                type="button"
+                className={`list-row${RED.includes(choice.action) ? ' danger' : ''}`}
+                onClick={() => {
+                  setOpen(false)
+                  setAsking(choice)
+                }}
+              >
+                <span className="list-label">
+                  {choice.label}
+                  <span className="list-detail">{choice.about}</span>
+                </span>
+              </button>
+            ))}
+          </div>
+        </BottomSheet>
+      )}
       {asking && (
         <ConfirmDialog
-          title={asking.title}
+          title={asking.ask(name)}
           confirmLabel={asking.label}
           onConfirm={() => run(asking)}
           onCancel={() => setAsking(undefined)}

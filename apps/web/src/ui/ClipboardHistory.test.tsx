@@ -28,12 +28,17 @@ const list = (re: string, change: Partial<List> = {}): List => ({
 })
 
 function setup(visible = true) {
+  const onGet = vi.fn()
   const conn = new FakeConnection()
   const clipboard = { writeText: vi.fn(async () => {}) }
-  const view = render(<ClipboardHistory conn={conn} clipboard={clipboard} visible={visible} />)
+  const view = render(
+    <ClipboardHistory conn={conn} clipboard={clipboard} visible={visible} onGet={onGet} />,
+  )
   const again = (next: boolean) =>
-    view.rerender(<ClipboardHistory conn={conn} clipboard={clipboard} visible={next} />)
-  return { conn, clipboard, again, user: userEvent.setup() }
+    view.rerender(
+      <ClipboardHistory conn={conn} clipboard={clipboard} visible={next} onGet={onGet} />,
+    )
+  return { conn, clipboard, again, onGet, user: userEvent.setup() }
 }
 
 async function shown() {
@@ -80,10 +85,13 @@ describe('loading', () => {
   })
 
   it('says when the history is empty', async () => {
-    const { user, conn } = setup()
+    const { user, conn, onGet } = setup()
     await user.click(screen.getByRole('button', { name: 'Show history' }))
     await act(async () => conn.last.resolve(list('r1', { items: [] })))
-    expect(screen.getByText('The history is empty.')).toBeInTheDocument()
+    expect(screen.getByText('No history yet.')).toBeInTheDocument()
+    expect(screen.getByText('Text you copy on the laptop shows here.')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Get from laptop' }))
+    expect(onGet).toHaveBeenCalledOnce()
     expect(screen.queryByRole('listitem')).toBeNull()
   })
 
@@ -102,7 +110,8 @@ describe('loading', () => {
     const { user, conn } = setup()
     await user.click(screen.getByRole('button', { name: 'Show history' }))
     await act(async () => conn.last.resolve(list('r1', { state: 'unsupported', items: [] })))
-    expect(screen.getByText('This laptop has no clipboard history to show.')).toBeInTheDocument()
+    expect(screen.getByText('This laptop has no clipboard history.')).toBeInTheDocument()
+    expect(screen.getByText('Update copy-pasta on the laptop.')).toBeInTheDocument()
   })
 
   it('shows a request error and lets the owner try again', async () => {

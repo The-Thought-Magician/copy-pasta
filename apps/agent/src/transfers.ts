@@ -1,4 +1,5 @@
 import {
+  ACTIONS,
   type AgentMessage,
   type FileChunk,
   type FileMessage,
@@ -6,6 +7,7 @@ import {
   FileSender,
   type FileSource,
 } from '@copy-pasta/protocol'
+import { sizeText } from './activity.ts'
 import type { Inbox, Incoming } from './inbox.ts'
 import { errorCode, type Logger } from './log.ts'
 import type { openSource } from './outbox.ts'
@@ -36,9 +38,11 @@ type TransferDeps = {
   openSource: typeof openSource
   post(message: AgentMessage | FileChunk): Promise<void>
   log: Logger
+  // The activity log gets the size of a finished transfer and nothing else about the file.
+  audit(action: string, detail: string): void
 }
 
-type InJob = { kind: 'in'; incoming: Incoming }
+type InJob = { kind: 'in'; incoming: Incoming; size: number }
 type OutJob = {
   kind: 'out'
   sender: FileSender
@@ -54,7 +58,13 @@ type OutJob = {
 
 export type Held = Pick<OutJob, 'cancel' | 'fail' | 'unchanged'>
 
-export function createTransfers({ inbox, openSource: open, post, log }: TransferDeps): Transfers {
+export function createTransfers({
+  inbox,
+  openSource: open,
+  post,
+  log,
+  audit,
+}: TransferDeps): Transfers {
   const jobs = new Map<string, InJob | OutJob>()
 
   async function postAll(messages: FileMessage[]): Promise<void> {
@@ -70,6 +80,7 @@ export function createTransfers({ inbox, openSource: open, post, log }: Transfer
       try {
         await incoming.finish()
         log('file.received')
+        audit(ACTIONS.fileReceived, sizeText(job.size))
       } catch (error) {
         log('file.finish_failed', { code: errorCode(error) })
         out = [
@@ -95,8 +106,10 @@ export function createTransfers({ inbox, openSource: open, post, log }: Transfer
   async function settleOut(id: string, job: OutJob, messages: FileMessage[]): Promise<void> {
     await postAll(messages)
     const { status, reason } = job.sender
-    if (status === 'done') await finishOut(id, job, { ok: true })
-    else if (status === 'cancelled' || status === 'failed') {
+    if (status === 'done') {
+      audit(ACTIONS.fileSent, sizeText(job.source.size))
+      await finishOut(id, job, { ok: true })
+    } else if (status === 'cancelled' || status === 'failed') {
       await finishOut(id, job, { ok: false, reason: `${reason}` })
     }
   }
@@ -121,7 +134,7 @@ export function createTransfers({ inbox, openSource: open, post, log }: Transfer
       await cancelWith(message.id, 'io')
       return
     }
-    const job: InJob = { kind: 'in', incoming }
+    const job: InJob = { kind: 'in', incoming, size: message.size }
     jobs.set(message.id, job)
     await settleIn(message.id, job, await incoming.receiver.handle(message))
   }

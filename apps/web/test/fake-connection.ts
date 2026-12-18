@@ -1,5 +1,6 @@
-import type { AgentMessage, FileChunk, PhoneMessage } from '@copy-pasta/protocol'
+import type { AgentMessage, Assertion, FileChunk, PhoneMessage } from '@copy-pasta/protocol'
 import type { Connection, Snapshot } from '../src/net/connection.ts'
+import { assertion } from './fixtures.ts'
 
 type Waiting = {
   message: PhoneMessage
@@ -16,6 +17,7 @@ export class FakeConnection implements Connection {
     unlocking: false,
     problem: undefined,
     system: undefined,
+    features: undefined,
   }
   listeners = new Set<() => void>()
   messageListeners = new Set<(message: AgentMessage | FileChunk) => void>()
@@ -24,6 +26,8 @@ export class FakeConnection implements Connection {
   unlocks = 0
   locks = 0
   sendResult = true
+  asserted: Uint8Array[] = []
+  assertFailure: Error | undefined
 
   starts = 0
 
@@ -59,6 +63,12 @@ export class FakeConnection implements Connection {
 
   async unlock(): Promise<void> {
     this.unlocks += 1
+  }
+
+  async assert(challenge: Uint8Array): Promise<Assertion> {
+    this.asserted.push(challenge)
+    if (this.assertFailure) throw this.assertFailure
+    return assertion
   }
 
   lock(): void {

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import type { Page } from 'playwright-core'
+import type { Locator, Page } from 'playwright-core'
 import type { Phone } from './phone.ts'
 import { scratch } from './stack.ts'
 import { sleep, until } from './util.ts'
@@ -14,7 +14,7 @@ async function problems(page: Page): Promise<string[]> {
     const found: string[] = []
     const wide = innerWidth
     if (document.documentElement.scrollWidth > wide) found.push('the page scrolls sideways')
-    const skip = '.xterm, .visually-hidden, [hidden]'
+    const skip = '.xterm, .visually-hidden, [hidden], .desk-pad'
     for (const element of document.body.querySelectorAll('*')) {
       const box = element.getBoundingClientRect()
       if (box.width === 0 || element.closest(skip)) continue
@@ -31,21 +31,129 @@ async function problems(page: Page): Promise<string[]> {
   })
 }
 
+// The frame of the app: one top bar, one scrolling area, one tab bar, nothing behind the bars.
+async function frame(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const found: string[] = []
+    const app = document.querySelector('.app')
+    if (!app) return found
+    const high = innerHeight
+    const wide = innerWidth
+    const bar = document.querySelector('.topbar')
+    const tabs = document.querySelector('.tabbar')
+    const inside = (name: string, element: Element | null) => {
+      if (!element) return found.push(`there is no ${name}`)
+      const box = element.getBoundingClientRect()
+      if (box.top < -0.5 || box.bottom > high + 0.5 || box.left < -0.5 || box.right > wide + 0.5)
+        found.push(`the ${name} is not fully on screen`)
+    }
+    inside('top bar', bar)
+    if (document.querySelector('.overlay, .sheet-layer')) {
+      // A dialog or a sheet stays above the tab bar.
+      if (tabs) {
+        const box = tabs.getBoundingClientRect()
+        const top = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)
+        if (!top?.closest('.overlay, .sheet-layer')) found.push('the tab bar is above a dialog')
+      }
+      // A sheet rests on the bottom edge and does not outgrow the screen.
+      const sheet = document.querySelector('.sheet')
+      if (sheet) {
+        const box = sheet.getBoundingClientRect()
+        if (Math.abs(box.bottom - high) > 1)
+          found.push(`the sheet ends at ${box.bottom} of ${high}`)
+        if (box.top < 0) found.push('the sheet is taller than the screen')
+        if (box.left < -0.5 || box.right > wide + 0.5)
+          found.push('the sheet is wider than the screen')
+      }
+      return found
+    }
+    if (document.querySelector('.devices-screen')) return found
+    if (document.documentElement.scrollHeight > high + 1 || scrollY !== 0)
+      found.push(
+        `the page scrolls (height ${document.documentElement.scrollHeight} of ${high}, at ${scrollY})`,
+      )
+    if (app.scrollHeight > app.clientHeight + 1) found.push('the app is taller than the screen')
+    const panel = document.querySelector<HTMLElement>('.panel-area:not([hidden])')
+    if (!panel || !bar) return found.concat('there is no panel')
+    if (tabs) inside('tab bar', tabs)
+    const floor = tabs ? tabs.getBoundingClientRect().top : high
+    const ceiling = bar.getBoundingClientRect().bottom
+    const panelBox = panel.getBoundingClientRect()
+    if (panelBox.top < ceiling - 1 || panelBox.bottom > floor + 1)
+      found.push('the panel reaches under a bar')
+    const skip = '.xterm, [hidden], .visually-hidden, .desk-pad *, .term-text *, option'
+    const items = [...panel.querySelectorAll('*')].filter((element) => {
+      const box = element.getBoundingClientRect()
+      return box.width > 0 && box.height > 0 && !element.closest(skip)
+    })
+    panel.scrollTop = panel.scrollHeight
+    const lowest = Math.max(...items.map((element) => element.getBoundingClientRect().bottom))
+    if (lowest > floor + 1) found.push(`the end of the tab is behind the tab bar (${lowest})`)
+    panel.scrollTop = 0
+    const highest = Math.min(...items.map((element) => element.getBoundingClientRect().top))
+    if (highest < ceiling - 1) found.push(`the top of the tab is behind the top bar (${highest})`)
+    // One scroll container: the panel. Panes that show a long text or a picture on their own are the exception.
+    const own = '.xterm-viewport, .term-text, .desk-pad, textarea'
+    for (const element of items) {
+      const style = getComputedStyle(element)
+      const scrolls = ['auto', 'scroll'].includes(style.overflowY)
+      if (scrolls && element.scrollHeight > element.clientHeight + 1 && !element.matches(own))
+        found.push(
+          `a scroll box inside the tab: <${element.tagName.toLowerCase()} class="${element.className}">`,
+        )
+    }
+    return found
+  })
+}
+
+export type Point = { x: number; y: number }
+
+// Fingers on the screen, as the browser gets them from a real touch: all the points that are down, then all of them moved, then none.
+export async function fingers(
+  phone: Phone,
+  type: 'touchStart' | 'touchMove' | 'touchEnd',
+  points: Point[],
+): Promise<void> {
+  await phone.cdp.send('Input.dispatchTouchEvent', {
+    type,
+    touchPoints: points.map((point, index) => ({ x: point.x, y: point.y, id: index + 1 })),
+  })
+}
+
+// Moves the fingers a little at a time, which is how a hand moves and how the page tells a scroll from a pinch.
+export async function slide(phone: Phone, from: Point[], to: Point[], steps = 7): Promise<void> {
+  for (let n = 1; n <= steps; n += 1) {
+    const share = n / steps
+    await fingers(
+      phone,
+      'touchMove',
+      from.map((point, index) => ({
+        x: point.x + ((to[index]?.x ?? point.x) - point.x) * share,
+        y: point.y + ((to[index]?.y ?? point.y) - point.y) * share,
+      })),
+    )
+    await sleep(30)
+  }
+}
+
 async function layout(phone: Phone, name: string): Promise<void> {
   const { page } = phone
-  const checks: [number, string | undefined][] = [
-    [390, undefined],
-    [320, undefined],
+  const checks: [number, number, string | undefined][] = [
+    [390, 844, undefined],
+    [320, 844, undefined],
   ]
-  if (name.startsWith('clipboard')) checks.push([320, '24px'])
-  for (const [width, size] of checks) {
-    await page.setViewportSize({ width, height: 844 })
+  // A terminal on screen would be fitted to a shorter screen, and its lines would move.
+  if (!/^(terminal-|saved)/.test(name)) checks.push([320, 568, undefined])
+  if (name.startsWith('clipboard') || name.startsWith('screen') || name.startsWith('path-badge'))
+    checks.push([320, 844, '24px'])
+  for (const [width, height, size] of checks) {
+    await page.setViewportSize({ width, height })
     if (size)
       await page.evaluate((px) => document.documentElement.style.setProperty('font-size', px), size)
     await sleep(150)
-    const found = await problems(page)
+    const found = [...(await problems(page)), ...(await frame(page))]
     if (size) await page.evaluate(() => document.documentElement.style.removeProperty('font-size'))
-    assert.deepEqual(found, [], `${name} at ${width} px${size ? ` with ${size} text` : ''}`)
+    assert.deepEqual(found, [], `${name} at ${width}x${height}${size ? ` with ${size} text` : ''}`)
   }
   await page.setViewportSize({ width: 390, height: 844 })
   await sleep(150)
@@ -60,10 +168,23 @@ export async function shot(phone: Phone, name: string, scrollTo?: string): Promi
       .evaluate((element) => element.scrollIntoView({ block: 'start' }))
     await sleep(150)
   }
-  for (const scheme of ['light', 'dark'] as const) {
-    await phone.page.emulateMedia({ colorScheme: scheme })
-    await phone.page.screenshot({ path: join(SHOTS, `${name}-${scheme}.png`) })
+  // The screen tab is also kept at the narrowest width, where the keys and buttons wrap the most.
+  // The screens of the devices feature are kept at the narrowest width too.
+  const widths =
+    /^(screen|devices|share|laptop|saved|path-badge|ask-prompt|more)/.test(name) ||
+    name === 'terminals-two'
+      ? [390, 320]
+      : [390]
+  for (const width of widths) {
+    await phone.page.setViewportSize({ width, height: 844 })
+    await sleep(150)
+    for (const scheme of ['light', 'dark'] as const) {
+      await phone.page.emulateMedia({ colorScheme: scheme })
+      const file = width === 390 ? `${name}-${scheme}.png` : `${name}-${width}-${scheme}.png`
+      await phone.page.screenshot({ path: join(SHOTS, file) })
+    }
   }
+  await phone.page.setViewportSize({ width: 390, height: 844 })
   await phone.page.emulateMedia({ colorScheme: 'light' })
 }
 
@@ -76,10 +197,25 @@ export async function heading(page: Page, name: string | RegExp, ms = WAIT): Pro
 }
 
 export async function connected(page: Page, host: string, ms = WAIT): Promise<void> {
-  await page
-    .getByRole('status')
-    .filter({ hasText: `Connected to ${host}` })
-    .waitFor({ timeout: ms })
+  await page.locator('.topbar-state[data-path]').waitFor({ timeout: ms })
+  await page.locator('.laptop-switch-name').filter({ hasText: host }).waitFor({ timeout: ms })
+}
+
+// A focused item is fully between the top bar and the tab bar, not hidden under either.
+export async function focusClear(page: Page, target: Locator): Promise<void> {
+  await target.focus()
+  const found = await page.evaluate(() => {
+    const element = document.activeElement
+    if (!element) return 'nothing has focus'
+    const box = element.getBoundingClientRect()
+    const bar = document.querySelector('.topbar')?.getBoundingClientRect()
+    const tabs = document.querySelector('.tabbar')?.getBoundingClientRect()
+    if (bar && box.top < bar.bottom - 1) return `the focused item is under the top bar (${box.top})`
+    if (tabs && box.bottom > tabs.top + 1)
+      return `the focused item is under the tab bar (${box.bottom})`
+    return ''
+  })
+  assert.equal(found, '', 'focused item hidden')
 }
 
 export function spaced(code: string): string {
@@ -192,6 +328,23 @@ export async function swipeBackUntil(phone: Phone, early: number): Promise<void>
     await swipe(phone, 'back')
   }
   throw new Error(`swiping back never showed a number up to ${early}`)
+}
+
+export async function swipeBack(phone: Phone): Promise<void> {
+  await swipe(phone, 'back')
+}
+
+/** The index of the screen row whose text ends with the given text, or -1. */
+export async function rowEndingWith(page: Page, ending: string): Promise<number> {
+  const rows = await page.locator('.xterm-rows > div').allInnerTexts()
+  return rows.findIndex((row) => row.replace(/ /g, ' ').trimEnd().endsWith(ending))
+}
+
+/** A finger tap in the middle of one screen row. */
+export async function tapRow(phone: Phone, row: number): Promise<void> {
+  const box = await phone.page.locator('.xterm-rows > div').nth(row).boundingBox()
+  assert.ok(box, `row ${row} has no box`)
+  await phone.page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2)
 }
 
 export async function swipeForward(phone: Phone): Promise<void> {

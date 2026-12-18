@@ -31,6 +31,7 @@ async function setup(
       passkeys,
       store,
       schedule: scheduler.schedule,
+      origin: 'https://paste.example.com',
       deviceName: 'My phone',
       generateIdentity: options.identity ?? (() => generateIdentity()),
       onCode,
@@ -57,7 +58,7 @@ describe('startPairing', () => {
 
     await s.agent.reply({ ok: true, deviceId: 'dev9', token: 'device-token' })
     expect(await pairing.done).toEqual({ ok: true })
-    const saved = await s.store.load()
+    const saved = (await s.store.list()).laptops[0]?.credentials
     expect(saved).toMatchObject({
       deviceId: 'dev9',
       token: 'device-token',
@@ -70,6 +71,46 @@ describe('startPairing', () => {
     expect(saved?.deviceKey.extractable).toBe(false)
     expect(s.agent.closed).toBe(true)
     expect(s.scheduler.pending).toEqual([])
+  })
+
+  it('refuses a link made for another address, and a link with a broken address is judged by its code', async () => {
+    const other = await setup({
+      text: (text) => text.replace('paste.example.com', 'other.example.org'),
+    })
+    expect(await other.run().done).toEqual({ ok: false, reason: 'elsewhere' })
+    expect(other.passkeys.register).not.toHaveBeenCalled()
+    const broken = await setup({ text: (text) => `not a url${text.slice(text.indexOf('#pair='))}` })
+    const pairing = broken.run()
+    await until(() => broken.agent.code !== undefined)
+    await broken.agent.reply({ ok: true, deviceId: 'd', token: 't' })
+    expect(await pairing.done).toEqual({ ok: true })
+  })
+
+  it('adds a second laptop without removing the first', async () => {
+    const first = await setup()
+    const one = first.run()
+    await until(() => first.agent.code !== undefined)
+    await first.agent.reply({ ok: true, deviceId: 'd1', token: 't1' })
+    await one.done
+    const second = await setup()
+    const store = first.store
+    const two = startPairing(second.text, {
+      now: () => NOW,
+      open: second.agent.open,
+      passkeys: second.passkeys,
+      store,
+      schedule: second.scheduler.schedule,
+      origin: 'https://paste.example.com',
+      deviceName: 'My phone',
+      generateIdentity: () => generateIdentity(),
+      onCode: second.onCode,
+    })
+    await until(() => second.agent.code !== undefined)
+    await second.agent.reply({ ok: true, deviceId: 'd2', token: 't2' })
+    expect(await two.done).toEqual({ ok: true })
+    const { laptops, selected } = await store.list()
+    expect(laptops.map((l) => l.credentials.deviceId)).toEqual(['d1', 'd2'])
+    expect(selected).toBe(laptops[1]?.id)
   })
 
   it('accepts the bare code as well as the link', async () => {
@@ -86,7 +127,7 @@ describe('startPairing', () => {
     await until(() => s.agent.code !== undefined)
     await s.agent.reply({ ok: false })
     expect(await pairing.done).toEqual({ ok: false, reason: 'refused' })
-    expect(await s.store.load()).toBeUndefined()
+    expect((await s.store.list()).laptops).toEqual([])
     expect(s.agent.closed).toBe(true)
   })
 
@@ -155,7 +196,7 @@ describe('startPairing', () => {
     await s.agent.reply({ ok: true, deviceId: 'dev9', token: 'device-token' })
     s.agent.handlers?.onClose(4410)
     expect(await pairing.done).toEqual({ ok: true })
-    expect((await s.store.load())?.deviceId).toBe('dev9')
+    expect((await s.store.list()).laptops[0]?.credentials?.deviceId).toBe('dev9')
   })
 
   it.each([

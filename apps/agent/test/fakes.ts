@@ -172,6 +172,8 @@ export class FakeTerminals implements Terminals {
   failure: Error | undefined
   gate: Promise<void> | undefined
   nextId = 'AAAAAAAAAAAAAAAAAAAAAA'
+  text = 'one\ntwo'
+  lineText = 'a whole line'
 
   async load(): Promise<void> {
     this.calls.push('load')
@@ -181,8 +183,15 @@ export class FakeTerminals implements Terminals {
     return this.terms.map((term) => ({ ...term }))
   }
 
-  async open(shell: Shell, cols: number, rows: number, sink: TermSink) {
+  openers = new Map<string, string>()
+
+  owners(): { id: string; owner: string | undefined }[] {
+    return this.terms.map((term) => ({ id: term.id, owner: this.openers.get(term.id) }))
+  }
+
+  async open(shell: Shell, cols: number, rows: number, sink: TermSink, owner?: string) {
     this.calls.push(`open ${shell} ${cols}x${rows}`)
+    if (owner !== undefined) this.openers.set(this.nextId, owner)
     await this.gate
     if (this.failure) throw this.failure
     const attachment = new FakeAttachment()
@@ -200,6 +209,26 @@ export class FakeTerminals implements Terminals {
     this.attachments.push(attachment)
     this.sinks.push(sink)
     return attachment
+  }
+
+  async read(id: string): Promise<string> {
+    this.calls.push(`read ${id}`)
+    await this.gate
+    if (this.failure) throw this.failure
+    return this.text
+  }
+
+  async line(id: string, row: number): Promise<string> {
+    this.calls.push(`line ${id} ${row}`)
+    await this.gate
+    if (this.failure) throw this.failure
+    return this.lineText
+  }
+
+  panes = new Map<string, string>()
+
+  async paneSession(pane: string): Promise<string | undefined> {
+    return this.panes.get(pane)
   }
 
   async kill(id: string): Promise<void> {
