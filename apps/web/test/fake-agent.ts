@@ -46,7 +46,7 @@ export class AgentSession {
 
   private async handshakeStep(bytes: Uint8Array): Promise<void> {
     const frame = decodeFrame(bytes)
-    if (frame.kind !== 0) return
+    if (frame.kind !== 0 || !this.agent.answerHello) return
     if (!this.handshake) {
       this.handshake = await answerHello(this.agent.identity, this.agent.deviceKey, frame.value)
       this.sendRaw(encodeControlFrame(this.handshake.welcome))
@@ -111,6 +111,8 @@ export class FakeAgent {
   opened: { token: string; session: AgentSession }[] = []
   unlocked = false
   autoState = true
+  // False: the agent never answers the phone's hello, so the test decides what the phone gets first.
+  answerHello = true
   host = 'LAPTOP'
   terms: { id: string; shell: 'zsh' | 'powershell' }[] = []
   tokens = 0
