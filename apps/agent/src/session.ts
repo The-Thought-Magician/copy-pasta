@@ -87,6 +87,10 @@ const GUARDED = new Set([
   'ice.list',
   'ask.list',
   'ask.new',
+  'rules.list',
+  'claude.list',
+  'answers.list',
+  'ask.wheres',
 ])
 const PASSIVE = new Set([
   'file.ack',
@@ -112,6 +116,10 @@ const PASSIVE = new Set([
   'direct.back',
   'push.get',
   'ask.get',
+  'rules.get',
+  'claude.get',
+  'answers.get',
+  'ask.where',
 ])
 
 export type Live = {
@@ -631,6 +639,15 @@ export function createSession(ctx: SessionCtx, conn: Uint8Array, target: Target)
         case 'ask.answer':
         case 'ask.begin':
         case 'ask.approve':
+        case 'ask.session':
+        case 'rules.get':
+        case 'claude.get':
+        case 'answers.get':
+        case 'ask.where':
+        case 'rule.begin':
+        case 'rule.add':
+        case 'rule.remove':
+        case 'rule.revoke':
           return pushControl.handle(message)
         case 'term.open':
         case 'term.attach':

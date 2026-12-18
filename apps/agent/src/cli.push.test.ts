@@ -136,10 +136,45 @@ describe('runCli ask', () => {
     const r = rig({ stdin: hook, tmux: COPYPASTA, result: { ok: true, text: 'allow' } })
     expect(await runCli(['ask', '--terminal', '%2', '--wait', '60'], r.env)).toBe(0)
     expect(r.requests).toEqual([
-      { cmd: 'ask', tool: 'Bash', detail: 'ls', seconds: 60, terminal: { pane: '%2' } },
+      {
+        cmd: 'ask',
+        tool: 'Bash',
+        detail: 'ls',
+        command: 'ls',
+        seconds: 60,
+        terminal: { pane: '%2' },
+      },
     ])
     expect(JSON.parse(r.out[0] as string).hookSpecificOutput.decision.behavior).toBe('allow')
     expect(r.out).toHaveLength(1)
+  })
+
+  it('passes the folder, the session and what the rules look at', async () => {
+    const full = JSON.stringify({
+      tool_name: 'Read',
+      cwd: '/home/me/app',
+      session_id: 'abc',
+      tool_input: { file_path: '/home/me/app/a.ts' },
+    })
+    const r = rig({ stdin: full, result: { ok: true, text: 'none' } })
+    await runCli(['ask', '--wait', '60'], r.env)
+    expect(r.requests).toEqual([
+      {
+        cmd: 'ask',
+        tool: 'Read',
+        detail: '/home/me/app/a.ts\n{"file_path":"/home/me/app/a.ts"}',
+        cwd: '/home/me/app',
+        session: 'abc',
+        path: '/home/me/app/a.ts',
+        seconds: 60,
+      },
+    ])
+    const bash = rig({
+      stdin: JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'git status' } }),
+      result: { ok: true, text: 'none' },
+    })
+    await runCli(['ask', '--wait', '60'], bash.env)
+    expect(bash.requests[0]).toMatchObject({ command: 'git status' })
   })
 
   it('prints a deny', async () => {

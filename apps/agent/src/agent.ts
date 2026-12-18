@@ -8,6 +8,9 @@ import {
   toHex,
 } from '@copy-pasta/protocol'
 import type { Activity, Entry } from './activity.ts'
+import { createApprovals } from './approvals.ts'
+import type { HistoryStore, RuleStore } from './approvestore.ts'
+import { memoryHistoryStore, memoryRuleStore } from './approvestore.ts'
 import { type AskJob, createAsks } from './asks.ts'
 import type { Clipboard } from './clipboard.ts'
 import type { DeviceInfo, Roster } from './devicectl.ts'
@@ -20,6 +23,7 @@ import { memoryOwner, type OwnerStore } from './owner.ts'
 import { createPairing, type PairIo, type PairJob } from './pairing.ts'
 import type { Power } from './power.ts'
 import type { PushStore } from './pushstore.ts'
+import { type Fs, PLAIN_FS } from './rulematch.ts'
 import { createSession, type Live, type Session, type SessionCtx, type Target } from './session.ts'
 import type { Device, DeviceStore } from './store.ts'
 import { type Laptop, WSL_SYSTEM } from './system.ts'
@@ -45,6 +49,9 @@ export type AgentDeps = {
   activity?: Activity
   // The laptop's push key, the subscriptions and the way to reach a push service. Without them there are no notifications.
   webpush?: { vapid: Vapid; store: PushStore; post: PushPost; allowLocal?: boolean }
+  // The default approval rules and the history of answers, and how to find the real path of a file. Without them both are
+  // kept in memory and no link is followed.
+  approve?: { rules: RuleStore; history: HistoryStore; fs: Fs }
   terminals: Terminals
   clipboard: Clipboard
   power: Power
@@ -76,7 +83,17 @@ export type Agent = {
   // Push to every device that wants this kind. The number of push services that took it.
   notify(kind: PushKind, ref?: TerminalRef): Promise<number>
   // Asks the unlocked phones, and pushes the tool name. Answers `none` after `waitMs` or when cancelled.
-  ask(input: { tool: string; detail: string; ref?: TerminalRef; waitMs: number }): Promise<AskJob>
+  // A rule of this laptop may answer `allow` at once, without the phones, for a terminal of its own.
+  ask(input: {
+    tool: string
+    detail: string
+    ref?: TerminalRef
+    waitMs: number
+    cwd?: string
+    session?: string
+    command?: string
+    path?: string
+  }): Promise<AskJob>
   status(): { sessions: number; unlocked: number; terminals: number; notes?: string[] }
   pair(io: PairIo): Promise<PairJob>
   sendText(text: string, secret: boolean): Promise<string>
@@ -180,6 +197,15 @@ export function createAgent(deps: AgentDeps): Agent {
   }
 
   const asks = createAsks({ timers, newId: deps.newId })
+  const approvals = createApprovals({
+    rules: deps.approve?.rules ?? memoryRuleStore(),
+    history: deps.approve?.history ?? memoryHistoryStore(),
+    terminals,
+    fs: deps.approve?.fs ?? PLAIN_FS,
+    timers,
+    newId: deps.newId,
+    log,
+  })
   const notifier = deps.webpush
     ? createNotifier({
         ...deps.webpush,
@@ -193,7 +219,7 @@ export function createAgent(deps: AgentDeps): Agent {
         log,
       })
     : undefined
-  const push = notifier && { notifier, asks }
+  const push = notifier && { notifier, asks, approvals }
 
   const roster: Roster = {
     list: deviceList,
@@ -346,6 +372,7 @@ export function createAgent(deps: AgentDeps): Agent {
       for (const id of [...waiting.keys()]) void failAll(id, 'stopping')
     },
     terminalsChanged() {
+      approvals.prune()
       for (const session of byDevice.values()) session.announce()
     },
     revoke: (id) => removeDevice(id, 'the laptop'),
@@ -364,12 +391,27 @@ export function createAgent(deps: AgentDeps): Agent {
     }),
     async notify(kind, ref) {
       if (!notifier) throw new Error('notifications are not set up on this laptop')
-      return notifier.notify(kind, await notifier.locate(ref))
+      const where = await notifier.locate(ref)
+      if (kind !== 'command') {
+        approvals.mark(where.term, where.label, kind === 'needs' ? 'waiting' : 'done')
+      }
+      return notifier.notify(kind, where)
     },
-    async ask({ tool, detail, ref, waitMs }) {
+    async ask({ tool, detail, ref, waitMs, cwd, session, command, path }) {
       if (!notifier) throw new Error('notifications are not set up on this laptop')
       const where = await notifier.locate(ref)
+      const origin = { cwd, session }
+      if (approvals.decide({ tool, command, path, cwd }, where, origin)) {
+        const ask = { id: deps.newId(), at: timers.now(), tool, detail: '', ...where }
+        return { ask, answer: Promise.resolve('allow'), cancel() {} }
+      }
       const job = asks.open({ tool, detail, ...where }, waitMs)
+      approvals.track(job.ask.id, origin)
+      approvals.mark(where.term, where.label, 'waiting')
+      void job.answer.then((result) => {
+        approvals.untrack(job.ask.id)
+        if (result !== 'none') approvals.mark(where.term, where.label, 'working')
+      })
       void notifier.notify('needs', where, { tool, ask: job.ask.id })
       return job
     },

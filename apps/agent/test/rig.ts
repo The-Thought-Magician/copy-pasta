@@ -23,6 +23,7 @@ import {
 } from '@copy-pasta/protocol'
 import { type Activity, openActivity } from '../src/activity.ts'
 import { type Agent, createAgent } from '../src/agent.ts'
+import { memoryHistoryStore, memoryRuleStore } from '../src/approvestore.ts'
 import type { History, HistoryText } from '../src/clipboard.ts'
 import { DesktopError } from '../src/desktop.ts'
 import { createInbox, type Inbox } from '../src/inbox.ts'
@@ -30,6 +31,7 @@ import { makeLogger } from '../src/log.ts'
 import { openSource } from '../src/outbox.ts'
 import { openOwner } from '../src/owner.ts'
 import { memoryPushStore } from '../src/pushstore.ts'
+import type { Fs } from '../src/rulematch.ts'
 import type { SessionCtx } from '../src/session.ts'
 import type { LaptopStatus } from '../src/status.ts'
 import { type Device, type DeviceStore, openDevices } from '../src/store.ts'
@@ -223,6 +225,9 @@ export async function makeRig(
     push?: boolean
     // Refuse a loopback push address, as a build without the test flag does.
     pushStrict?: boolean
+    // Default approval rules the laptop starts with, and the way it finds real paths.
+    rules?: string[]
+    fs?: Fs
   } = {},
 ) {
   const dir = await scratchDir()
@@ -246,6 +251,8 @@ export async function makeRig(
   const pushed: PushRequest[] = []
   const push = { status: 201 }
   const pushStore = memoryPushStore()
+  const approveRules = memoryRuleStore(options.rules)
+  const approveHistory = memoryHistoryStore()
   const vapid = {
     publicKey: toBase64Url(new Uint8Array(65).fill(4)),
     privateKey: generateKeyPairSync('ec', { namedCurve: 'prime256v1' }).privateKey,
@@ -271,6 +278,15 @@ export async function makeRig(
               pushed.push(request)
               return push.status
             },
+          },
+        }
+      : {}),
+    ...(options.rules
+      ? {
+          approve: {
+            rules: approveRules,
+            history: approveHistory,
+            fs: options.fs ?? { home: '/home/me', realpath: (path) => path },
           },
         }
       : {}),
@@ -334,6 +350,8 @@ export async function makeRig(
     pushed,
     push,
     pushStore,
+    approveRules,
+    approveHistory,
     vapid,
     nextPublished,
     failPublish(value: boolean) {
