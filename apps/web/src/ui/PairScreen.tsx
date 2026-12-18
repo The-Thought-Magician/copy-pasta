@@ -13,6 +13,8 @@ type Props = {
 const FAILURES: Record<Exclude<PairFailure, 'cancelled'>, string> = {
   invalid: 'That code is not valid. Run copypasta pair again and use the new code.',
   expired: 'That code has expired. Run copypasta pair on the laptop to get a new one.',
+  elsewhere:
+    'That code is for a different copy-pasta address. This app can only pair laptops that use this same address.',
   'passkey-cancelled': 'The passkey was cancelled. Tap Pair to try again.',
   'passkey-failed': 'The passkey could not be created. Try again.',
   unsupported: 'This browser cannot create passkeys. Open copy-pasta from the home screen.',

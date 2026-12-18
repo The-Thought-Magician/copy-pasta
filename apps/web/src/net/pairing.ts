@@ -15,6 +15,7 @@ import type { OpenTransport, Transport } from './transport.ts'
 export type PairFailure =
   | 'invalid'
   | 'expired'
+  | 'elsewhere'
   | 'passkey-cancelled'
   | 'passkey-failed'
   | 'unsupported'
@@ -33,6 +34,8 @@ export type PairDeps = {
   passkeys: { register(challenge: Uint8Array, name: string): Promise<Registration> }
   store: Store
   schedule(task: () => void, ms: number): () => void
+  // The address this app runs at. A code from another copy-pasta address is refused.
+  origin: string
   deviceName: string
   generateIdentity(): Promise<Identity>
   onCode(code: string): void
@@ -44,6 +47,17 @@ function passkeyReason(error: unknown): PairFailure {
   if (!(error instanceof PasskeyError)) return 'passkey-failed'
   if (error.kind === 'cancelled') return 'passkey-cancelled'
   return error.kind === 'unsupported' ? 'unsupported' : 'passkey-failed'
+}
+
+// A pairing link starts with the address it was made for; a bare code has none.
+function fromElsewhere(text: string, origin: string): boolean {
+  const at = text.indexOf('#pair=')
+  if (at <= 0) return false
+  try {
+    return new URL(text.slice(0, at).trim()).origin !== origin
+  } catch {
+    return false
+  }
 }
 
 export function startPairing(
@@ -68,6 +82,10 @@ export function startPairing(
   const fail = (reason: PairFailure) => finish({ ok: false, reason })
 
   async function run(): Promise<void> {
+    if (fromElsewhere(text, deps.origin)) {
+      fail('elsewhere')
+      return
+    }
     let offer: ReturnType<typeof parseOffer>
     try {
       offer = parseOffer(text, deps.now())
