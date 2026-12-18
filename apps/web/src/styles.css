@@ -1167,7 +1167,7 @@ textarea:not(.xterm-helper-textarea) {
   display: flex;
   flex-direction: column;
   gap: 12px;
-  max-height: 70vh;
+  max-height: 70dvh;
   overflow-y: auto;
 }
 
@@ -1187,7 +1187,7 @@ textarea:not(.xterm-helper-textarea) {
 
 .approve-more {
   margin: 0;
-  max-height: 40vh;
+  max-height: 40dvh;
   overflow: auto;
   padding: 8px;
   background: var(--surface);
@@ -1276,4 +1276,46 @@ textarea:not(.xterm-helper-textarea) {
   color: #ffffff;
   background: #c62828;
   border-radius: 9px;
+
+/* Terminal gestures */
+.term-menu-box {
+  position: relative;
+  margin-left: auto;
+}
+
+.term-menu {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  z-index: 5;
+  margin-top: 4px;
+  padding: 4px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 4px 12px #00000040;
+  white-space: nowrap;
+}
+
+/* One tap: lit for the next key, drawn as an outline so it differs from a locked key. */
+.btn.key[data-hold="once"] {
+  background: var(--surface);
+  color: var(--accent);
+  border: 2px solid var(--accent);
+}
+
+/* Double tap: filled, with a lock in the corner. */
+.btn.key[data-hold="locked"] {
+  position: relative;
+  background: var(--accent);
+  color: var(--on-accent);
+  border-color: var(--accent);
+}
+
+.key-lock {
+  position: absolute;
+  top: 1px;
+  right: 2px;
+  font-size: 9px;
+  line-height: 1;
 }
