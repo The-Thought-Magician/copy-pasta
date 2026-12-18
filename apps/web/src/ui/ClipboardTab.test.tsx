@@ -243,7 +243,7 @@ describe('history', () => {
     await act(async () =>
       conn.last.resolve({ t: 'clip.list', re: 'r1', state: 'available', items: [] }),
     )
-    expect(screen.getByText('The history is empty.')).toBeInTheDocument()
+    expect(screen.getByText('No history yet.')).toBeInTheDocument()
   })
 })
 

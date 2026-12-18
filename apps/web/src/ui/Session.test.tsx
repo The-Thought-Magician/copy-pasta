@@ -140,12 +140,16 @@ describe('the Screen tab', () => {
 
   const tabNames = () => screen.getAllByRole('tab').map((tab) => tab.textContent)
 
-  it('is hidden, and nothing is asked, until the laptop lists screen', () => {
-    const { conn } = setup()
+  it('is hidden until the laptop lists what it can do, and says so when screen is missing', async () => {
+    const { conn, user } = setup()
     expect(tabNames()).not.toContain('Screen')
-    act(() => conn.set({ features: ['status', 'link', 'input', 'open.path'] }))
-    expect(tabNames()).toEqual(['Clipboard', 'Files', 'Terminal', 'More'])
-    expect(screen.queryByRole('tabpanel', { name: 'Screen' })).toBeNull()
+    act(() => conn.set({ features: ['link', 'input', 'open.path'] }))
+    expect(tabNames()).toEqual(['Clipboard', 'Files', 'Terminal', 'Screen', 'More'])
+    await user.click(screen.getByRole('tab', { name: 'Screen' }))
+    expect(conn.waiting).toHaveLength(0)
+    expect(screen.getByText("This laptop can't share its screen yet.")).toBeVisible()
+    expect(screen.getByText('Update copy-pasta on the laptop.')).toBeVisible()
+    expect(screen.queryByLabelText('Text to type')).toBeNull()
   })
 
   it('appears after Terminal and reads the screen only when it is opened', async () => {
@@ -204,14 +208,15 @@ describe('the Screen tab', () => {
     expect(screen.queryByRole('img')).toBeNull()
   })
 
-  it('goes back to Clipboard when a laptop that no longer lists screen is reached', async () => {
+  it('explains on the Screen tab when a laptop that no longer lists screen is reached', async () => {
     const { conn, user } = setup()
     act(() => conn.set({ features: ['screen'] }))
     await user.click(screen.getByRole('tab', { name: 'Screen' }))
     act(() => conn.set({ features: ['status'] }))
-    expect(screen.getByRole('tab', { name: 'Clipboard' })).toHaveAttribute('aria-selected', 'true')
-    act(() => conn.set({ features: ['screen'] }))
     expect(screen.getByRole('tab', { name: 'Screen' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByText("This laptop can't share its screen yet.")).toBeVisible()
+    act(() => conn.set({ features: ['screen'] }))
+    expect(screen.queryByText("This laptop can't share its screen yet.")).toBeNull()
   })
 
   it('keeps the choice while the laptop has not said what it lists', async () => {
@@ -290,7 +295,7 @@ describe('Session', () => {
 
   it('shows the connected state with a Lock button, and Lock locks', async () => {
     const { conn, user } = setup()
-    expect(screen.getByRole('status')).toHaveTextContent('Relay')
+    expect(screen.getByRole('status')).toHaveTextContent('Connected')
     await user.click(screen.getByRole('button', { name: 'Lock' }))
     expect(conn.locks).toBe(1)
   })

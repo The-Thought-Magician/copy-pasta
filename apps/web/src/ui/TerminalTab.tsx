@@ -3,6 +3,7 @@ import type { Connection, Terminal } from '../net/connection.ts'
 import type { CreateTerminal } from '../terminal/xterm.ts'
 import type { Viewport } from '../viewport.ts'
 import { ConfirmDialog } from './ConfirmDialog.tsx'
+import { EmptyState } from './EmptyState.tsx'
 import { type CommandStore, type Target, TerminalView } from './TerminalView.tsx'
 import { useTermOwners } from './termOwners.ts'
 
@@ -36,6 +37,8 @@ export function TerminalTab({
   const { system } = snapshot
   const owners = useTermOwners(conn, snapshot)
   const shells = system?.shells ?? ALL_SHELLS
+  const available = (['zsh', 'powershell'] as const).filter((shell) => shells.includes(shell))
+  const first = available[0]
 
   useEffect(() => {
     if (!openId || snapshot.status !== 'connected') return
@@ -63,22 +66,30 @@ export function TerminalTab({
   return (
     <section className="tab">
       <div className="row">
-        {(['zsh', 'powershell'] as const)
-          .filter((shell) => shells.includes(shell))
-          .map((shell) => (
-            <button
-              key={shell}
-              type="button"
-              className="btn primary"
-              onClick={() => setTarget({ kind: 'new', shell })}
-            >
-              New {names[shell]}
-            </button>
-          ))}
+        {available.map((shell) => (
+          <button
+            key={shell}
+            type="button"
+            className="btn primary"
+            onClick={() => setTarget({ kind: 'new', shell })}
+          >
+            New {names[shell]}
+          </button>
+        ))}
       </div>
       {shells.length === 0 && <p>This laptop has no shell the app can start.</p>}
       {snapshot.terms.length === 0 ? (
-        <p>No terminals are running.</p>
+        <EmptyState why="No terminals open.">
+          {first && (
+            <button
+              type="button"
+              className="btn primary"
+              onClick={() => setTarget({ kind: 'new', shell: first })}
+            >
+              Open terminal
+            </button>
+          )}
+        </EmptyState>
       ) : (
         <ul className="sessions">
           {snapshot.terms.map((term, index) => {

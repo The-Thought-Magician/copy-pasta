@@ -8,6 +8,7 @@ import {
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import type { Connection } from '../net/connection.ts'
 import { ConfirmDialog } from './ConfirmDialog.tsx'
+import { EmptyState } from './EmptyState.tsx'
 import { errorText } from './errors.ts'
 
 type DeviceList = Extract<AgentMessage, { t: 'dev.list' }>
@@ -211,7 +212,10 @@ export function DevicesScreen({ conn, features, onClose }: Props) {
           {entries === undefined ? (
             <p>Loading.</p>
           ) : entries.length === 0 ? (
-            <p>Nothing has been logged yet.</p>
+            <EmptyState
+              why="No activity yet."
+              next="Unlocks, copies and opens on the laptop show here."
+            />
           ) : (
             <ol className="activity-list">
               {keyed(entries).map(({ entry, key }) => (

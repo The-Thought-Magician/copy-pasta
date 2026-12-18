@@ -923,3 +923,89 @@ textarea:not(.xterm-helper-textarea) {
   outline: 3px solid var(--accent);
   outline-offset: 2px;
 }
+
+/* Top bar status and empty states */
+button.topbar-state {
+  /* Wide enough for "Reconnecting…" and "Not recognised", so a new word does not move the name. */
+  min-width: 7.75rem;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 600;
+  text-align: left;
+}
+
+.topbar-state.state-connected {
+  color: var(--ok);
+}
+
+.topbar-state.state-connected .topbar-dot {
+  background: currentColor;
+}
+
+.topbar-state.state-connecting .topbar-dot,
+.topbar-state.state-locked .topbar-dot {
+  border-style: solid;
+}
+
+.topbar-state.state-offline .topbar-dot,
+.topbar-state.state-identity-failed .topbar-dot,
+.topbar-state.state-unpaired .topbar-dot {
+  border-style: dashed;
+}
+
+.topbar-status {
+  position: relative;
+  flex: none;
+}
+
+.topbar-pop {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  z-index: 20;
+  min-width: 14rem;
+  max-width: calc(100vw - 32px);
+  padding: 12px 16px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--fg);
+}
+
+.topbar-pop dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 12px;
+  margin: 0;
+}
+
+.topbar-pop dt {
+  color: var(--muted);
+}
+
+.topbar-pop dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.empty-state {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+}
+
+.empty-state p {
+  margin: 0;
+}
+
+.empty-why {
+  font-weight: 600;
+}
+
+.empty-next {
+  color: var(--muted);
+}

@@ -89,9 +89,17 @@ describe('the list', () => {
     expect(screen.getByRole('button', { name: 'Open PowerShell 2' })).toBeInTheDocument()
   })
 
-  it('says when there are no sessions', () => {
-    setup()
-    expect(screen.getByText('No terminals are running.')).toBeInTheDocument()
+  it('says when there are no sessions and offers to open one', async () => {
+    const s = setup()
+    expect(screen.getByText('No terminals open.')).toBeInTheDocument()
+    await s.user.click(screen.getByRole('button', { name: 'Open terminal' }))
+    expect(s.conn.last.message).toMatchObject({ t: 'term.open', shell: 'zsh' })
+  })
+
+  it('offers no Open terminal when the laptop has no shell', () => {
+    setup({ system: { os: 'linux', power: [], shells: [] } })
+    expect(screen.getByText('No terminals open.')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Open terminal' })).toBeNull()
   })
 
   it('closes a session only after confirmation', async () => {

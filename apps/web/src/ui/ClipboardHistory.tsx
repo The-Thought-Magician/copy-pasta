@@ -1,12 +1,14 @@
 import type { AgentMessage } from '@copy-pasta/protocol'
 import { useEffect, useRef, useState } from 'react'
 import type { Connection } from '../net/connection.ts'
+import { EmptyState } from './EmptyState.tsx'
 import { errorText } from './errors.ts'
 
 type Props = {
   conn: Connection
   clipboard: { writeText(text: string): Promise<void> }
   visible: boolean
+  onGet(): void
 }
 
 type List = Extract<AgentMessage, { t: 'clip.list' }>
@@ -19,7 +21,7 @@ function time(at: number): string {
   return new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
 }
 
-export function ClipboardHistory({ conn, clipboard, visible }: Props) {
+export function ClipboardHistory({ conn, clipboard, visible, onGet }: Props) {
   const [list, setList] = useState<List | undefined>()
   const [text, setText] = useState<string | undefined>()
   const [busy, setBusy] = useState(false)
@@ -113,8 +115,19 @@ export function ClipboardHistory({ conn, clipboard, visible }: Props) {
             </button>
           </div>
           {list.state === 'off' && <p>{OFF}</p>}
-          {list.state === 'unsupported' && <p>This laptop has no clipboard history to show.</p>}
-          {list.state === 'available' && list.items.length === 0 && <p>The history is empty.</p>}
+          {list.state === 'unsupported' && (
+            <EmptyState
+              why="This laptop has no clipboard history."
+              next="Update copy-pasta on the laptop."
+            />
+          )}
+          {list.state === 'available' && list.items.length === 0 && (
+            <EmptyState why="No history yet." next="Text you copy on the laptop shows here.">
+              <button type="button" className="btn" onClick={onGet}>
+                Get from laptop
+              </button>
+            </EmptyState>
+          )}
           <ul className="history">
             {list.items.map((item) => (
               <li key={item.id}>

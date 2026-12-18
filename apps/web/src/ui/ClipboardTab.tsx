@@ -160,7 +160,7 @@ export function ClipboardTab({ conn, clipboard, schedule, visible, canOpenLinks 
           </div>
         </div>
       )}
-      <ClipboardHistory conn={conn} clipboard={clipboard} visible={visible} />
+      <ClipboardHistory conn={conn} clipboard={clipboard} visible={visible} onGet={get} />
       {notice && <p role={notice.error ? 'alert' : 'status'}>{notice.text}</p>}
     </section>
   )

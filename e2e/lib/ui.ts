@@ -159,7 +159,7 @@ export async function heading(page: Page, name: string | RegExp, ms = WAIT): Pro
 export async function connected(page: Page, host: string, ms = WAIT): Promise<void> {
   await page
     .locator('.topbar-state')
-    .filter({ hasText: /^(Direct|TURN|Relay)$/ })
+    .filter({ hasText: /^Connected$/ })
     .waitFor({ timeout: ms })
   await page.locator('.laptop-switch-name').filter({ hasText: host }).waitFor({ timeout: ms })
 }
