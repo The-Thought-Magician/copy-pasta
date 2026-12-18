@@ -2,6 +2,9 @@ import type { PhoneMessage } from '@copy-pasta/protocol'
 import { type PointerEvent, useCallback, useEffect, useRef, useState } from 'react'
 import type { Connection } from '../net/connection.ts'
 import { errorText } from './errors.ts'
+import { useLive, usePageVisible } from './liveView.ts'
+import { MonitorPicker } from './MonitorPicker.tsx'
+import { type Choice, loadChoice, type MonitorInfo, readMonitors, saveChoice } from './monitors.ts'
 import { ScreenKeys } from './ScreenKeys.tsx'
 import { ScreenText } from './ScreenText.tsx'
 import { ScreenUnlock } from './ScreenUnlock.tsx'
@@ -27,6 +30,9 @@ type Props = {
   canOpen: boolean
   // Set only when the laptop listed "unlock".
   canUnlock: boolean
+  // Set only when the laptop listed "screen.monitors" and "screen.live".
+  canMonitors?: boolean
+  canLive?: boolean
 }
 
 const MODES: [Mode, string][] = [
@@ -40,12 +46,30 @@ const DOUBLE_TAP_MS = 300
 const DOUBLE_TAP_DISTANCE = 30
 const NONE = -1
 
-export function ScreenTab({ conn, visible, schedule, canInput, canOpen, canUnlock }: Props) {
+export function ScreenTab({
+  conn,
+  visible,
+  schedule,
+  canInput,
+  canOpen,
+  canUnlock,
+  canMonitors = false,
+  canLive = false,
+}: Props) {
   const [picture, setPicture] = useState<Picture | undefined>()
   const [loading, setLoading] = useState(false)
   const [notice, setNotice] = useState<Notice | undefined>()
   const [mode, setMode] = useState<Mode>('click')
   const [zoom, setZoom] = useState(false)
+  const [monitors, setMonitors] = useState<MonitorInfo[]>([])
+  const [choice, setChoice] = useState<Choice>(null)
+  // True once the monitor list is known, or at once for a laptop that has none to ask for.
+  const [ready, setReady] = useState(!canMonitors)
+  const [liveOn, setLiveOn] = useState(true)
+  const pageVisible = usePageVisible()
+  const choiceRef = useRef<Choice>(null)
+  const acked = useRef<number | undefined>(undefined)
+  const live = useRef(false)
   const image = useRef<HTMLImageElement>(null)
   const generation = useRef(0)
   const running = useRef(NONE)
@@ -61,6 +85,9 @@ export function ScreenTab({ conn, visible, schedule, canInput, canOpen, canUnloc
     setPicture(next)
   }, [])
 
+  const liveWanted = canLive && liveOn && visible && pageVisible && ready
+  live.current = liveWanted
+
   const refresh = useCallback(async () => {
     if (running.current !== NONE) {
       again.current = true
@@ -72,7 +99,8 @@ export function ScreenTab({ conn, visible, schedule, canInput, canOpen, canUnloc
     do {
       again.current = false
       try {
-        const next = await readScreen(conn, Date.now)
+        const monitor = canMonitors ? (choiceRef.current ?? undefined) : undefined
+        const next = await readScreen(conn, Date.now, undefined, monitor)
         if (mine === generation.current) {
           show(next)
           setNotice(undefined)
@@ -83,13 +111,36 @@ export function ScreenTab({ conn, visible, schedule, canInput, canOpen, canUnloc
     } while (again.current && mine === generation.current)
     if (running.current === mine) running.current = NONE
     if (mine === generation.current) setLoading(false)
-  }, [conn, show])
+  }, [conn, show, canMonitors])
 
   // The picture exists only while the tab is on screen and the phone is unlocked and connected.
   useEffect(() => {
     if (!visible) return
-    void refresh()
+    let alive = true
+    const begin = () => {
+      if (!alive) return
+      setReady(true)
+      void refresh()
+    }
+    if (!canMonitors) begin()
+    else {
+      readMonitors(conn)
+        .then(
+          (list) => {
+            if (!alive) return
+            const host = conn.getSnapshot().host
+            const picked = list.length > 1 ? loadChoice(host, list.length) : null
+            choiceRef.current = picked
+            setMonitors(list.length > 1 ? list : [])
+            setChoice(picked)
+          },
+          () => undefined,
+        )
+        .then(begin)
+    }
     return () => {
+      alive = false
+      setReady(!canMonitors)
       generation.current += 1
       running.current = NONE
       cancelRefresh.current?.()
@@ -100,7 +151,18 @@ export function ScreenTab({ conn, visible, schedule, canInput, canOpen, canUnloc
       setLoading(false)
       setNotice(undefined)
     }
-  }, [visible, refresh, show])
+  }, [visible, refresh, show, canMonitors, conn])
+
+  useLive({
+    conn,
+    active: liveWanted,
+    monitor: choice,
+    show,
+    ended: (text) => {
+      setLiveOn(false)
+      setNotice({ error: true, text })
+    },
+  })
 
   const send = useCallback(
     async (build: Build, success?: string): Promise<boolean> => {
@@ -113,7 +175,8 @@ export function ScreenTab({ conn, visible, schedule, canInput, canOpen, canUnloc
       }
       setNotice(success ? { error: false, text: success } : undefined)
       cancelRefresh.current?.()
-      cancelRefresh.current = schedule(() => void refresh(), REFRESH_AFTER_MS)
+      // The live view shows the result by itself.
+      if (!live.current) cancelRefresh.current = schedule(() => void refresh(), REFRESH_AFTER_MS)
       return true
     },
     [conn, schedule, refresh],
@@ -159,6 +222,22 @@ export function ScreenTab({ conn, visible, schedule, canInput, canOpen, canUnloc
     firstTap.current = { ...from, cancel }
   }
 
+  function pick(next: Choice) {
+    choiceRef.current = next
+    setChoice(next)
+    saveChoice(conn.getSnapshot().host, next)
+    // The live view moves by itself; a still picture is taken again.
+    if (!live.current) void refresh()
+  }
+
+  // A frame of the live view counts as shown when the page has drawn it, or has failed to.
+  function drawn() {
+    const frame = picture?.frame
+    if (frame === undefined || acked.current === frame) return
+    acked.current = frame
+    conn.send({ t: 'live.ack', frame })
+  }
+
   function down(event: PointerEvent) {
     finger.current = { x: event.clientX, y: event.clientY }
   }
@@ -197,8 +276,22 @@ export function ScreenTab({ conn, visible, schedule, canInput, canOpen, canUnloc
         >
           Zoom 2x
         </button>
+        {canLive && (
+          <button
+            type="button"
+            className="btn"
+            aria-pressed={liveOn}
+            onClick={() => {
+              setLiveOn((now) => !now)
+              setNotice(undefined)
+            }}
+          >
+            Live
+          </button>
+        )}
         <span className="hint desk-time">{taken ? `Taken ${taken}` : 'No picture yet'}</span>
       </div>
+      {monitors.length > 1 && <MonitorPicker monitors={monitors} choice={choice} onPick={pick} />}
       {canInput && (
         <fieldset className="row desk-set">
           <legend className="visually-hidden">What a tap does</legend>
@@ -238,9 +331,11 @@ export function ScreenTab({ conn, visible, schedule, canInput, canOpen, canUnloc
             alt="The laptop screen"
             draggable={false}
             style={{ width: zoom ? '200%' : '100%' }}
-            onError={() =>
+            onLoad={drawn}
+            onError={() => {
+              drawn()
               setNotice({ error: true, text: 'The picture could not be shown. Refresh.' })
-            }
+            }}
           />
         ) : (
           <p className="hint desk-empty">{loading ? 'Loading the screen' : 'Nothing to show'}</p>

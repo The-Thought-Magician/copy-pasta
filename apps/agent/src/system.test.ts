@@ -5,6 +5,8 @@ import { scratchDir } from '../test/scratch.ts'
 import { POWERSHELL } from './clipboard.ts'
 import { buildSystem, detectOs, unixCommands, WSL_SYSTEM } from './system.ts'
 
+const WINDOWS = ['status', 'link', 'screen', 'input', 'open.path', 'screen.monitors', 'screen.live']
+
 describe('detectOs', () => {
   it.each([
     ['linux', '5.15.153.1-microsoft-standard-WSL2', 'wsl'],
@@ -158,9 +160,16 @@ describe('buildSystem', () => {
 
   it('also offers the screen, input and open.path on WSL, with the modules behind them', () => {
     const { laptop } = build('wsl').system
-    expect(laptop.features).toEqual(['status', 'link', 'screen', 'input', 'open.path'])
+    expect(laptop.features).toEqual(WINDOWS)
     expect(laptop.desktop).toBeDefined()
+    expect(laptop.desktop?.monitors).toBeDefined()
+    expect(laptop.desktop?.watch).toBeDefined()
     expect(laptop.paths).toBeDefined()
+    laptop.close?.()
+  })
+
+  it('has no worker to close on Linux and macOS', () => {
+    expect(build('linux').system.laptop.close).toBeUndefined()
   })
 
   it('lists unlock on WSL only after the helper says a PIN is stored', async () => {
@@ -168,10 +177,10 @@ describe('buildSystem', () => {
     const { laptop } = system
     fake.results.push({ code: 0, stdout: '{"ok":true,"pin":true}', stderr: '' })
     await laptop.refresh?.()
-    expect(laptop.features).toEqual(['status', 'link', 'screen', 'input', 'open.path', 'unlock'])
+    expect(laptop.features).toEqual([...WINDOWS, 'unlock'])
     fake.results.push({ code: 0, stdout: '{"ok":false,"code":"unavailable"}', stderr: '' })
     await laptop.refresh?.()
-    expect(laptop.features).toEqual(['status', 'link', 'screen', 'input', 'open.path'])
+    expect(laptop.features).toEqual(WINDOWS)
     fake.results.push({ code: 0, stdout: '{"ok":true,"unlocked":true}', stderr: '' })
     await laptop.unlock?.()
     expect(fake.calls.at(-1)?.file).toBe('/mnt/c/Program Files/copy-pasta/copypasta-helper.exe')

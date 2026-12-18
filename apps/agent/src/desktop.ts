@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import type { PhoneMessage } from '@copy-pasta/protocol'
 import { POWERSHELL } from './clipboard.ts'
 import { DESKTOP_CHECK } from './native.ts'
@@ -5,23 +6,40 @@ import { guarded } from './pwsh.ts'
 import type { Run } from './run.ts'
 
 // What the phone sees of the desktop, and what it may do there. See docs/protocol.md, "Features".
+export type Area = { left: number; top: number; width: number; height: number }
 export type Geometry = {
-  // The size of the picture in pixels, and where the desktop it shows sits on the virtual desktop.
+  // The size of the picture in pixels, and where the virtual desktop sits.
   width: number
   height: number
   left: number
   top: number
   desktopWidth: number
   desktopHeight: number
+  // The part of the virtual desktop the picture shows. Without it the picture shows all of it.
+  // It never goes to the phone: the phone only needs the size of the picture.
+  area?: Area
 }
 export type Shot = Geometry & { jpeg: Buffer }
+export type Monitor = Area & { id: number; primary: boolean; dpi: number }
+// How a live frame is taken: the monitor (undefined for all), the hash of the last frame sent, and how small to make it.
+export type Look = {
+  monitor?: number | undefined
+  since?: string | undefined
+  quality: number
+  maxWidth: number
+}
+export type Frame = (Shot & { hash: string }) | { same: true; hash: string }
 export type Action = Extract<
   PhoneMessage,
   { t: 'input.mouse' | 'input.drag' | 'input.scroll' | 'input.text' | 'input.keys' }
 >
 export type Desktop = {
-  capture(): Promise<Shot>
+  // `monitor` counts from 1 as `monitors()` numbers them; without it the picture shows the whole desktop.
+  capture(monitor?: number): Promise<Shot>
   act(action: Action, geometry: Geometry | undefined): Promise<void>
+  // Only a desktop that has them lists the features `screen.monitors` and `screen.live`.
+  monitors?(): Promise<Monitor[]>
+  watch?(look: Look): Promise<Frame>
 }
 
 export type DesktopCode =
@@ -30,6 +48,7 @@ export type DesktopCode =
   | 'input_blocked'
   | 'no_screen'
   | 'out_of_range'
+  | 'no_monitor'
   | 'failed'
   | 'unlock_failed'
   | 'uac_prompt'
@@ -44,6 +63,7 @@ const MESSAGES: Record<DesktopCode, string> = {
     'Windows blocked the input. It does not allow this on the lock screen, on a User Account Control prompt or on Ctrl+Alt+Del. Use the laptop for those.',
   no_screen: 'Refresh the screen first, then try again.',
   out_of_range: 'That point is outside the screen picture. Refresh the screen and try again.',
+  no_monitor: 'That monitor is not there any more. Pick another one.',
   failed: 'The laptop could not do that.',
   unlock_failed:
     'The laptop did not unlock. The PIN may be wrong, or the lock screen wants something else. Use the laptop.',
@@ -125,15 +145,35 @@ export function parseCapture(stdout: string): Shot {
   return checkShot({ width, height, left, top, desktopWidth, desktopHeight }, jpeg)
 }
 
+// The part of the desktop that a picture shows must lie on the desktop.
+function inside({ area, left, top, desktopWidth, desktopHeight }: Geometry): boolean {
+  if (!area) return true
+  return (
+    area.width >= 1 &&
+    area.height >= 1 &&
+    area.left >= left &&
+    area.top >= top &&
+    area.left + area.width <= left + desktopWidth &&
+    area.top + area.height <= top + desktopHeight
+  )
+}
+
 // What a picture must be before it goes to the phone, whoever took it.
 export function checkShot(geometry: Geometry, jpeg: Buffer): Shot {
   const { width, height, desktopWidth, desktopHeight } = geometry
   const isJpeg = jpeg[0] === 0xff && jpeg[1] === 0xd8 && jpeg[2] === 0xff
   const sane = width >= 1 && width <= 1600 && height >= 1 && height <= 8192 && desktopWidth >= 1
-  if (!isJpeg || jpeg.length > MAX_JPEG || !sane || desktopHeight < 1) {
+  if (!isJpeg || jpeg.length > MAX_JPEG || !sane || desktopHeight < 1 || !inside(geometry)) {
     throw new DesktopError('failed')
   }
   return { jpeg, ...geometry }
+}
+
+// A frame of the live view from a picture that was taken whole: the same screen gives the same JPEG bytes,
+// so the hash of the bytes tells whether anything changed since the last frame that was sent.
+export function framed(shot: Shot, since: string | undefined): Frame {
+  const hash = createHash('sha1').update(shot.jpeg).digest('hex').slice(0, 16)
+  return hash === since ? { same: true, hash } : { ...shot, hash }
 }
 
 const VK: Record<string, number> = {
@@ -195,14 +235,24 @@ const RIGHT_UP = 0x10
 const WHEEL_DELTA = 120
 const DRAG_STEPS = 8
 
-// The picture shows the whole virtual desktop, so a picture pixel is a fixed share of it,
-// and the pointer is placed by that share (0 to 65535 over the virtual desktop, as SendInput wants).
+// A picture pixel is a fixed share of what the picture shows, and the pointer is placed by the share
+// of the whole virtual desktop (0 to 65535, as SendInput wants). A picture of one monitor first lands
+// on that monitor's rectangle, whatever its scale, and then on the desktop.
 function point(x: number, y: number, geometry: Geometry | undefined): [number, number] {
   if (!geometry) throw new DesktopError('no_screen')
   if (x >= geometry.width || y >= geometry.height) throw new DesktopError('out_of_range')
-  const share = (value: number, size: number) =>
-    Math.min(65535, Math.round(((value + 0.5) * 65536) / size))
-  return [share(x, geometry.width), share(y, geometry.height)]
+  const { area, width, height } = geometry
+  if (!area) {
+    const share = (value: number, size: number) =>
+      Math.min(65535, Math.round(((value + 0.5) * 65536) / size))
+    return [share(x, width), share(y, height)]
+  }
+  const across = (value: number, size: number, start: number, extent: number, whole: number) =>
+    Math.min(65535, Math.round(((start + ((value + 0.5) * extent) / size) * 65536) / whole))
+  return [
+    across(x, width, area.left - geometry.left, area.width, geometry.desktopWidth),
+    across(y, height, area.top - geometry.top, area.height, geometry.desktopHeight),
+  ]
 }
 
 function keysOps(key: string, mods: readonly string[]): Ops {

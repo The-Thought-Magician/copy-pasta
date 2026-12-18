@@ -130,6 +130,7 @@ async function serve(): Promise<void> {
   })
   log('agent.stopping')
   agent.stop()
+  system.laptop.close?.()
   stopSweeping()
   await bus.stop()
   await control.close()

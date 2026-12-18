@@ -1,21 +1,31 @@
 import {
   ACTIONS,
   type AgentMessage,
+  FEATURE_LIVE,
+  FEATURE_MONITORS,
+  MAX_MONITORS,
   MAX_SCREEN_PARTS,
   type PhoneMessage,
   SCREEN_PART,
   toBase64Url,
 } from '@copy-pasta/protocol'
 import { DesktopError, type Geometry } from './desktop.ts'
+import { createLive, type LinkSpeed } from './live.ts'
 import { errorCode, type Logger } from './log.ts'
 import { PathError } from './paths.ts'
 import type { Laptop } from './system.ts'
+import type { Timers } from './timers.ts'
 
 type Handled = Extract<
   PhoneMessage,
   {
     t:
       | 'screen.get'
+      | 'mon.get'
+      | 'mon.shot'
+      | 'live.start'
+      | 'live.stop'
+      | 'live.ack'
       | 'input.mouse'
       | 'input.drag'
       | 'input.scroll'
@@ -37,6 +47,9 @@ type Deps = {
   who: Record<string, string>
   // The activity log gets the kind of action and a count or a name from a fixed list, never what was shown, typed or opened.
   audit(action: string, detail?: string): void
+  timers: Timers
+  // How fast the link to the phone is; the live view follows it. See live.ts.
+  speed(): LinkSpeed
 }
 
 export type DesktopControl = {
@@ -55,8 +68,25 @@ export function createDesktopControl({
   log,
   who,
   audit,
+  timers,
+  speed,
 }: Deps): DesktopControl {
   let geometry: Geometry | undefined
+  const live = createLive({
+    desktop: () => laptop()?.desktop,
+    timers,
+    speed,
+    allowed,
+    post,
+    adopt: (picture) => {
+      geometry = picture
+    },
+    // One entry for the whole live view, written when it ends, with how long it ran. Not one per frame.
+    ended: (seconds) => {
+      log('live.ended', { seconds, ...who })
+      audit(ACTIONS.screenViewed, `live ${seconds} s`)
+    },
+  })
 
   const fail = (re: string, code: string, message: string) =>
     post({ t: 'error', code, message, re })
@@ -65,16 +95,17 @@ export function createDesktopControl({
     return laptop()?.features.includes(name) === true
   }
 
-  async function screen(re: string): Promise<void> {
+  async function screen(re: string, monitor?: number): Promise<void> {
     const desktop = laptop()?.desktop
     if (!desktop || !listed('screen')) return unsupported(re)
     try {
-      const shot = await desktop.capture()
+      const shot = await desktop.capture(monitor)
       if (!allowed()) return
       const parts = Math.ceil(shot.jpeg.length / SCREEN_PART)
       if (parts > MAX_SCREEN_PARTS) throw new DesktopError('failed')
-      const { jpeg, ...sized } = shot
-      geometry = sized
+      // Only the size and the bounds go to the phone; the area of a monitor stays here, to place the phone's taps.
+      const { jpeg, area, ...sized } = shot
+      geometry = area ? { ...sized, area } : sized
       for (let index = 0; index < parts; index += 1) {
         const data = toBase64Url(jpeg.subarray(index * SCREEN_PART, (index + 1) * SCREEN_PART))
         await post({ t: 'screen.part', shot: re, index, data })
@@ -85,6 +116,44 @@ export function createDesktopControl({
     } catch (error) {
       return failed(re, error, 'screen')
     }
+  }
+
+  // The monitor list and the live view are features of their own, and the desktop must have the methods.
+  function can(feature: string, has: boolean): boolean {
+    return has && listed('screen') && listed(feature)
+  }
+
+  async function monitors(re: string): Promise<void> {
+    const desktop = laptop()?.desktop
+    if (!desktop?.monitors || !can(FEATURE_MONITORS, true)) return unsupported(re)
+    let list: Awaited<ReturnType<NonNullable<typeof desktop.monitors>>>
+    try {
+      list = await desktop.monitors()
+    } catch (error) {
+      return failed(re, error, 'monitors')
+    }
+    if (!allowed()) return
+    return post({ t: 'mon.list', re, monitors: list.slice(0, MAX_MONITORS) })
+  }
+
+  async function shot(re: string, monitor: number | null): Promise<void> {
+    if (!can(FEATURE_MONITORS, laptop()?.desktop?.monitors !== undefined)) return unsupported(re)
+    return screen(re, monitor ?? undefined)
+  }
+
+  function start(re: string, monitor: number | null): Promise<void> {
+    const desktop = laptop()?.desktop
+    const here = can(FEATURE_LIVE, desktop?.watch !== undefined)
+    if (!here || (monitor !== null && !can(FEATURE_MONITORS, desktop?.monitors !== undefined))) {
+      return unsupported(re)
+    }
+    live.start(monitor ?? undefined)
+    return post({ t: 'ok', re })
+  }
+
+  function stop(re: string): Promise<void> {
+    live.stop()
+    return post({ t: 'ok', re })
   }
 
   function unsupported(re: string): Promise<void> {
@@ -150,11 +219,20 @@ export function createDesktopControl({
     handle(message) {
       if (message.t === 'desk.unlock') return unlock(message.re)
       if (message.t === 'screen.get') return screen(message.re)
+      if (message.t === 'mon.get') return monitors(message.re)
+      if (message.t === 'mon.shot') return shot(message.re, message.monitor)
+      if (message.t === 'live.start') return start(message.re, message.monitor)
+      if (message.t === 'live.stop') return stop(message.re)
+      if (message.t === 'live.ack') {
+        live.ack(message.frame)
+        return Promise.resolve()
+      }
       if (message.t === 'open.path' || message.t === 'open.place') return open(message)
       return input(message)
     },
     forget() {
       geometry = undefined
+      live.stop()
     },
   }
 }

@@ -132,6 +132,8 @@ export function Session({ services }: { services: SessionServices }) {
               canInput={listed('input')}
               canOpen={listed('open.path')}
               canUnlock={listed('unlock')}
+              canMonitors={listed('screen.monitors')}
+              canLive={listed('screen.live')}
             />
           )}
           {name === 'power' && <PowerTab conn={conn} />}

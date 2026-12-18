@@ -29,6 +29,7 @@ import { createDesktopControl } from './desktopctl.ts'
 import { createDeviceControl, deviceFeatures, type Roster } from './devicectl.ts'
 import { fitsMessage } from './fits.ts'
 import type { Inbox } from './inbox.ts'
+import { linkSpeed } from './live.ts'
 import { errorCode, type Logger } from './log.ts'
 import type { openSource } from './outbox.ts'
 import { type Pairing, TOKEN_TTL_MS } from './pairing.ts'
@@ -58,6 +59,9 @@ const GUARDED = new Set([
   'status.info',
   'screen.part',
   'screen.image',
+  'mon.list',
+  'live.part',
+  'live.image',
   'dev.list',
   'term.owners',
   'activity.list',
@@ -73,6 +77,11 @@ const PASSIVE = new Set([
   'features.get',
   'status.get',
   'screen.get',
+  'mon.get',
+  'mon.shot',
+  'live.start',
+  'live.stop',
+  'live.ack',
   'dev.get',
   'term.who',
   'activity.get',
@@ -278,6 +287,8 @@ export function createSession(ctx: SessionCtx, conn: Uint8Array, target: Target)
       log,
       who,
       audit: (action, detail) => void audit(action, detail),
+      timers,
+      speed: linkSpeed,
     })
 
     function unsupported(re: string): Promise<void> {
@@ -454,6 +465,11 @@ export function createSession(ctx: SessionCtx, conn: Uint8Array, target: Target)
           return post({ t: 'ok', re: message.re })
         }
         case 'screen.get':
+        case 'mon.get':
+        case 'mon.shot':
+        case 'live.start':
+        case 'live.stop':
+        case 'live.ack':
         case 'input.mouse':
         case 'input.drag':
         case 'input.scroll':

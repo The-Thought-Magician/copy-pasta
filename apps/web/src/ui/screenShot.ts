@@ -6,6 +6,8 @@ export type Picture = {
   width: number
   height: number
   at: number
+  // Set for a frame of the live view, which the phone acknowledges once it shows it.
+  frame?: number
 }
 
 type Image = Extract<AgentMessage, { t: 'screen.image' }>
@@ -16,12 +18,27 @@ class IncompleteError extends Error {
   }
 }
 
+// The parts of a picture as one blob, or a refusal when one is missing or the size is not what the laptop said.
+export function joinParts(
+  parts: ReadonlyMap<number, Uint8Array>,
+  count: number,
+  bytes: number,
+): Blob {
+  const ordered = Array.from({ length: count }, (_, index) => parts.get(index))
+  const whole = ordered.filter((part): part is Uint8Array => part !== undefined)
+  const size = whole.reduce((sum, part) => sum + part.length, 0)
+  if (whole.length !== count || size !== bytes) throw new IncompleteError()
+  return new Blob(whole as BlobPart[], { type: 'image/jpeg' })
+}
+
 // Asks for the screen and puts the parts together. The parts come before the answer, with no `re`,
 // so they are collected by `shot` while the request waits, and checked when the answer comes.
 export async function readScreen(
   conn: Connection,
   now: () => number,
   make: (blob: Blob) => string = (blob) => URL.createObjectURL(blob),
+  // One monitor, as `mon.list` numbers them; without it the picture shows the whole desktop.
+  monitor?: number,
 ): Promise<Picture> {
   const parts = new Map<number, Uint8Array>()
   let asked = ''
@@ -34,18 +51,14 @@ export async function readScreen(
   try {
     const reply = await conn.request((re) => {
       asked = re
-      return { t: 'screen.get', re }
+      return monitor === undefined ? { t: 'screen.get', re } : { t: 'mon.shot', re, monitor }
     })
     if (reply.t !== 'screen.image') throw new IncompleteError()
     image = reply
   } finally {
     stop()
   }
-  const ordered = Array.from({ length: image.parts }, (_, index) => parts.get(index))
-  const whole = ordered.filter((part): part is Uint8Array => part !== undefined)
-  const size = whole.reduce((sum, part) => sum + part.length, 0)
-  if (whole.length !== image.parts || size !== image.bytes) throw new IncompleteError()
-  const blob = new Blob(whole as BlobPart[], { type: 'image/jpeg' })
+  const blob = joinParts(parts, image.parts, image.bytes)
   return { url: make(blob), width: image.width, height: image.height, at: now() }
 }
 

@@ -102,6 +102,7 @@ export {
   phonePairing,
 } from './pairing.ts'
 export { historyIdSchema } from './schemas.ts'
+export { FEATURE_LIVE, FEATURE_MONITORS, MAX_MONITORS } from './screenlive.ts'
 export type { TokenClaims } from './token.ts'
 export { signToken, verifyToken } from './token.ts'
 export type { Assertion, Registration } from './webauthn.ts'
