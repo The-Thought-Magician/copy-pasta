@@ -67,11 +67,14 @@ export class TermError extends Error {
 export type Terminals = {
   load(): Promise<void>
   list(): { id: string; shell: Shell }[]
+  // The device that opened each terminal, kept in tmux so that it survives a restart. Terminals from before this record have none.
+  owners(): { id: string; owner: string | undefined }[]
   open(
     shell: Shell,
     cols: number,
     rows: number,
     sink: TermSink,
+    owner?: string,
   ): Promise<{ id: string; attachment: Attachment }>
   attach(id: string, cols: number, rows: number, sink: TermSink): Promise<Attachment>
   // The newest lines of the terminal, wrapped lines joined into one.
@@ -125,6 +128,11 @@ export function splitOutput(data: string, budget: number): string[] {
 const sessionLine = z.tuple([
   z.string().regex(/^[A-Za-z0-9_-]{22}$/),
   z.enum(['zsh', 'powershell']),
+  z
+    .string()
+    .regex(/^[A-Za-z0-9_-]{1,64}$/)
+    .optional()
+    .catch(undefined),
 ])
 
 export function defaultCommands(home: string): Record<Shell, ShellCommand> {
@@ -144,6 +152,7 @@ export function createTerminals(deps: TerminalDeps): Terminals {
     ),
   )
   const known = new Map<string, Shell>()
+  const openedBy = new Map<string, string>()
   let creating = 0
 
   const tmux = (args: string[], options: RunOptions = {}) =>
@@ -154,9 +163,13 @@ export function createTerminals(deps: TerminalDeps): Terminals {
       ...options,
     })
 
-  async function listSessions(): Promise<Map<string, Shell>> {
-    const result = await tmux(['list-sessions', '-F', '#{session_name}\t#{@cp_shell}'])
-    const sessions = new Map<string, Shell>()
+  async function listSessions(): Promise<Map<string, { shell: Shell; owner?: string }>> {
+    const result = await tmux([
+      'list-sessions',
+      '-F',
+      '#{session_name}\t#{@cp_shell}\t#{@cp_owner}',
+    ])
+    const sessions = new Map<string, { shell: Shell; owner?: string }>()
     if (result.code !== 0) {
       if (
         /no server running|No such file or directory|server exited unexpectedly/.test(result.stderr)
@@ -166,7 +179,10 @@ export function createTerminals(deps: TerminalDeps): Terminals {
     }
     for (const line of result.stdout.split('\n')) {
       const parsed = sessionLine.safeParse(line.split('\t'))
-      if (parsed.success) sessions.set(parsed.data[0], parsed.data[1])
+      if (parsed.success) {
+        const [id, shell, owner] = parsed.data
+        sessions.set(id, owner === undefined ? { shell } : { shell, owner })
+      }
     }
     return sessions
   }
@@ -177,6 +193,7 @@ export function createTerminals(deps: TerminalDeps): Terminals {
     for (const id of known.keys()) {
       if (!listed.has(id)) {
         known.delete(id)
+        openedBy.delete(id)
         changed = true
       }
     }
@@ -277,10 +294,15 @@ export function createTerminals(deps: TerminalDeps): Terminals {
   return {
     async load() {
       known.clear()
-      for (const [id, shell] of await listSessions()) known.set(id, shell)
+      openedBy.clear()
+      for (const [id, { shell, owner }] of await listSessions()) {
+        known.set(id, shell)
+        if (owner !== undefined) openedBy.set(id, owner)
+      }
     },
     list: () => [...known].map(([id, shell]) => ({ id, shell })),
-    async open(shell, cols, rows, sink) {
+    owners: () => [...known.keys()].map((id) => ({ id, owner: openedBy.get(id) })),
+    async open(shell, cols, rows, sink, owner) {
       if (known.size + creating >= MAX_TERMINALS) {
         throw new TermError('too_many', 'too many terminals')
       }
@@ -308,9 +330,11 @@ export function createTerminals(deps: TerminalDeps): Terminals {
           `=${id}:`,
           '@cp_shell',
           shell,
+          ...(owner === undefined ? [] : [';', 'set-option', '-t', `=${id}:`, '@cp_owner', owner]),
         ])
         if (result.code !== 0) throw new TermError('failed', 'tmux could not start the terminal')
         known.set(id, shell)
+        if (owner !== undefined) openedBy.set(id, owner)
       } finally {
         creating -= 1
       }
@@ -406,6 +430,7 @@ export function createTerminals(deps: TerminalDeps): Terminals {
       const result = await tmux(['kill-session', '-t', `=${id}`])
       if (result.code !== 0) throw new TermError('failed', 'tmux could not end the terminal')
       known.delete(id)
+      openedBy.delete(id)
       onChange()
     },
   }

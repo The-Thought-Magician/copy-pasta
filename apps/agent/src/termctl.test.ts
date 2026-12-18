@@ -11,15 +11,39 @@ function setup() {
   const terminals = new FakeTerminals()
   const sent: AgentMessage[] = []
   const state = { allowed: true }
+  const audited: string[] = []
   const control = createTermControl({
     terminals,
     allowed: () => state.allowed,
+    owner: 'dev-1',
+    audit: (action, detail) => audited.push(detail === undefined ? action : `${action} ${detail}`),
     post: async (message) => {
       sent.push(message)
     },
   })
-  return { terminals, sent, control, state }
+  return { terminals, sent, control, state, audited }
 }
+
+describe('activity', () => {
+  it('records which device opened a terminal, and the shell', async () => {
+    const { terminals, control, audited } = setup()
+    await control.handle({ t: 'term.open', re: 'r1', shell: 'powershell', cols: 80, rows: 24 })
+    expect(terminals.openers.get(ID)).toBe('dev-1')
+    expect(audited).toEqual(['terminal.opened powershell'])
+  })
+
+  it('records a terminal that is closed, and nothing when closing fails', async () => {
+    const { terminals, control, audited } = setup()
+    await control.handle({ t: 'term.open', re: 'r1', shell: 'zsh', cols: 80, rows: 24 })
+    audited.length = 0
+    terminals.failure = new TermError('failed', 'x')
+    await control.handle({ t: 'term.kill', id: ID })
+    expect(audited).toEqual([])
+    terminals.failure = undefined
+    await control.handle({ t: 'term.kill', id: ID })
+    expect(audited).toEqual(['terminal.closed'])
+  })
+})
 
 describe('term.open', () => {
   it('opens, attaches and answers with the new id', async () => {

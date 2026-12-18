@@ -1,4 +1,5 @@
 import {
+  ACTIONS,
   type AgentMessage,
   MAX_SCREEN_PARTS,
   type PhoneMessage,
@@ -34,6 +35,8 @@ type Deps = {
   post(message: AgentMessage): Promise<void>
   log: Logger
   who: Record<string, string>
+  // The activity log gets the kind of action and a count or a name from a fixed list, never what was shown, typed or opened.
+  audit(action: string, detail?: string): void
 }
 
 export type DesktopControl = {
@@ -51,6 +54,7 @@ export function createDesktopControl({
   post,
   log,
   who,
+  audit,
 }: Deps): DesktopControl {
   let geometry: Geometry | undefined
 
@@ -77,6 +81,7 @@ export function createDesktopControl({
       }
       await post({ t: 'screen.image', re, parts, bytes: jpeg.length, ...sized })
       log('screen.sent', who)
+      audit(ACTIONS.screenViewed)
     } catch (error) {
       return failed(re, error, 'screen')
     }
@@ -103,6 +108,10 @@ export function createDesktopControl({
       return failed(message.re, error, 'input')
     }
     log('input.done', { kind: message.t, ...who })
+    if (message.t === 'input.text')
+      audit(ACTIONS.textTyped, `${[...message.text].length} characters`)
+    else if (message.t === 'input.keys') audit(ACTIONS.keysSent)
+    else audit(ACTIONS.clickSent, message.t === 'input.mouse' ? message.action : message.t.slice(6))
     return post({ t: 'ok', re: message.re })
   }
 
@@ -116,6 +125,7 @@ export function createDesktopControl({
       return failed(message.re, error, 'path')
     }
     log('path.opened', who)
+    audit(ACTIONS.pathOpened, message.t === 'open.place' ? message.place : '')
     return post({ t: 'ok', re: message.re })
   }
 
@@ -132,6 +142,7 @@ export function createDesktopControl({
       return failed(re, error, 'unlock')
     }
     log('unlock.done', who)
+    audit(ACTIONS.laptopUnlocked)
     return post({ t: 'ok', re })
   }
 

@@ -1,4 +1,5 @@
 import {
+  ACTIONS,
   type AgentHandshake,
   type AgentMessage,
   answerHello,
@@ -22,8 +23,10 @@ import {
   toHex,
   unlockChallenge,
 } from '@copy-pasta/protocol'
+import type { Activity } from './activity.ts'
 import type { Clipboard, HistoryText } from './clipboard.ts'
 import { createDesktopControl } from './desktopctl.ts'
+import { createDeviceControl, deviceFeatures, type Roster } from './devicectl.ts'
 import { fitsMessage } from './fits.ts'
 import type { Inbox } from './inbox.ts'
 import { errorCode, type Logger } from './log.ts'
@@ -55,6 +58,9 @@ const GUARDED = new Set([
   'status.info',
   'screen.part',
   'screen.image',
+  'dev.list',
+  'term.owners',
+  'activity.list',
   'file.offer',
   'file.chunk',
 ])
@@ -67,6 +73,9 @@ const PASSIVE = new Set([
   'features.get',
   'status.get',
   'screen.get',
+  'dev.get',
+  'term.who',
+  'activity.get',
 ])
 
 export type Live = {
@@ -94,6 +103,9 @@ export type SessionCtx = {
   power: Power
   system: SystemInfo
   laptop?: Laptop | undefined
+  // Absent when the laptop keeps no device list or log, so that the features are not listed.
+  roster?: Roster | undefined
+  activity?: Activity | undefined
   // Whether this device may unlock the laptop from the Screen tab.
   mayUnlock(deviceId: string): boolean
   inbox: Inbox
@@ -126,6 +138,8 @@ export function createSession(ctx: SessionCtx, conn: Uint8Array, target: Target)
   let draining = false
   let closed = false
   let finished = false
+  // Set when a device has finished its handshake; from then on its actions go to the activity log.
+  let audited: Device | undefined
   let cleanup: () => void = () => undefined
   const cancelTimer = timers.after(HANDSHAKE_MS, () => end('handshake timeout'))
   let onFrame: (frame: Uint8Array) => Promise<void> =
@@ -136,9 +150,15 @@ export function createSession(ctx: SessionCtx, conn: Uint8Array, target: Target)
   const publishControl = (value: object) =>
     ctx.publish(conn, { event: 'data', data: encodeControlFrame(value) })
 
+  // Never pass contents: no text, no file names, no links beyond the host. See docs/protocol.md.
+  function audit(action: string, detail = ''): Promise<void> | undefined {
+    return ctx.activity?.record(audited as Device, action, detail)
+  }
+
   function end(reason: string, tellRelay = true): void {
     if (closed) return
     closed = true
+    if (audited) void audit(ACTIONS.disconnected)
     cancelTimer()
     queue.length = 0
     queuedBytes = 0
@@ -183,10 +203,12 @@ export function createSession(ctx: SessionCtx, conn: Uint8Array, target: Target)
     if (!ctx.devices.get(device.id)) throw new ProtocolError('device revoked')
     cancelTimer()
     finished = true
+    audited = device
     const live = becomeReady(device, done.channel, done.transcript)
     onFrame = live.onFrame
     cleanup = live.cleanup
     ctx.ready(live.handle)
+    void audit(ACTIONS.connected)
     log('session.ready', who)
     await live.handle.announce()
     if (live.handle.isUnlocked()) ctx.unlocked(live.handle)
@@ -222,6 +244,16 @@ export function createSession(ctx: SessionCtx, conn: Uint8Array, target: Target)
     const control = createTermControl({
       terminals: ctx.terminals,
       allowed: () => !closed && ctx.windows.isOpen(current.id),
+      owner: current.id,
+      audit: (action, detail) => void audit(action, detail),
+      post,
+    })
+    const deviceControl = createDeviceControl({
+      roster: ctx.roster,
+      activity: ctx.activity,
+      terminals: ctx.terminals,
+      devices: ctx.devices,
+      self: { id: current.id, name: current.name },
       post,
     })
     const transfers = createTransfers({
@@ -229,10 +261,15 @@ export function createSession(ctx: SessionCtx, conn: Uint8Array, target: Target)
       openSource: ctx.openSource,
       post,
       log,
+      audit: (action, detail) => void audit(action, detail),
     })
 
     // Reading terminal text needs only tmux, so every agent has it.
-    const features = (): readonly string[] => [...(ctx.laptop?.features ?? []), TERM_TEXT_FEATURE]
+    const features = (): readonly string[] => [
+      ...(ctx.laptop?.features ?? []),
+      TERM_TEXT_FEATURE,
+      ...deviceFeatures(ctx),
+    ]
     const desktopControl = createDesktopControl({
       laptop: () => ctx.laptop,
       allowed: () => !closed && ctx.windows.isOpen(current.id),
@@ -240,6 +277,7 @@ export function createSession(ctx: SessionCtx, conn: Uint8Array, target: Target)
       post,
       log,
       who,
+      audit: (action, detail) => void audit(action, detail),
     })
 
     function unsupported(re: string): Promise<void> {
@@ -293,6 +331,7 @@ export function createSession(ctx: SessionCtx, conn: Uint8Array, target: Target)
       ctx.windows.unlock(current.id)
       unlockedAt = timers.now()
       log('unlock.ok', who)
+      void audit(ACTIONS.unlocked)
       await announce()
       ctx.unlocked(handle)
     }
@@ -315,6 +354,7 @@ export function createSession(ctx: SessionCtx, conn: Uint8Array, target: Target)
           } catch (error) {
             return clipboardFailed(error, 'could not write the clipboard', message.re)
           }
+          void audit(ACTIONS.clipboardWritten)
           return post({ t: 'ok', re: message.re })
         case 'clip.get': {
           let value: { text: string; secret: boolean }
@@ -323,6 +363,7 @@ export function createSession(ctx: SessionCtx, conn: Uint8Array, target: Target)
           } catch (error) {
             return clipboardFailed(error, 'could not read the clipboard', message.re)
           }
+          void audit(ACTIONS.clipboardRead)
           if (!fitsMessage(value.text)) {
             return post({
               t: 'error',
@@ -336,6 +377,7 @@ export function createSession(ctx: SessionCtx, conn: Uint8Array, target: Target)
         case 'clip.history': {
           try {
             const { state, items } = await ctx.clipboard.history()
+            void audit(ACTIONS.clipboardHistory)
             return post({ t: 'clip.list', re: message.re, state, items })
           } catch (error) {
             return clipboardFailed(error, 'could not read the clipboard history', message.re)
@@ -349,6 +391,7 @@ export function createSession(ctx: SessionCtx, conn: Uint8Array, target: Target)
             return clipboardFailed(error, 'could not read the clipboard history', message.re)
           }
           const { re } = message
+          void audit(ACTIONS.clipboardHistory)
           if (found.status === 'gone') {
             return post({
               t: 'error',
@@ -405,7 +448,9 @@ export function createSession(ctx: SessionCtx, conn: Uint8Array, target: Target)
               re: message.re,
             })
           }
-          log('link.opened', { host: new URL(message.url).host, ...who })
+          const { host } = new URL(message.url)
+          log('link.opened', { host, ...who })
+          void audit(ACTIONS.linkOpened, host)
           return post({ t: 'ok', re: message.re })
         }
         case 'screen.get':
@@ -428,12 +473,20 @@ export function createSession(ctx: SessionCtx, conn: Uint8Array, target: Target)
             })
           }
           log('power.requested', { action: message.action, ...who })
+          // Written before the laptop shuts down.
+          await audit(ACTIONS.power, message.action)
           await post({ t: 'ok', re: message.re })
           ctx.power.perform(message.action).catch((error: unknown) => {
             log('power.failed', { action: message.action, code: errorCode(error) })
           })
           return
         }
+        case 'dev.get':
+        case 'dev.disconnect':
+        case 'dev.remove':
+        case 'term.who':
+        case 'activity.get':
+          return deviceControl.handle(message)
         case 'term.open':
         case 'term.attach':
         case 'term.input':
@@ -481,6 +534,7 @@ export function createSession(ctx: SessionCtx, conn: Uint8Array, target: Target)
       announce,
       windowEnded() {
         desktopControl.forget()
+        void audit(ACTIONS.locked)
         control.detachAll()
         holdTransfers()
         announce()

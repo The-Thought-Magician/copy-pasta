@@ -26,6 +26,7 @@ async function setup(options: { inbox?: Inbox } = {}) {
   const inbox =
     options.inbox ?? createInbox({ downloads: async () => dir, timers: new FakeTimers(), log })
   const sent: Sent[] = []
+  const audited: string[] = []
   const transfers = createTransfers({
     inbox,
     openSource,
@@ -33,8 +34,9 @@ async function setup(options: { inbox?: Inbox } = {}) {
       sent.push(message)
     },
     log,
+    audit: (action, detail) => audited.push(`${action} ${detail}`),
   })
-  return { dir, lines, inbox, sent, transfers }
+  return { dir, lines, inbox, sent, transfers, audited }
 }
 
 async function offerOf(name: string, content: Uint8Array, id = randomId()): Promise<FileOffer> {
@@ -53,7 +55,7 @@ const kinds = (sent: Sent[]) =>
 
 describe('incoming files', () => {
   it('acknowledges the offer and every chunk, then finishes the file', async () => {
-    const { dir, sent, transfers } = await setup()
+    const { dir, sent, transfers, audited } = await setup()
     const content = bytes('hello world')
     const offer = await offerOf('hello.txt', content)
     await transfers.handle(offer)
@@ -73,6 +75,7 @@ describe('incoming files', () => {
     expect(await readFile(join(dir, 'hello.txt'), 'utf8')).toBe('hello world')
     expect(await readdir(dir)).toEqual(['hello.txt'])
     expect(transfers.active()).toBe(0)
+    expect(audited).toEqual(['file.received 11 B'])
   })
 
   it('deletes the part file and cancels when the hash does not match', async () => {
@@ -200,13 +203,14 @@ describe('incoming files', () => {
         }
       },
     }
-    const { sent, transfers, lines } = await setup({ inbox: failing })
+    const { sent, transfers, lines, audited } = await setup({ inbox: failing })
     const content = bytes('abc')
     const offer = await offerOf('f.txt', content)
     await transfers.handle(offer)
     await transfers.handle({ t: 'file.chunk', id: offer.id, offset: 0, data: content })
     expect(kinds(sent)).toEqual(['file.ack', 'file.ack', 'cancel:io'])
     expect(lines).toEqual(['file.finish_failed code=Error'])
+    expect(audited).toEqual([])
     expect(await readdir(dir)).toEqual([])
     expect(transfers.active()).toBe(0)
   })
@@ -239,7 +243,7 @@ describe('outgoing files', () => {
   }
 
   it('offers the file, sends chunks as they are acknowledged, and reports success', async () => {
-    const { sent, transfers } = await setup()
+    const { sent, transfers, audited } = await setup()
     const { path, content } = await fileOf(CHUNK_SIZE * 2 + 10)
     const job = await transfers.send(path)
     const offer = sent[0]
@@ -265,6 +269,7 @@ describe('outgoing files', () => {
     await transfers.handle({ t: 'file.done', id: offer.id })
     expect(await job.done).toEqual({ ok: true })
     expect(transfers.active()).toBe(0)
+    expect(audited).toEqual(['file.sent 512.0 KB'])
   })
 
   it('reports a cancel from the phone', async () => {

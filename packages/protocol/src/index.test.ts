@@ -5,12 +5,20 @@ describe('public API', () => {
   it('exports exactly the documented values', () => {
     expect(Object.keys(api).sort()).toEqual(
       [
+        'ACTIONS',
         'AGENT_CHANNEL',
         'AgentMessage',
         'CHUNK_SIZE',
         'FEATURES_HINT',
+        'FEATURE_ACTIVITY',
+        'FEATURE_DEVICES',
+        'FEATURE_MANAGE',
+        'FEATURE_TERM_OWNER',
         'FileReceiver',
         'FileSender',
+        'MAX_ACTIVITY',
+        'MAX_DETAIL',
+        'MAX_DEVICES',
         'MAX_FILE_SIZE',
         'MAX_FRAME',
         'KEY_NAMES',
@@ -41,6 +49,7 @@ describe('public API', () => {
         'decodeMessage',
         'decodeToAgent',
         'decodeToConn',
+        'describeAction',
         'encodeControlFrame',
         'encodeMessage',
         'encodeOffer',

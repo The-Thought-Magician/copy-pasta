@@ -71,6 +71,42 @@ describe('laptop features', () => {
   })
 })
 
+describe('devices and activity', () => {
+  async function openDevices(features: string[]) {
+    const ctx = setup()
+    act(() => ctx.conn.set({ features }))
+    await ctx.user.click(screen.getByText('Settings'))
+    await ctx.user.click(screen.getByRole('button', { name: 'Devices and activity' }))
+    return ctx
+  }
+
+  it('offers no way in when the laptop lists neither feature', async () => {
+    const { user } = setup()
+    await user.click(screen.getByText('Settings'))
+    expect(screen.queryByRole('button', { name: 'Devices and activity' })).toBeNull()
+  })
+
+  it.each([['devices'], ['activity']])(
+    'opens the screen when the laptop lists %s',
+    async (name) => {
+      const { conn, user } = await openDevices([name])
+      expect(screen.getByRole('region', { name: 'Devices' })).toBeInTheDocument()
+      expect(conn.waiting).toHaveLength(1)
+      await user.click(screen.getByRole('button', { name: 'Back' }))
+      expect(screen.queryByRole('region', { name: 'Devices' })).toBeNull()
+      expect(screen.getByRole('tab', { name: 'Terminal' })).toBeInTheDocument()
+    },
+  )
+
+  it('closes the screen when the phone locks, and does not bring it back', async () => {
+    const { conn } = await openDevices(['devices'])
+    act(() => conn.set({ status: 'locked' }))
+    expect(screen.queryByRole('region', { name: 'Devices' })).toBeNull()
+    act(() => conn.set({ status: 'connected' }))
+    expect(screen.queryByRole('region', { name: 'Devices' })).toBeNull()
+  })
+})
+
 describe('the Screen tab', () => {
   beforeEach(() => {
     URL.createObjectURL = () => 'blob:s'

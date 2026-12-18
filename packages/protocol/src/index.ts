@@ -20,6 +20,17 @@ export {
 } from './bytes.ts'
 export type { Channel } from './channel.ts'
 export { isPath, KEY_NAMES, MODIFIERS, PLACES } from './desktop.ts'
+export {
+  ACTIONS,
+  describeAction,
+  FEATURE_ACTIVITY,
+  FEATURE_DEVICES,
+  FEATURE_MANAGE,
+  FEATURE_TERM_OWNER,
+  MAX_ACTIVITY,
+  MAX_DETAIL,
+  MAX_DEVICES,
+} from './devices.ts'
 export { ProtocolError } from './errors.ts'
 export type {
   FileAck,

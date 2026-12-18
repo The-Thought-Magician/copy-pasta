@@ -22,6 +22,8 @@ const HOUR = 60 * MIN
 const ID = 'AAAAAAAAAAAAAAAAAAAAAA'
 const GUID = '{0A1B2C3D-4E5F-6789-ABCD-EF0123456789}'
 const GONE = '{11111111-2222-3333-4444-555555555555}'
+// What every agent lists on top of its laptop features, apart from the activity log.
+const DEVICE_FEATURES = ['devices', 'devices.manage', 'term.owner']
 
 async function locked(): Promise<{ rig: Rig; phone: Phone }> {
   const rig = await makeRig()
@@ -1097,7 +1099,11 @@ describe('the terminal text feature', () => {
     expect(await phone.unlock({ counter: 1 })).toMatchObject({ t: 'state', unlocked: true })
     expect(await phone.nextAny()).toEqual(FEATURES_HINT)
     await phone.sendMessage({ t: 'features.get', re: 'f' })
-    expect(await phone.next()).toEqual({ t: 'features.info', re: 'f', features: ['term.text'] })
+    expect(await phone.next()).toEqual({
+      t: 'features.info',
+      re: 'f',
+      features: ['term.text', ...DEVICE_FEATURES],
+    })
   })
 
   it('comes after the other features of the laptop', async () => {
@@ -1106,7 +1112,7 @@ describe('the terminal text feature', () => {
     await phone.ready()
     await phone.sendMessage({ t: 'features.get', re: 'f' })
     expect(await phone.nextOfKind('features.info')).toMatchObject({
-      features: ['status', 'link', 'term.text'],
+      features: ['status', 'link', 'term.text', ...DEVICE_FEATURES],
     })
   })
 
@@ -1230,7 +1236,7 @@ describe('features', () => {
     expect(await phone.nextOfKind('features.info')).toEqual({
       t: 'features.info',
       re: 'f',
-      features: [...BOTH, 'term.text'],
+      features: [...BOTH, 'term.text', ...DEVICE_FEATURES],
     })
   })
 
@@ -1239,12 +1245,12 @@ describe('features', () => {
     rig.laptop.refreshAdds = ['unlock']
     await phone.sendMessage({ t: 'features.get', re: 'f' })
     expect(await phone.nextOfKind('features.info')).toMatchObject({
-      features: [...BOTH, 'unlock', 'term.text'],
+      features: [...BOTH, 'unlock', 'term.text', ...DEVICE_FEATURES],
     })
     rig.laptop.refreshAdds = []
     await phone.sendMessage({ t: 'features.get', re: 'g' })
     expect(await phone.nextOfKind('features.info')).toMatchObject({
-      features: [...BOTH, 'term.text'],
+      features: [...BOTH, 'term.text', ...DEVICE_FEATURES],
     })
     expect(rig.laptop.refreshes).toBe(2)
   })

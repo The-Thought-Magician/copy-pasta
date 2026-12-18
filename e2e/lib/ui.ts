@@ -61,7 +61,11 @@ export async function shot(phone: Phone, name: string, scrollTo?: string): Promi
     await sleep(150)
   }
   // The screen tab is also kept at the narrowest width, where the keys and buttons wrap the most.
-  const widths = name.startsWith('screen') ? [390, 320] : [390]
+  // The screens of the devices feature are kept at the narrowest width too.
+  const widths =
+    name.startsWith('screen') || name.startsWith('devices') || name === 'terminals-two'
+      ? [390, 320]
+      : [390]
   for (const width of widths) {
     await phone.page.setViewportSize({ width, height: 844 })
     await sleep(150)

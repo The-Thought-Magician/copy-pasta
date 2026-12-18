@@ -11,6 +11,22 @@ async function setup() {
   return { onForget, user }
 }
 
+describe('SettingsPanel devices entry', () => {
+  it('has no Devices button unless the phone is given a way to open it', async () => {
+    await setup()
+    expect(screen.queryByRole('button', { name: 'Devices and activity' })).toBeNull()
+  })
+
+  it('opens the devices screen', async () => {
+    const onDevices = vi.fn()
+    render(<SettingsPanel onForget={vi.fn()} onDevices={onDevices} />)
+    const user = userEvent.setup()
+    await user.click(screen.getByText('Settings'))
+    await user.click(screen.getByRole('button', { name: 'Devices and activity' }))
+    expect(onDevices).toHaveBeenCalledOnce()
+  })
+})
+
 describe('SettingsPanel', () => {
   it('warns that the laptop must also run copypasta revoke', async () => {
     const { user } = await setup()

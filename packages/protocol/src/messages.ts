@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { concat, fromBase64Url, fromUtf8, toBase64Url, utf8 } from './bytes.ts'
 import { isPath, KEY_NAMES, MODIFIERS, PLACES } from './desktop.ts'
+import { deviceAgentMessages, devicePhoneMessages } from './devices.ts'
 import { ProtocolError } from './errors.ts'
 import {
   CHUNK_SIZE,
@@ -101,6 +102,7 @@ const phoneOnly = [
   z.strictObject({ t: z.literal('features.get'), re }),
   z.strictObject({ t: z.literal('status.get'), re }),
   z.strictObject({ t: z.literal('link.open'), re, url: link }),
+  ...devicePhoneMessages,
   z.strictObject({ t: z.literal('screen.get'), re }),
   z.strictObject({
     t: z.literal('input.mouse'),
@@ -175,6 +177,7 @@ const agentOnly = [
       .strictObject({ percent: z.number().int().min(0).max(100), charging: z.boolean() })
       .nullable(),
   }),
+  ...deviceAgentMessages,
   // The picture comes first, in parts, then `screen.image` says it is complete. The parts carry no `re`,
   // so the request is answered only when every part has arrived. `shot` is the `re` of the request.
   z.strictObject({

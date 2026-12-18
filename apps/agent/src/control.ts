@@ -1,6 +1,7 @@
 import { chmod, rm } from 'node:fs/promises'
 import { connect, createServer, type Server, type Socket } from 'node:net'
 import { isAbsolute } from 'node:path'
+import { describeAction } from '@copy-pasta/protocol'
 import { z } from 'zod'
 import type { Agent } from './agent.ts'
 import { errorCode, type Logger } from './log.ts'
@@ -9,7 +10,7 @@ const MAX_LINE = 1024 * 1024
 
 export type ControlAgent = Pick<
   Agent,
-  'status' | 'devices' | 'revoke' | 'sendText' | 'sendFile' | 'pair'
+  'status' | 'devices' | 'revoke' | 'setOwner' | 'activity' | 'sendText' | 'sendFile' | 'pair'
 >
 
 const requestSchema = z.discriminatedUnion('cmd', [
@@ -17,6 +18,8 @@ const requestSchema = z.discriminatedUnion('cmd', [
   z.strictObject({ cmd: z.literal('devices') }),
   z.strictObject({ cmd: z.literal('pair') }),
   z.strictObject({ cmd: z.literal('revoke'), id: z.string().min(1).max(64) }),
+  z.strictObject({ cmd: z.literal('owner'), id: z.string().min(1).max(64) }),
+  z.strictObject({ cmd: z.literal('activity'), device: z.string().min(1).max(64).optional() }),
   z.strictObject({ cmd: z.literal('send-text'), text: z.string(), secret: z.boolean() }),
   z.strictObject({
     cmd: z.literal('send-file'),
@@ -43,6 +46,11 @@ type ControlDeps = {
 
 function day(ms: number): string {
   return new Date(ms).toISOString().slice(0, 10)
+}
+
+// UTC, as the log keeps it.
+function stamp(ms: number): string {
+  return new Date(ms).toISOString().slice(0, 19).replace('T', ' ')
 }
 
 async function probe(path: string): Promise<void> {
@@ -109,7 +117,7 @@ export async function listenControl(
           if (list.length === 0) out('no devices are paired')
           for (const d of list) {
             const state = !d.connected ? 'offline' : d.unlocked ? 'unlocked' : 'locked'
-            out(`${d.id}  ${d.name}  ${day(d.addedAt)}  ${state}`)
+            out(`${d.id}  ${d.name}  ${day(d.addedAt)}  ${state}${d.owner ? '  owner' : ''}`)
           }
           return { ok: true }
         }
@@ -117,6 +125,18 @@ export async function listenControl(
           return (await agent.revoke(request.id))
             ? { ok: true, text: `revoked ${request.id}` }
             : { ok: false, text: `no device with id ${request.id}` }
+        case 'owner':
+          return (await agent.setOwner(request.id))
+            ? { ok: true, text: `${request.id} is now the owner` }
+            : { ok: false, text: `no device with id ${request.id}` }
+        case 'activity': {
+          const entries = agent.activity(request.device)
+          if (entries.length === 0) out('nothing has been logged yet')
+          for (const entry of entries) {
+            out(`${stamp(entry.at)}  ${entry.name}  ${describeAction(entry.action, entry.detail)}`)
+          }
+          return { ok: true }
+        }
         case 'send-text': {
           const device = await agent.sendText(request.text, request.secret)
           return { ok: true, text: `sent to ${device}` }

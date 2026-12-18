@@ -226,6 +226,11 @@ To start it now, in PowerShell: `Start-ScheduledTask -TaskName 'copy-pasta keep 
 - `copypasta status` lists the phone and its unlock state.
 - On the phone, the Clipboard tab sends text, and `copypasta send-text` on the laptop sends text back.
 - Open a terminal tab on the phone and run `echo hi`.
+- Under Settings on the phone, Devices and activity lists the phones and what they did.
+  The same log is `copypasta activity`, with times in UTC, and `copypasta activity --device <id>` shows one phone.
+- `copypasta devices` marks the owner, the phone paired first.
+  Only the owner can disconnect or remove other phones from the app.
+  `copypasta owner <id>` makes another phone the owner.
 - On Linux and macOS the Power tab lists only what that system can do, and the Terminal tab has no PowerShell button.
 
 ## Windows helper (optional)
