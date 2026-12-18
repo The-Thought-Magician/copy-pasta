@@ -193,25 +193,28 @@ describe('the Screen tab', () => {
     expect(conn.waiting).toHaveLength(0)
     await user.click(screen.getByRole('tab', { name: 'Screen' }))
     expect(conn.last.message).toEqual({ t: 'screen.get', re: 'r1' })
-    expect(screen.getByLabelText('Text to type')).toBeInTheDocument()
-    expect(screen.getByLabelText('Path to open')).toBeInTheDocument()
+    expect(screen.getByLabelText('Type on the laptop')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'More screen actions' }))
+    expect(screen.getByRole('menuitem', { name: 'Open a folder or file' })).toBeInTheDocument()
   })
 
   it('shows only the picture when the laptop lists screen alone', async () => {
     const { conn, user } = setup()
     act(() => conn.set({ features: ['screen'] }))
     await user.click(screen.getByRole('tab', { name: 'Screen' }))
-    expect(screen.queryByLabelText('Text to type')).toBeNull()
-    expect(screen.queryByLabelText('Path to open')).toBeNull()
+    expect(screen.queryByLabelText('Type on the laptop')).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'More screen actions' }))
+    expect(screen.queryByRole('menuitem', { name: 'Open a folder or file' })).toBeNull()
   })
 
   it('shows the Unlock laptop button only when the laptop lists unlock', async () => {
     const { conn, user } = setup()
     act(() => conn.set({ features: ['screen'] }))
     await user.click(screen.getByRole('tab', { name: 'Screen' }))
-    expect(screen.queryByRole('button', { name: 'Unlock laptop' })).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'More screen actions' }))
+    expect(screen.queryByRole('menuitem', { name: 'Unlock laptop' })).toBeNull()
     act(() => conn.set({ features: ['screen', 'unlock'] }))
-    expect(screen.getByRole('button', { name: 'Unlock laptop' })).toBeInTheDocument()
+    expect(screen.getByRole('menuitem', { name: 'Unlock laptop' })).toBeInTheDocument()
   })
 
   it('drops the picture when another tab is chosen and when the phone locks', async () => {

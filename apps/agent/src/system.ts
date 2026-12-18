@@ -28,6 +28,7 @@ const WINDOWS_FEATURES = [
   ...FEATURES,
   'screen',
   'input',
+  'input.mods',
   'open.path',
   FEATURE_MONITORS,
   FEATURE_LIVE,

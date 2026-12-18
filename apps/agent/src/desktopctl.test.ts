@@ -5,7 +5,7 @@ import { DesktopError } from './desktop.ts'
 import { PathError } from './paths.ts'
 
 const MIN = 60_000
-const ALL = ['status', 'link', 'screen', 'input', 'open.path']
+const ALL = ['status', 'link', 'screen', 'input', 'input.mods', 'open.path']
 
 async function setup(features: readonly string[] = ALL) {
   const rig = await makeRig({ features })
@@ -170,6 +170,53 @@ describe('input', () => {
     expect(rig.lines).toContain('input.done kind=input.mouse device="My Pixel"')
   })
 
+  it('clicks with keys held when the laptop listed input.mods, and logs only the kind', async () => {
+    const { rig, phone } = await setup()
+    await picture(phone)
+    const click: PhoneMessage = {
+      t: 'input.click',
+      re: 'c',
+      action: 'right',
+      x: 5,
+      y: 6,
+      mods: ['shift', 'ctrl'],
+    }
+    await phone.sendMessage(click)
+    expect(await answerTo(phone, 'c')).toEqual({ t: 'ok', re: 'c' })
+    expect(rig.laptop.actions).toEqual([click])
+    expect(rig.lines).toContain('input.done kind=input.click device="My Pixel"')
+    expect(rig.lines.join('\n')).not.toMatch(/shift/)
+  })
+
+  it('needs a picture before a click with keys held', async () => {
+    const { rig, phone } = await setup()
+    await phone.sendMessage({ t: 'input.click', re: 'c', action: 'click', x: 1, y: 1, mods: [] })
+    expect(await answerTo(phone, 'c')).toMatchObject({ code: 'no_screen' })
+    expect(rig.laptop.actions).toEqual([])
+  })
+
+  it('refuses a click with keys held when input.mods is not listed, or the desktop cannot', async () => {
+    const { rig, phone } = await setup(['status', 'link', 'screen', 'input'])
+    await picture(phone)
+    const click: PhoneMessage = {
+      t: 'input.click',
+      re: 'c',
+      action: 'click',
+      x: 1,
+      y: 1,
+      mods: ['shift'],
+    }
+    await phone.sendMessage(click)
+    expect(await answerTo(phone, 'c')).toMatchObject({ code: 'unsupported' })
+    const { rig: other, phone: second } = await setup()
+    await picture(second)
+    delete (other.laptop.desktop as { click?: unknown }).click
+    await second.sendMessage(click)
+    expect(await answerTo(second, 'c')).toMatchObject({ code: 'unsupported' })
+    expect(rig.laptop.actions).toEqual([])
+    expect(other.laptop.actions).toEqual([])
+  })
+
   it('types and presses keys without a picture, and logs neither the text nor the keys', async () => {
     const { rig, phone } = await setup()
     await phone.sendMessage({ t: 'input.text', re: 't', text: 'hunter2 + ^ %' })
@@ -267,6 +314,7 @@ describe('what the laptop did not list', () => {
   const requests: PhoneMessage[] = [
     { t: 'screen.get', re: 'x' },
     { t: 'input.mouse', re: 'x', action: 'click', x: 1, y: 1 },
+    { t: 'input.click', re: 'x', action: 'click', x: 1, y: 1, mods: ['shift'] },
     { t: 'input.drag', re: 'x', x: 1, y: 1, toX: 2, toY: 2 },
     { t: 'input.scroll', re: 'x', x: 1, y: 1, steps: 1 },
     { t: 'input.text', re: 'x', text: 'a' },

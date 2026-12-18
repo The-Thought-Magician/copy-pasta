@@ -2,7 +2,7 @@ import { type AgentMessage, toBase64Url } from '@copy-pasta/protocol'
 import { describe, expect, it } from 'vitest'
 import { FakeConnection } from '../../test/fake-connection.ts'
 import { ConnectionLostError } from '../net/connection.ts'
-import { isTap, readScreen, scrollSteps, toPicture } from './screenShot.ts'
+import { readScreen, toPicture } from './screenShot.ts'
 
 const image = (parts: number, bytes: number): AgentMessage => ({
   t: 'screen.image',
@@ -113,19 +113,6 @@ describe('readScreen', () => {
 })
 
 describe('gestures', () => {
-  it('tells a tap from a move', () => {
-    expect(isTap({ x: 10, y: 10, toX: 15, toY: 15 })).toBe(true)
-    expect(isTap({ x: 10, y: 10, toX: 10, toY: 40 })).toBe(false)
-  })
-
-  it('turns a swipe into wheel notches, a finger moving up being a wheel down', () => {
-    expect(scrollSteps(-80)).toBe(-2)
-    expect(scrollSteps(80)).toBe(2)
-    expect(scrollSteps(10)).toBe(0)
-    expect(scrollSteps(-5000)).toBe(-20)
-    expect(scrollSteps(5000)).toBe(20)
-  })
-
   const box = { left: 10, top: 20, width: 200, height: 100 }
   const picture = { width: 1600, height: 800 }
 

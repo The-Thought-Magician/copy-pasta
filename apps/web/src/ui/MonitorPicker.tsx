@@ -9,7 +9,7 @@ type Props = {
 // "1  2  All": which monitor the Screen tab shows. Only for a laptop with more than one.
 export function MonitorPicker({ monitors, choice, onPick }: Props) {
   return (
-    <fieldset className="row desk-set">
+    <fieldset className="desk-set segmented">
       <legend className="visually-hidden">Monitor</legend>
       {monitors.map(({ id, primary }) => (
         <button

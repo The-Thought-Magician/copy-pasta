@@ -38,7 +38,7 @@ Everything between them is encrypted end to end, so the server in the middle can
   Older terminals say `unknown`.
 - **Activity:** the laptop keeps a log of what each phone did, with the time and the phone's name, never the contents.
   Any unlocked phone can read the newest 200 entries on the Devices screen, filtered by phone.
-- **Screen (Windows):** see the whole desktop, all monitors, as a picture that you refresh, and use it like the person at the laptop. Tap to click, tap twice to double click, right click, drag, scroll, type text, and press keys and combinations such as Ctrl+C, Alt+Tab or Win+E.
+- **Screen (Windows):** see the whole desktop, all monitors, and use it like the person at the laptop. The picture fills the screen and the phone works as a trackpad: drag one finger to move the pointer, tap to click, tap twice to double click, tap with two fingers to right click, drag with two fingers to scroll, double-tap and hold to drag, and pinch to zoom. A switch in the ⋯ menu changes to touch mode, where a tap clicks where you touch and a long press right clicks; every gesture also has a button in the menu. The keyboard button opens the phone keyboard with a row for Esc, Tab, Ctrl, Alt, Shift, Win, arrows, Enter, Backspace and the F keys: tap a modifier for the next key, or twice to keep it on, including for the next click.
   Without the optional Windows helper, Windows does not allow input on the lock screen, on User Account Control prompts or on Ctrl+Alt+Del, and the phone says so.
   With the helper installed (see below), the screen and input also reach the lock screen, UAC prompts and administrator windows.
   An unlocked paired phone can now see the screen and control the mouse and keyboard, so lock the phone and revoke a lost one.

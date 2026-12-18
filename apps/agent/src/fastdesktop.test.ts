@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import type { Action, Desktop, Geometry, Shot } from './desktop.ts'
+import {
+  type Action,
+  type Click,
+  type Geometry,
+  planClick,
+  type Shot,
+  type WindowsDesktop,
+} from './desktop.ts'
 import { createFastDesktop } from './fastdesktop.ts'
 import type { Worker } from './worker.ts'
 
@@ -42,12 +49,13 @@ function setup(reply: unknown) {
   }
   const taken: unknown[] = []
   const acted: unknown[] = []
-  const fallback: Desktop = {
+  const fallback: WindowsDesktop = {
     capture: async (monitor) => {
       taken.push(monitor)
       return { jpeg: JPEG, ...geometry }
     },
     act: async (action) => void acted.push(action),
+    click: async (click) => void acted.push(click),
   }
   return { desktop: createFastDesktop(worker, fallback), requests, taken, acted }
 }
@@ -189,6 +197,23 @@ describe('input through the worker', () => {
     const { desktop, acted } = setup(undefined)
     await desktop.act(click, geometry)
     expect(acted).toEqual([click])
+  })
+
+  const held: Click = { t: 'input.click', re: 'c', action: 'click', x: 1, y: 1, mods: ['shift'] }
+
+  it('clicks with a key held through the worker, or through the plain desktop without one', async () => {
+    const { desktop, requests, acted } = setup({ ok: true })
+    await desktop.click(held, geometry)
+    expect(requests).toEqual([{ op: 'input', ops: planClick(held, geometry) }])
+    const plain = setup(undefined)
+    await plain.desktop.click(held, geometry)
+    expect(plain.acted).toEqual([held])
+    expect(acted).toEqual([])
+  })
+
+  it('says why a click with a key held was refused', async () => {
+    const { desktop } = setup({ ok: false, code: 'locked' })
+    await expect(desktop.click(held, geometry)).rejects.toMatchObject({ code: 'desktop_locked' })
   })
 
   it('refuses a point outside the picture before asking anything', async () => {

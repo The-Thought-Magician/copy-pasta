@@ -33,14 +33,20 @@ export type Action = Extract<
   PhoneMessage,
   { t: 'input.mouse' | 'input.drag' | 'input.scroll' | 'input.text' | 'input.keys' }
 >
+// A click with keys held. Only the Windows desktop can do it, and it lists "input.mods" when it can.
+export type Click = Extract<PhoneMessage, { t: 'input.click' }>
 export type Desktop = {
   // `monitor` counts from 1 as `monitors()` numbers them; without it the picture shows the whole desktop.
   capture(monitor?: number): Promise<Shot>
   act(action: Action, geometry: Geometry | undefined): Promise<void>
+  click?(click: Click, geometry: Geometry | undefined): Promise<void>
   // Only a desktop that has them lists the features `screen.monitors` and `screen.live`.
   monitors?(): Promise<Monitor[]>
   watch?(look: Look): Promise<Frame>
 }
+
+// The Windows desktop, with its three layers, can always click with keys held.
+export type WindowsDesktop = Desktop & { click: NonNullable<Desktop['click']> }
 
 export type DesktopCode =
   | 'desktop_locked'
@@ -324,6 +330,27 @@ export function plan(action: Action, geometry: Geometry | undefined): Ops {
   }
 }
 
+// The keys go down, the click happens, the keys come up in the opposite order.
+export function planClick(click: Click, geometry: Geometry | undefined): Ops {
+  const [x, y] = point(click.x, click.y, geometry)
+  const press = (mod: string, up: boolean) => [
+    KEY,
+    keyCode(mod),
+    (EXTENDED.has(mod) ? 1 : 0) | (up ? 2 : 0),
+  ]
+  const [down, up] = click.action === 'right' ? [RIGHT_DOWN, RIGHT_UP] : [LEFT_DOWN, LEFT_UP]
+  const one = [BUTTON, down, 0, BUTTON, up, 0]
+  return [
+    ...click.mods.flatMap((mod) => press(mod, false)),
+    MOVE,
+    x,
+    y,
+    ...one,
+    ...(click.action === 'double' ? one : []),
+    ...[...click.mods].reverse().flatMap((mod) => press(mod, true)),
+  ]
+}
+
 export function inputScript(ops: Ops): string {
   return guarded([
     ...DESKTOP_CHECK,
@@ -331,7 +358,7 @@ export function inputScript(ops: Ops): string {
   ])
 }
 
-export function createWindowsDesktop(run: Run): Desktop {
+export function createWindowsDesktop(run: Run): WindowsDesktop {
   // One script at a time: two would fight over the pointer and the keyboard.
   let tail: Promise<unknown> = Promise.resolve()
   function alone<T>(job: () => Promise<T>): Promise<T> {
@@ -342,6 +369,17 @@ export function createWindowsDesktop(run: Run): Desktop {
   const powershell = (input: string, timeoutMs: number) =>
     run(POWERSHELL, ARGS, { input, cwd: '/mnt/c', timeoutMs })
 
+  const play = (ops: Ops) =>
+    alone(async () => {
+      const result = await powershell(inputScript(ops), INPUT_MS)
+      const state = result.stdout.trim()
+      if (result.code !== 0) throw new DesktopError('failed')
+      if (state === 'locked') throw new DesktopError('desktop_locked')
+      if (state === 'nodesktop') throw new DesktopError('no_desktop')
+      if (state === 'blocked') throw new DesktopError('input_blocked')
+      if (state !== 'ok') throw new DesktopError('failed')
+    })
+
   return {
     capture: () =>
       alone(async () => {
@@ -349,17 +387,7 @@ export function createWindowsDesktop(run: Run): Desktop {
         if (result.code !== 0) throw new DesktopError('failed')
         return parseCapture(result.stdout)
       }),
-    act: (action, geometry) => {
-      const ops = plan(action, geometry)
-      return alone(async () => {
-        const result = await powershell(inputScript(ops), INPUT_MS)
-        const state = result.stdout.trim()
-        if (result.code !== 0) throw new DesktopError('failed')
-        if (state === 'locked') throw new DesktopError('desktop_locked')
-        if (state === 'nodesktop') throw new DesktopError('no_desktop')
-        if (state === 'blocked') throw new DesktopError('input_blocked')
-        if (state !== 'ok') throw new DesktopError('failed')
-      })
-    },
+    act: (action, geometry) => play(plan(action, geometry)),
+    click: (click, geometry) => play(planClick(click, geometry)),
   }
 }

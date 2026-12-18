@@ -164,6 +164,7 @@ Agent to phone:
 | `activity.list` | `re`, `entries` (up to 200, newest first, see below)                             |
 | `screen.get`    | `re`                                                                             |
 | `input.mouse`   | `re`, `action` (`click`, `right`, `double` or `move`), `x`, `y`                  |
+| `input.click`   | `re`, `action` (`click`, `right` or `double`), `x`, `y`, `mods` (no repeats)     |
 | `input.drag`    | `re`, `x`, `y`, `toX`, `toY`                                                     |
 | `input.scroll`  | `re`, `x`, `y`, `steps` (-20 to 20, not 0; positive scrolls up)                  |
 | `input.text`    | `re`, `text` (1 to 4096 bytes of UTF-8)                                          |
@@ -550,6 +551,8 @@ The `message` is in plain words and is shown to the person.
 A pointer request before any picture, or after the phone locked, gets `error` with code `no_screen`; a point outside the picture gets `out_of_range`.
 `input.text` and `input.keys` need no picture.
 The agent maps a pixel to the whole virtual desktop, so `left` and `top` need no further handling by the phone.
+`input.click` is a click with the keys in `mods` held, such as Shift+click.
+Only a laptop that lists `input.mods` is sent it, and only the Windows desktop lists it.
 `input.scroll` moves the wheel by `steps` notches at the point. A positive number scrolls up.
 `input.text` types the text as it is, one UTF-16 unit at a time; a newline presses Enter, a tab presses Tab and a carriage return is skipped.
 `key` is one of `enter`, `esc`, `tab`, `space`, `backspace`, `delete`, `up`, `down`, `left`, `right`, `home`, `end`, `pageup`, `pagedown`, `win`, `f1` to `f12`, `a` to `z` and `0` to `9`.

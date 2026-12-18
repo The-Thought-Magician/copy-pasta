@@ -27,6 +27,7 @@ type Handled = Extract<
       | 'live.stop'
       | 'live.ack'
       | 'input.mouse'
+      | 'input.click'
       | 'input.drag'
       | 'input.scroll'
       | 'input.text'
@@ -171,8 +172,13 @@ export function createDesktopControl({
   async function input(message: Extract<Handled, { t: `input.${string}` }>): Promise<void> {
     const desktop = laptop()?.desktop
     if (!desktop || !listed('input')) return unsupported(message.re)
+    const click = message.t === 'input.click' ? desktop.click : undefined
+    if (message.t === 'input.click' && (!click || !listed('input.mods'))) {
+      return unsupported(message.re)
+    }
     try {
-      await desktop.act(message, geometry)
+      if (message.t === 'input.click') await click?.call(desktop, message, geometry)
+      else await desktop.act(message, geometry)
     } catch (error) {
       return failed(message.re, error, 'input')
     }
@@ -180,7 +186,13 @@ export function createDesktopControl({
     if (message.t === 'input.text')
       audit(ACTIONS.textTyped, `${[...message.text].length} characters`)
     else if (message.t === 'input.keys') audit(ACTIONS.keysSent)
-    else audit(ACTIONS.clickSent, message.t === 'input.mouse' ? message.action : message.t.slice(6))
+    else
+      audit(
+        ACTIONS.clickSent,
+        message.t === 'input.mouse' || message.t === 'input.click'
+          ? message.action
+          : message.t.slice(6),
+      )
     return post({ t: 'ok', re: message.re })
   }
 

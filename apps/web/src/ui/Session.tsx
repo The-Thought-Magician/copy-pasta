@@ -192,6 +192,7 @@ export function Session({ services }: { services: SessionServices }) {
               canUnlock={listed('unlock')}
               canMonitors={listed('screen.monitors')}
               canLive={listed('screen.live')}
+              canMods={listed('input.mods')}
             />
           )}
           {name === 'more' && (

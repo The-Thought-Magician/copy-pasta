@@ -14,7 +14,7 @@ async function problems(page: Page): Promise<string[]> {
     const found: string[] = []
     const wide = innerWidth
     if (document.documentElement.scrollWidth > wide) found.push('the page scrolls sideways')
-    const skip = '.xterm, .visually-hidden, [hidden], .desk-view'
+    const skip = '.xterm, .visually-hidden, [hidden], .desk-pad'
     for (const element of document.body.querySelectorAll('*')) {
       const box = element.getBoundingClientRect()
       if (box.width === 0 || element.closest(skip)) continue
@@ -81,7 +81,7 @@ async function frame(page: Page): Promise<string[]> {
     const panelBox = panel.getBoundingClientRect()
     if (panelBox.top < ceiling - 1 || panelBox.bottom > floor + 1)
       found.push('the panel reaches under a bar')
-    const skip = '.xterm, [hidden], .visually-hidden, .desk-view *, .term-text *, option'
+    const skip = '.xterm, [hidden], .visually-hidden, .desk-pad *, .term-text *, option'
     const items = [...panel.querySelectorAll('*')].filter((element) => {
       const box = element.getBoundingClientRect()
       return box.width > 0 && box.height > 0 && !element.closest(skip)
@@ -93,7 +93,7 @@ async function frame(page: Page): Promise<string[]> {
     const highest = Math.min(...items.map((element) => element.getBoundingClientRect().top))
     if (highest < ceiling - 1) found.push(`the top of the tab is behind the top bar (${highest})`)
     // One scroll container: the panel. Panes that show a long text or a picture on their own are the exception.
-    const own = '.xterm-viewport, .term-text, .desk-view, textarea'
+    const own = '.xterm-viewport, .term-text, .desk-pad, textarea'
     for (const element of items) {
       const style = getComputedStyle(element)
       const scrolls = ['auto', 'scroll'].includes(style.overflowY)
@@ -104,6 +104,36 @@ async function frame(page: Page): Promise<string[]> {
     }
     return found
   })
+}
+
+export type Point = { x: number; y: number }
+
+// Fingers on the screen, as the browser gets them from a real touch: all the points that are down, then all of them moved, then none.
+export async function fingers(
+  phone: Phone,
+  type: 'touchStart' | 'touchMove' | 'touchEnd',
+  points: Point[],
+): Promise<void> {
+  await phone.cdp.send('Input.dispatchTouchEvent', {
+    type,
+    touchPoints: points.map((point, index) => ({ x: point.x, y: point.y, id: index + 1 })),
+  })
+}
+
+// Moves the fingers a little at a time, which is how a hand moves and how the page tells a scroll from a pinch.
+export async function slide(phone: Phone, from: Point[], to: Point[], steps = 7): Promise<void> {
+  for (let n = 1; n <= steps; n += 1) {
+    const share = n / steps
+    await fingers(
+      phone,
+      'touchMove',
+      from.map((point, index) => ({
+        x: point.x + ((to[index]?.x ?? point.x) - point.x) * share,
+        y: point.y + ((to[index]?.y ?? point.y) - point.y) * share,
+      })),
+    )
+    await sleep(30)
+  }
 }
 
 async function layout(phone: Phone, name: string): Promise<void> {

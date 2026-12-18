@@ -62,20 +62,6 @@ export async function readScreen(
   return { url: make(blob), width: image.width, height: image.height, at: now() }
 }
 
-const SLOP = 12
-const STEP = 40
-
-export type Gesture = { x: number; y: number; toX: number; toY: number }
-
-// A finger that moved less than this counts as a tap.
-export const isTap = (g: Gesture): boolean => Math.hypot(g.toX - g.x, g.toY - g.y) < SLOP
-
-// Swipe distance to wheel notches: a finger moving up scrolls the page down, which is a negative wheel.
-export function scrollSteps(dy: number): number {
-  const steps = Math.round(dy / STEP)
-  return Math.max(-20, Math.min(20, steps))
-}
-
 // Where a point of the screen (client pixels) falls in the picture, or undefined outside it.
 export function toPicture(
   point: { x: number; y: number },

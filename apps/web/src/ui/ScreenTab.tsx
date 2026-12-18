@@ -1,25 +1,24 @@
 import type { PhoneMessage } from '@copy-pasta/protocol'
-import { type PointerEvent, useCallback, useEffect, useRef, useState } from 'react'
+import { MAX_TYPED, utf8 } from '@copy-pasta/protocol'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { Connection } from '../net/connection.ts'
 import { errorText } from './errors.ts'
+import type { Mode } from './gestures.ts'
 import { useLive, usePageVisible } from './liveView.ts'
-import { MonitorPicker } from './MonitorPicker.tsx'
+import { active, type Held, type Mod, NONE_HELD, spend, tap } from './modifiers.ts'
 import { type Choice, loadChoice, type MonitorInfo, readMonitors, saveChoice } from './monitors.ts'
+import type { MenuItem } from './OverflowMenu.tsx'
+import { ScreenBar } from './ScreenBar.tsx'
 import { ScreenKeys } from './ScreenKeys.tsx'
-import { ScreenText } from './ScreenText.tsx'
-import { ScreenUnlock } from './ScreenUnlock.tsx'
-import {
-  type Gesture,
-  isTap,
-  type Picture,
-  readScreen,
-  scrollSteps,
-  toPicture,
-} from './screenShot.ts'
+import { ScreenOpen } from './ScreenOpen.tsx'
+import { type Act, type PadHandle, ScreenPad } from './ScreenPad.tsx'
+import { ScreenTip } from './ScreenTip.tsx'
+import { loadMode, saveMode, saveTipSeen, tipSeen } from './screenPrefs.ts'
+import { type Picture, readScreen } from './screenShot.ts'
+import { asKey, type Edit } from './typing.ts'
 
 type Build = (re: string) => Extract<PhoneMessage, { re: string }>
 type Notice = { error: boolean; text: string }
-type Mode = 'click' | 'right' | 'drag' | 'scroll'
 
 type Props = {
   conn: Connection
@@ -35,18 +34,13 @@ type Props = {
   // Set only when the laptop listed "screen.monitors" and "screen.live".
   canMonitors?: boolean
   canLive?: boolean
+  // Set only when the laptop listed "input.mods": it can click with a key held.
+  canMods?: boolean
 }
 
-const MODES: [Mode, string][] = [
-  ['click', 'Click'],
-  ['right', 'Right click'],
-  ['drag', 'Drag'],
-  ['scroll', 'Scroll'],
-]
 const REFRESH_AFTER_MS = 400
-const DOUBLE_TAP_MS = 300
-const DOUBLE_TAP_DISTANCE = 30
 const NONE = -1
+const NO_MODS_NOTE = 'This laptop cannot click with a key held, so it was a plain click.'
 
 export function ScreenTab({
   conn,
@@ -58,28 +52,34 @@ export function ScreenTab({
   canUnlock,
   canMonitors = false,
   canLive = false,
+  canMods = false,
 }: Props) {
   const [picture, setPicture] = useState<Picture | undefined>()
   const [loading, setLoading] = useState(false)
   const [notice, setNotice] = useState<Notice | undefined>()
-  const [mode, setMode] = useState<Mode>('click')
-  const [zoom, setZoom] = useState(false)
+  const [mode, setMode] = useState<Mode>(loadMode)
+  const [zoomed, setZoomed] = useState(false)
+  const [tip, setTip] = useState(() => canInput && !tipSeen())
+  const [opening, setOpening] = useState(false)
+  const [keyboard, setKeyboard] = useState(false)
+  const [held, setHeld] = useState<Held>(NONE_HELD)
   const [monitors, setMonitors] = useState<MonitorInfo[]>([])
   const [choice, setChoice] = useState<Choice>(null)
   // True once the monitor list is known, or at once for a laptop that has none to ask for.
   const [ready, setReady] = useState(!canMonitors)
   const [liveOn, setLiveOn] = useState(true)
   const pageVisible = usePageVisible()
+  const snapshot = useSyncExternalStore(conn.subscribe, conn.getSnapshot)
   const choiceRef = useRef<Choice>(null)
+  const heldRef = useRef<Held>(NONE_HELD)
   const acked = useRef<string | undefined>(undefined)
   const live = useRef(false)
-  const image = useRef<HTMLImageElement>(null)
+  const pad = useRef<PadHandle>(null)
+  const field = useRef<HTMLTextAreaElement>(null)
   const generation = useRef(0)
   const running = useRef(NONE)
   const again = useRef(false)
   const url = useRef<string | undefined>(undefined)
-  const finger = useRef<{ x: number; y: number } | undefined>(undefined)
-  const firstTap = useRef<{ x: number; y: number; cancel: () => void } | undefined>(undefined)
   const cancelRefresh = useRef<(() => void) | undefined>(undefined)
 
   const show = useCallback((next: Picture | undefined) => {
@@ -146,9 +146,6 @@ export function ScreenTab({
       generation.current += 1
       running.current = NONE
       cancelRefresh.current?.()
-      firstTap.current?.cancel()
-      firstTap.current = undefined
-      finger.current = undefined
       show(undefined)
       setLoading(false)
       setNotice(undefined)
@@ -184,44 +181,58 @@ export function ScreenTab({
     [conn, schedule, refresh],
   )
 
-  function pointAt(x: number, y: number) {
-    const box = image.current?.getBoundingClientRect()
-    return box && picture ? toPicture({ x, y }, box, picture) : undefined
+  function setHolds(next: Held) {
+    heldRef.current = next
+    setHeld(next)
   }
 
-  function gesture(g: Gesture) {
-    const from = pointAt(g.x, g.y)
-    if (!from) return
-    if (mode === 'scroll') {
-      const steps = scrollSteps(g.toY - g.y)
-      if (steps !== 0) void send((re) => ({ t: 'input.scroll', re, ...from, steps }))
+  // The modifiers that are on go with this one key or click; what was on for one key is then off.
+  function takeMods(): Mod[] {
+    const mods = active(heldRef.current)
+    if (mods.length > 0) setHolds(spend(heldRef.current))
+    return mods
+  }
+
+  function pressKey(key: string) {
+    const mods = takeMods()
+    void send((re) => ({ t: 'input.keys', re, key, mods }))
+  }
+
+  function edit({ backspaces, text }: Edit) {
+    for (let n = 0; n < backspaces; n += 1) {
+      void send((re) => ({ t: 'input.keys', re, key: 'backspace', mods: [] }))
+    }
+    if (text === '') return
+    const key = asKey(text)
+    if (key && active(heldRef.current).length > 0) {
+      pressKey(key)
       return
     }
-    if (!isTap(g)) {
-      const to = pointAt(g.toX, g.toY)
-      if (mode === 'drag' && to) {
-        void send((re) => ({ t: 'input.drag', re, ...from, toX: to.x, toY: to.y }))
+    if (utf8(text).length > MAX_TYPED) {
+      setNotice({ error: true, text: 'Too long. The limit is 4 KB.' })
+      return
+    }
+    void send((re) => ({ t: 'input.text', re, text }))
+  }
+
+  function act(what: Act) {
+    if (what.kind === 'scroll') {
+      void send((re) => ({ t: 'input.scroll', re, x: what.x, y: what.y, steps: what.steps }))
+    } else if (what.kind === 'drag') {
+      const { x, y, toX, toY } = what
+      void send((re) => ({ t: 'input.drag', re, x, y, toX, toY }))
+    } else {
+      const { action, x, y } = what
+      const mods = takeMods()
+      if (mods.length > 0 && canMods) {
+        void send((re) => ({ t: 'input.click', re, action, x, y, mods }))
+      } else {
+        void send(
+          (re) => ({ t: 'input.mouse', re, action, x, y }),
+          mods.length > 0 ? NO_MODS_NOTE : undefined,
+        )
       }
-      return
     }
-    if (mode === 'drag') return
-    if (mode === 'right') {
-      void send((re) => ({ t: 'input.mouse', re, action: 'right', ...from }))
-      return
-    }
-    const first = firstTap.current
-    if (first && Math.hypot(first.x - from.x, first.y - from.y) < DOUBLE_TAP_DISTANCE) {
-      first.cancel()
-      firstTap.current = undefined
-      void send((re) => ({ t: 'input.mouse', re, action: 'double', x: first.x, y: first.y }))
-      return
-    }
-    first?.cancel()
-    const cancel = schedule(() => {
-      firstTap.current = undefined
-      void send((re) => ({ t: 'input.mouse', re, action: 'click', ...from }))
-    }, DOUBLE_TAP_MS)
-    firstTap.current = { ...from, cancel }
   }
 
   function pick(next: Choice) {
@@ -232,6 +243,22 @@ export function ScreenTab({
     if (!live.current) void refresh()
   }
 
+  function changeMode() {
+    const next = mode === 'trackpad' ? 'touch' : 'trackpad'
+    setMode(next)
+    saveMode(next)
+  }
+
+  function closeTip() {
+    saveTipSeen()
+    setTip(false)
+  }
+
+  function toggleKeyboard() {
+    if (keyboard) field.current?.blur()
+    else field.current?.focus()
+  }
+
   // A frame of the live view counts as shown when the page has drawn it, or has failed to.
   function drawn() {
     // Frames are numbered again in a new live view, so the picture itself tells whether it was answered.
@@ -240,119 +267,95 @@ export function ScreenTab({
     conn.send({ t: 'live.ack', frame: picture.frame })
   }
 
-  function down(event: PointerEvent) {
-    finger.current = { x: event.clientX, y: event.clientY }
-  }
-
-  function up(event: PointerEvent) {
-    const start = finger.current
-    finger.current = undefined
-    if (start) gesture({ ...start, toX: event.clientX, toY: event.clientY })
-  }
-
-  const taken = picture
-    ? new Date(picture.at).toLocaleTimeString([], {
-        hour: '2-digit',
-        minute: '2-digit',
-        second: '2-digit',
-      })
-    : undefined
+  const run = (command: Parameters<PadHandle['run']>[0]) => () => pad.current?.run(command)
+  const items: MenuItem[] = [
+    { label: 'Refresh', onSelect: () => void refresh(), disabled: loading },
+    { label: 'Zoom reset', onSelect: run('zoomReset'), disabled: !zoomed },
+    ...(canInput
+      ? [
+          { label: 'Zoom in', onSelect: run('zoomIn') },
+          { label: 'Zoom out', onSelect: run('zoomOut'), disabled: !zoomed },
+          {
+            label: mode === 'trackpad' ? 'Use touch mode' : 'Use trackpad mode',
+            onSelect: changeMode,
+          },
+          { label: 'Click at pointer', onSelect: run('click') },
+          { label: 'Right click at pointer', onSelect: run('right') },
+          { label: 'Scroll up', onSelect: run('scrollUp') },
+          { label: 'Scroll down', onSelect: run('scrollDown') },
+          { label: 'Start drag', onSelect: run('drag') },
+          { label: 'Show tips', onSelect: () => setTip(true) },
+        ]
+      : []),
+    ...(canOpen ? [{ label: 'Open a folder or file', onSelect: () => setOpening(true) }] : []),
+    ...(canUnlock
+      ? [
+          {
+            label: 'Unlock laptop',
+            onSelect: () =>
+              void send((re) => ({ t: 'desk.unlock', re }), 'The laptop is unlocked.'),
+          },
+        ]
+      : []),
+  ]
 
   return (
-    <section className="tab">
-      <div className="row">
-        <button
-          type="button"
-          className="btn primary"
-          disabled={loading}
-          onClick={() => void refresh()}
-        >
-          {loading ? 'Loading' : 'Refresh'}
-        </button>
-        <button
-          type="button"
-          className="btn"
-          aria-pressed={zoom}
-          onClick={() => setZoom((now) => !now)}
-        >
-          Zoom 2x
-        </button>
-        {canLive && (
-          <button
-            type="button"
-            className="btn"
-            aria-pressed={liveOn}
-            onClick={() => {
-              setLiveOn((now) => !now)
-              setNotice(undefined)
-            }}
-          >
-            Live
-          </button>
-        )}
-        <span className="hint desk-time">{taken ? `Taken ${taken}` : 'No picture yet'}</span>
-      </div>
-      {monitors.length > 1 && <MonitorPicker monitors={monitors} choice={choice} onPick={pick} />}
-      {canInput && (
-        <fieldset className="row desk-set">
-          <legend className="visually-hidden">What a tap does</legend>
-          {MODES.map(([name, label]) => (
-            <button
-              key={name}
-              type="button"
-              className="btn"
-              aria-pressed={mode === name}
-              onClick={() => setMode(name)}
-            >
-              {label}
-            </button>
-          ))}
-        </fieldset>
-      )}
-      <section
-        className={zoom ? 'desk-view desk-zoomed' : 'desk-view'}
-        aria-label="Laptop screen"
-        style={{
-          ...(picture ? { aspectRatio: `${picture.width} / ${picture.height}` } : {}),
-          touchAction: mode === 'click' || mode === 'right' ? 'pan-x pan-y' : 'none',
+    <section className="tab desk-tab">
+      <ScreenBar
+        canLive={canLive}
+        live={liveOn}
+        onLive={() => {
+          setLiveOn((now) => !now)
+          setNotice(undefined)
         }}
-        onPointerDown={canInput ? down : undefined}
-        onPointerUp={canInput ? up : undefined}
-        onPointerCancel={() => {
-          finger.current = undefined
-        }}
-      >
-        {picture ? (
-          <img
-            ref={image}
-            className="desk-img"
-            src={picture.url}
-            width={picture.width}
-            height={picture.height}
-            alt="The laptop screen"
-            draggable={false}
-            style={{ width: zoom ? '200%' : '100%' }}
-            onLoad={drawn}
-            onError={() => {
-              drawn()
-              setNotice({ error: true, text: 'The picture could not be shown. Refresh.' })
-            }}
-          />
-        ) : (
-          <p className="hint desk-empty">{loading ? 'Loading the screen' : 'Nothing to show'}</p>
-        )}
-      </section>
-      <p className="desk-note" role={notice ? (notice.error ? 'alert' : 'status') : undefined}>
-        {notice?.text}
-      </p>
-      {canUnlock && <ScreenUnlock send={send} />}
-      {canInput && <ScreenKeys send={send} />}
-      <ScreenText
-        send={send}
-        refuse={(text) => setNotice({ error: true, text })}
-        canInput={canInput}
-        canOpen={canOpen}
+        monitors={monitors}
+        choice={choice}
+        onPick={pick}
+        canKeyboard={canInput}
+        keyboard={keyboard}
+        onKeyboard={toggleKeyboard}
+        items={items}
       />
+      <div className="desk-body">
+        <ScreenPad
+          ref={pad}
+          picture={picture}
+          mode={mode}
+          schedule={schedule}
+          onAct={act}
+          onZoomed={setZoomed}
+          onLoad={drawn}
+          onError={() => {
+            drawn()
+            setNotice({ error: true, text: 'The picture could not be shown. Refresh.' })
+          }}
+          empty={
+            <p className="hint desk-empty">{loading ? 'Loading the screen' : 'Nothing to show'}</p>
+          }
+        />
+        {tip && <ScreenTip onClose={closeTip} />}
+        {opening && (
+          <ScreenOpen
+            send={send}
+            refuse={(text) => setNotice({ error: true, text })}
+            onClose={() => setOpening(false)}
+          />
+        )}
+        <p className="desk-note" role={notice ? (notice.error ? 'alert' : 'status') : undefined}>
+          {notice?.text}
+        </p>
+      </div>
+      {canInput && (
+        <ScreenKeys
+          fieldRef={field}
+          held={held}
+          winName={snapshot.system?.os === 'darwin' ? 'Cmd' : 'Win'}
+          onTapMod={(mod) => setHolds(tap(heldRef.current, mod, Date.now()))}
+          onKey={pressKey}
+          onEdit={edit}
+          onOpenChange={setKeyboard}
+        />
+      )}
     </section>
   )
 }

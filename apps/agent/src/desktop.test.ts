@@ -4,6 +4,7 @@ import { POWERSHELL } from './clipboard.ts'
 import {
   type Action,
   type Area,
+  type Click,
   checkShot,
   createWindowsDesktop,
   DesktopError,
@@ -12,6 +13,7 @@ import {
   inputScript,
   parseCapture,
   plan,
+  planClick,
 } from './desktop.ts'
 import { ADD_NATIVE, NATIVE_SOURCE } from './native.ts'
 import type { Run } from './run.ts'
@@ -278,6 +280,32 @@ describe('input', () => {
     const done = createWindowsDesktop(fake.run).act(action, geometry)
     return { fake, done }
   }
+
+  it('holds the keys around a click, and lets them go in the opposite order', async () => {
+    const fake = new FakeRun()
+    fake.results.push({ code: 0, stdout: 'ok', stderr: '' })
+    const click: Click = {
+      t: 'input.click',
+      re: 'c',
+      action: 'right',
+      x: 0,
+      y: 0,
+      mods: ['shift', 'win'],
+    }
+    await createWindowsDesktop(fake.run).click(click, geometry)
+    expect(fake.calls[0]?.options.input).toContain('[CpWin]::Play([int[]]@(3,160,0,3,91,1,0,')
+    expect(planClick(click, geometry).slice(-6)).toEqual([3, 0x5b, 3, 3, 0xa0, 2])
+  })
+
+  it('double clicks with two presses, and refuses a point outside the picture', () => {
+    const double: Click = { t: 'input.click', re: 'c', action: 'double', x: 0, y: 0, mods: [] }
+    expect(
+      planClick(double, geometry).filter((n, i, all) => n === 1 && all[i + 1] === 2),
+    ).toHaveLength(2)
+    expect(() => planClick({ ...double, x: 5000 }, geometry)).toThrow(
+      expect.objectContaining({ code: 'out_of_range' }),
+    )
+  })
 
   it('runs one script with a time limit and succeeds on ok', async () => {
     const { fake, done } = await act('ok\r\n')

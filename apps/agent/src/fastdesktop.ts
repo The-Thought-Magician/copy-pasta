@@ -1,13 +1,14 @@
 import { z } from 'zod'
 import {
   checkShot,
-  type Desktop,
   DesktopError,
   type Frame,
   framed,
   type Look,
   type Monitor,
   plan,
+  planClick,
+  type WindowsDesktop,
 } from './desktop.ts'
 import type { Worker } from './worker.ts'
 
@@ -76,7 +77,7 @@ function refuse(code: string): never {
   throw new DesktopError(CODES[code] ?? 'failed')
 }
 
-export function createFastDesktop(worker: Worker, fallback: Desktop): Desktop {
+export function createFastDesktop(worker: Worker, fallback: WindowsDesktop): WindowsDesktop {
   const take = (monitor: number | undefined, extra: object): Promise<unknown> =>
     worker.call({ op: 'capture', monitor: monitor ?? 0, ...extra }, CAPTURE_MS)
 
@@ -128,6 +129,12 @@ export function createFastDesktop(worker: Worker, fallback: Desktop): Desktop {
     async act(action, geometry) {
       const raw = await worker.call({ op: 'input', ops: plan(action, geometry) }, INPUT_MS)
       if (raw === undefined) return fallback.act(action, geometry)
+      const reply = parse(inputReply, raw)
+      if (!reply.ok) refuse(reply.code)
+    },
+    async click(click, geometry) {
+      const raw = await worker.call({ op: 'input', ops: planClick(click, geometry) }, INPUT_MS)
+      if (raw === undefined) return fallback.click(click, geometry)
       const reply = parse(inputReply, raw)
       if (!reply.ok) refuse(reply.code)
     },

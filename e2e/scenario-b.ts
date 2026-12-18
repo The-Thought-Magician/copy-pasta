@@ -10,7 +10,18 @@ import { startBAgent } from './lib/link.ts'
 import { type Chrome, openPhone, type Phone } from './lib/phone.ts'
 import { stop } from './lib/procs.ts'
 import { startStack } from './lib/stack.ts'
-import { connected, diagnose, focusClear, heading, seen, shot, startPairing } from './lib/ui.ts'
+import {
+  connected,
+  diagnose,
+  fingers,
+  focusClear,
+  heading,
+  type Point,
+  seen,
+  shot,
+  slide,
+  startPairing,
+} from './lib/ui.ts'
 import { sleep, step, until } from './lib/util.ts'
 
 const MB = 1024 * 1024
@@ -257,40 +268,49 @@ export async function scenarioB(chrome: Chrome): Promise<void> {
       [FAKE_WIDTH, FAKE_HEIGHT],
       'the picture did not arrive whole',
     )
-    await page.getByText(/^Taken \d/).waitFor({ timeout: 10_000 })
+    await page.getByRole('button', { name: 'Got it' }).waitFor({ timeout: 10_000 })
     await shot(phone, 'screen-tab')
-    step('screen tab: the fake picture arrives in parts and shows')
+    await page.getByRole('button', { name: 'Got it' }).click()
+    await shot(phone, 'screen-tab-picture')
+    step(
+      'screen tab: the fake picture arrives in parts and fills the room, with the tip shown once',
+    )
 
-    // A tap at a known place in the picture is mapped to the whole virtual desktop, 0 to 65535.
+    const handset: Phone = phone
+    const pad = page.getByRole('region', { name: 'Laptop screen' })
+    const padCentre = async (): Promise<Point> => {
+      const box = (await pad.boundingBox()) ?? { x: 0, y: 0, width: 1, height: 1 }
+      return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+    }
+    const menuItem = async (name: string) => {
+      await page.getByRole('button', { name: 'More screen actions' }).click()
+      await page.getByRole('menuitem', { name, exact: true }).click()
+    }
+    const tapAt = async (...points: Point[]) => {
+      await fingers(handset, 'touchStart', points)
+      await fingers(handset, 'touchEnd', [])
+    }
+
+    // The pointer starts in the middle of the picture, and a tap clicks where it is: the middle of the whole virtual desktop.
     const across = (n: number, of: number) => Math.min(65535, Math.round(((n + 0.5) * 65536) / of))
-    const frame = (await img.boundingBox()) ?? { x: 0, y: 0, width: 1, height: 1 }
-    const at = { x: Math.floor(frame.width / 4), y: Math.floor(frame.height / 2) }
-    await img.click({ position: at })
+    const middle = [
+      across(Math.floor(FAKE_WIDTH / 2), FAKE_WIDTH),
+      across(Math.floor(FAKE_HEIGHT / 2), FAKE_HEIGHT),
+    ] as const
+    await tapAt(await padCentre())
     await until(
       'the click reached the desktop',
       10_000,
       async () => (await desk()).plays.length === 1,
     )
-    const px = Math.floor((at.x / frame.width) * FAKE_WIDTH)
-    const py = Math.floor((at.y / frame.height) * FAKE_HEIGHT)
-    assert.deepEqual((await desk()).plays[0], [
-      0,
-      across(px, FAKE_WIDTH),
-      across(py, FAKE_HEIGHT),
-      1,
-      2,
-      0,
-      1,
-      4,
-      0,
-    ])
+    assert.deepEqual((await desk()).plays[0], [0, ...middle, 1, 2, 0, 1, 4, 0])
     await until('live frames reached the phone', 10_000, async () => (await desk()).frames >= 1)
     assert.equal((await desk()).shots, 1, 'the phone took a picture after the click, live is on')
-    step('a tap sends a left click at the mapped point; the live view shows the result')
+    step('a one-finger tap clicks at the pointer; the live view shows the result')
 
     const text = 'a+b ^c %d ~e {f} é 🎉'
-    await page.getByLabel('Text to type').fill(text)
-    await page.getByRole('button', { name: 'Type', exact: true }).click()
+    await page.getByRole('button', { name: 'Keyboard' }).click()
+    await page.keyboard.insertText(text)
     await until(
       'the text reached the desktop',
       10_000,
@@ -303,11 +323,6 @@ export async function scenarioB(chrome: Chrome): Promise<void> {
           ? [4, c.charCodeAt(0), 0]
           : [4, c.charCodeAt(0), 0, 4, c.charCodeAt(1), 0],
       ),
-    )
-    await until(
-      'the text field to clear',
-      10_000,
-      async () => (await page.getByLabel('Text to type').inputValue()) === '',
     )
     step('typed text is sent as Unicode units, with + ^ % ~ { } left alone')
 
@@ -324,12 +339,92 @@ export async function scenarioB(chrome: Chrome): Promise<void> {
       [3, 0xa2, 0, 3, 0xa0, 0, 3, 0x1b, 0, 3, 0x1b, 2, 3, 0xa0, 2, 3, 0xa2, 2],
     )
     await page.getByRole('button', { name: 'Win', exact: true }).click()
-    await page.getByLabel('Then this key').selectOption('e')
-    await page.getByRole('button', { name: 'Press Win+E' }).click()
+    await page.keyboard.insertText('e')
     await until('Win+E reached the desktop', 10_000, async () => (await desk()).plays.length === 4)
     assert.deepEqual((await desk()).plays[3], [3, 0x5b, 1, 3, 0x45, 0, 3, 0x45, 2, 3, 0x5b, 3])
     step('Ctrl+Shift+Esc and Win+E go out with the modifiers held around the key')
 
+    await page.getByRole('button', { name: 'Keyboard' }).click()
+    const here = async () => (await desk()).plays.length
+    const wheel = across(Math.floor(FAKE_HEIGHT / 2), FAKE_HEIGHT)
+    assert.ok(wheel > 0)
+
+    // Two fingers tapping together are a right click at the pointer.
+    const centre = await padCentre()
+    const base = await here()
+    await tapAt({ x: centre.x - 30, y: centre.y }, { x: centre.x + 30, y: centre.y })
+    await until('the right click', 10_000, async () => (await here()) === base + 1)
+    assert.deepEqual((await desk()).plays[base], [0, ...middle, 1, 8, 0, 1, 0x10, 0])
+    step('a two-finger tap is a right click at the pointer')
+
+    // Two fingers moving up are the wheel, three notches for about 140 pixels.
+    const twoFingers = [
+      { x: centre.x - 30, y: centre.y + 70 },
+      { x: centre.x + 30, y: centre.y + 70 },
+    ]
+    await fingers(handset, 'touchStart', twoFingers)
+    await slide(
+      handset,
+      twoFingers,
+      twoFingers.map((point) => ({ x: point.x, y: point.y - 140 })),
+    )
+    await fingers(handset, 'touchEnd', [])
+    await until('the wheel notches', 10_000, async () => (await here()) >= base + 4)
+    const wheels = (await desk()).plays.slice(base + 1)
+    assert.deepEqual(
+      wheels,
+      wheels.map(() => [0, ...middle, 2, -120, 0]),
+    )
+    assert.equal(wheels.length, 3)
+    step('a two-finger drag scrolls the wheel, a notch for each 40 pixels')
+
+    // A tap, then a touch that stays down and moves, is a drag from the pointer.
+    const afterWheel = await here()
+    await tapAt(centre)
+    await fingers(handset, 'touchStart', [centre])
+    await sleep(350)
+    await slide(handset, [centre], [{ x: centre.x + 80, y: centre.y }])
+    await fingers(handset, 'touchEnd', [])
+    await until('the drag', 10_000, async () => (await here()) === afterWheel + 1)
+    const dragged = (await desk()).plays[afterWheel] ?? []
+    assert.deepEqual(dragged.slice(0, 9), [0, ...middle, 1, 2, 0, 5, 60, 0])
+    assert.deepEqual(dragged.slice(-3), [1, 4, 0])
+    assert.ok(
+      (dragged.at(-6) ?? 0) > middle[0],
+      'the drag did not end to the right of where it began',
+    )
+    step('double-tap and hold, then moving, drags from the pointer')
+
+    // Two fingers moving apart zoom the picture, and Zoom reset puts it back.
+    const stage = () =>
+      page.evaluate(() => document.querySelector<HTMLElement>('.desk-stage')?.style.transform ?? '')
+    const near = [
+      { x: centre.x - 20, y: centre.y },
+      { x: centre.x + 20, y: centre.y },
+    ]
+    await fingers(handset, 'touchStart', near)
+    await slide(handset, near, [
+      { x: centre.x - 70, y: centre.y },
+      { x: centre.x + 70, y: centre.y },
+    ])
+    await fingers(handset, 'touchEnd', [])
+    await until('the picture zoomed', 10_000, async () => !(await stage()).includes('scale(1)'))
+    assert.equal(await here(), afterWheel + 1, 'a pinch sent input to the laptop')
+    await shot(phone, 'screen-pinch')
+    await menuItem('Zoom reset')
+    assert.match(await stage(), /scale\(1\)/)
+    step('a pinch zooms the picture on the phone only, and Zoom reset puts it back')
+
+    // The menu has the same actions as buttons.
+    await menuItem('Right click at pointer')
+    await until(
+      'the right click from the menu',
+      10_000,
+      async () => (await here()) === afterWheel + 2,
+    )
+    step('the menu offers the gestures as buttons')
+
+    await menuItem('Open a folder or file')
     await page.getByRole('button', { name: 'Documents', exact: true }).click()
     await until(
       'Explorer opened Documents',
@@ -358,9 +453,10 @@ export async function scenarioB(chrome: Chrome): Promise<void> {
       .waitFor({ timeout: 10_000 })
     assert.equal((await desk()).files.length, 1)
     assert.deepEqual(await ask<string[]>('links'), [target], 'a path was opened as a link')
+    await page.keyboard.press('Escape')
     step('Open: a known folder in Explorer, a file by its default app, a missing path refused')
 
-    await page.getByRole('button', { name: 'Unlock laptop' }).click()
+    await menuItem('Unlock laptop')
     await page
       .getByRole('status')
       .filter({ hasText: 'The laptop is unlocked.' })
@@ -369,19 +465,19 @@ export async function scenarioB(chrome: Chrome): Promise<void> {
     step('Unlock laptop asks the helper once, and the phone sends no PIN')
 
     await ask('desk.state', { reply: 'locked' })
-    await page.getByRole('button', { name: 'Refresh' }).click()
+    await menuItem('Refresh')
     await page.getByRole('alert').filter({ hasText: 'locked' }).waitFor({ timeout: 10_000 })
-    await page.getByRole('button', { name: 'Enter', exact: true }).click()
+    await tapAt(await padCentre())
     await page.getByRole('alert').filter({ hasText: 'locked' }).waitFor({ timeout: 10_000 })
     await shot(phone, 'screen-locked')
     await ask('desk.state', { reply: 'ok' })
-    await page.getByRole('button', { name: 'Refresh' }).click()
+    await menuItem('Refresh')
     await page.getByRole('alert').waitFor({ state: 'detached', timeout: 10_000 })
     step('a locked laptop is said in plain words, for the screen and for input')
 
-    await page.getByRole('button', { name: 'Zoom 2x' }).click()
+    await menuItem('Zoom in')
     await shot(phone, 'screen-zoom')
-    await page.getByRole('button', { name: 'Zoom 2x' }).click()
+    await menuItem('Zoom reset')
 
     await page.getByRole('button', { name: 'Lock', exact: true }).click()
     await heading(page, 'Locked')
@@ -444,11 +540,9 @@ export async function scenarioB(chrome: Chrome): Promise<void> {
       'the choice was not remembered for this laptop',
     )
     await shot(phone, 'screen-monitor-2')
-    // A tap in the middle of the monitor is placed on that monitor, which sits left of the main one.
-    const frameBox = (await img.boundingBox()) ?? { x: 0, y: 0, width: 1, height: 1 }
-    const around = { x: Math.floor(frameBox.width / 4), y: Math.floor(frameBox.height / 2) }
-    const mx = Math.floor((around.x / frameBox.width) * FAKE_WIDTH)
-    const my = Math.floor((around.y / frameBox.height) * FAKE_HEIGHT)
+    // A tap clicks at the pointer, in the middle of the monitor, which sits left of the main one.
+    const mx = Math.floor(FAKE_WIDTH / 2)
+    const my = Math.floor(FAKE_HEIGHT / 2)
     const placed = (n: number, start: number, extent: number, size: number, whole: number) =>
       Math.min(65535, Math.round(((start + ((n + 0.5) * extent) / size) * 65536) / whole))
     const expected = [
@@ -464,7 +558,7 @@ export async function scenarioB(chrome: Chrome): Promise<void> {
     ]
     // The taps follow the frame that the phone showed last, so the first ones may still use the old picture.
     await until('a tap placed on monitor 2', 20_000, async () => {
-      await img.click({ position: around })
+      await tapAt(await padCentre())
       await sleep(400)
       return JSON.stringify((await desk()).plays.at(-1)) === JSON.stringify(expected)
     })
@@ -478,7 +572,7 @@ export async function scenarioB(chrome: Chrome): Promise<void> {
     )
     assert.equal(await viewed(), sessionsBefore, 'switching monitor ended the live view')
     await page.getByRole('button', { name: 'Monitor 1' }).click()
-    await page.getByRole('button', { name: 'Refresh' }).click()
+    await menuItem('Refresh')
     await until('a single picture of monitor 1', 10_000, async () =>
       (await desk()).looks.some((look) => !look.live && look.monitor === 1),
     )

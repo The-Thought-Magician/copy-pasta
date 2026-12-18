@@ -114,6 +114,15 @@ const phoneOnly = [
     x: px,
     y: py,
   }),
+  // A click with keys held, such as Shift+click. Only a laptop that lists "input.mods" is sent it.
+  z.strictObject({
+    t: z.literal('input.click'),
+    re,
+    action: z.enum(['click', 'right', 'double']),
+    x: px,
+    y: py,
+    mods: modifiers,
+  }),
   z.strictObject({ t: z.literal('input.drag'), re, x: px, y: py, toX: px, toY: py }),
   z.strictObject({
     t: z.literal('input.scroll'),

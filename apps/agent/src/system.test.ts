@@ -5,7 +5,16 @@ import { scratchDir } from '../test/scratch.ts'
 import { POWERSHELL } from './clipboard.ts'
 import { buildSystem, detectOs, unixCommands, WSL_SYSTEM } from './system.ts'
 
-const WINDOWS = ['status', 'link', 'screen', 'input', 'open.path', 'screen.monitors', 'screen.live']
+const WINDOWS = [
+  'status',
+  'link',
+  'screen',
+  'input',
+  'input.mods',
+  'open.path',
+  'screen.monitors',
+  'screen.live',
+]
 
 describe('detectOs', () => {
   it.each([
