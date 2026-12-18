@@ -22,6 +22,8 @@ import { TabBar } from './TabBar.tsx'
 import { TerminalTab } from './TerminalTab.tsx'
 import type { CommandStore } from './TerminalView.tsx'
 import { TopBar } from './TopBar.tsx'
+import { useAsks } from './useAsks.ts'
+import { WaitingBanner, waitingText } from './WaitingBanner.tsx'
 
 export type SessionServices = {
   conn: Connection
@@ -69,6 +71,8 @@ export function Session({ services }: { services: SessionServices }) {
   const keyboard = height < tallest.current * KEYBOARD_SHARE && typing()
   const [tab, setTab] = useState<TabName>('clipboard')
   const [devicesOpen, setDevicesOpen] = useState(false)
+  // The name of the page open in More, once it has pages; the waiting bar hides on the Approvals page.
+  const [view, setView] = useState<string>()
   const connected = snapshot.status === 'connected'
   const intents = useMemo(() => services.intent ?? createIntentStore(), [services.intent])
   const intent = useSyncExternalStore(intents.subscribe, intents.get)
@@ -87,6 +91,7 @@ export function Session({ services }: { services: SessionServices }) {
   }, [connected, transfers])
 
   const features = snapshot.features ?? []
+  const asks = useAsks(conn, intents, connected && features.includes('approve'))
   const hasDevices = ['devices', 'activity'].some((name) => features.includes(name))
   useEffect(() => {
     if (!connected) setDevicesOpen(false)
@@ -120,6 +125,13 @@ export function Session({ services }: { services: SessionServices }) {
         onSelect={services.laptops.onSelect}
         onLock={() => conn.lock()}
       />
+      {connected && (
+        <WaitingBanner
+          asks={asks.all}
+          view={current === 'more' ? view : undefined}
+          onReview={asks.review}
+        />
+      )}
       {!connected && (
         <div className="panel-area">
           <StatePanel
@@ -179,6 +191,7 @@ export function Session({ services }: { services: SessionServices }) {
               conn={conn}
               laptop={laptop}
               connected={connected}
+              onView={setView}
               onAdd={services.onAdd}
               onForget={services.onForget}
               onDevices={hasDevices && connected ? () => setDevicesOpen(true) : undefined}
@@ -191,9 +204,18 @@ export function Session({ services }: { services: SessionServices }) {
           )}
         </div>
       ))}
-      {connected && listed('approve') && <AskPrompt conn={conn} intent={intents} />}
+      {connected && listed('approve') && <AskPrompt conn={conn} asks={asks} />}
       {connected && !keyboard && (
-        <TabBar<TabName> tabs={tabs} current={current} onSelect={setTab} />
+        <TabBar<TabName>
+          tabs={tabs}
+          current={current}
+          onSelect={setTab}
+          badges={
+            asks.all.length > 0
+              ? { more: { count: asks.all.length, label: waitingText(asks.all.length) } }
+              : undefined
+          }
+        />
       )}
       {services.share && (
         <ShareSheet
