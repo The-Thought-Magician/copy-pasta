@@ -1276,6 +1276,7 @@ textarea:not(.xterm-helper-textarea) {
   color: #ffffff;
   background: #c62828;
   border-radius: 9px;
+}
 
 /* Terminal gestures */
 .term-menu-box {
