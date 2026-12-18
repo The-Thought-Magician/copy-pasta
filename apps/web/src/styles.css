@@ -1452,15 +1452,29 @@ button.topbar-state {
   flex: 1;
   gap: 0;
   min-height: 0;
+  overflow: hidden;
 }
 
 .desk-bar {
   display: flex;
   flex: none;
+  flex-wrap: wrap;
   gap: 6px;
   align-items: center;
-  height: 44px;
-  padding: 0 8px;
+  min-height: 44px;
+  padding: 2px 8px;
+}
+
+/* Labels set the width of the monitor buttons, so large text never clips them. */
+.desk-bar .segmented {
+  flex: none;
+}
+
+.desk-bar .segmented > .btn {
+  flex: 0 0 auto;
+  min-width: max-content;
+  padding-inline: var(--s3);
+  white-space: nowrap;
 }
 
 .desk-bar-fill {
