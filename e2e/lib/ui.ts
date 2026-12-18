@@ -60,10 +60,18 @@ export async function shot(phone: Phone, name: string, scrollTo?: string): Promi
       .evaluate((element) => element.scrollIntoView({ block: 'start' }))
     await sleep(150)
   }
-  for (const scheme of ['light', 'dark'] as const) {
-    await phone.page.emulateMedia({ colorScheme: scheme })
-    await phone.page.screenshot({ path: join(SHOTS, `${name}-${scheme}.png`) })
+  // The screens of the devices feature are also kept at the narrowest width.
+  const narrow = name.startsWith('devices') || name === 'terminals-two'
+  for (const width of narrow ? [390, 320] : [390]) {
+    await phone.page.setViewportSize({ width, height: 844 })
+    await sleep(150)
+    for (const scheme of ['light', 'dark'] as const) {
+      await phone.page.emulateMedia({ colorScheme: scheme })
+      const suffix = width === 390 ? '' : `-${width}`
+      await phone.page.screenshot({ path: join(SHOTS, `${name}${suffix}-${scheme}.png`) })
+    }
   }
+  await phone.page.setViewportSize({ width: 390, height: 844 })
   await phone.page.emulateMedia({ colorScheme: 'light' })
 }
 
