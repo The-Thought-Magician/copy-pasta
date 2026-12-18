@@ -123,6 +123,7 @@ export function Session({ services }: { services: SessionServices }) {
               schedule={services.schedule}
               canInput={listed('input')}
               canOpen={listed('open.path')}
+              canUnlock={listed('unlock')}
             />
           )}
           {name === 'power' && <PowerTab conn={conn} />}

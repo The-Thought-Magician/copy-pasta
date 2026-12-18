@@ -18,6 +18,8 @@ describe('parseArgs', () => {
     [['send', 'a.txt'], { kind: 'send', path: 'a.txt' }],
     [['send-text'], { kind: 'send-text', secret: false }],
     [['send-text', '--secret'], { kind: 'send-text', secret: true }],
+    [['helper', 'install'], { kind: 'helper', action: 'install' }],
+    [['helper', 'clear-pin'], { kind: 'helper', action: 'clear-pin' }],
   ])('reads %j', (argv, expected) => {
     expect(parseArgs(argv)).toEqual(expected)
   })
@@ -34,6 +36,12 @@ describe('parseArgs', () => {
     [['revoke', 'a', 'b'], 'revoke needs one device id'],
     [['send'], 'send needs one file'],
     [['send', 'a', 'b'], 'send needs one file'],
+    [['helper'], 'helper needs one of: install, uninstall, status, set-pin, clear-pin'],
+    [['helper', 'reboot'], 'helper needs one of: install, uninstall, status, set-pin, clear-pin'],
+    [
+      ['helper', 'status', 'x'],
+      'helper needs one of: install, uninstall, status, set-pin, clear-pin',
+    ],
     [['send-text', 'hello'], 'send-text reads stdin; the only option is --secret'],
     [['send-text', '--secret', '--secret'], 'send-text reads stdin; the only option is --secret'],
   ])('refuses %j', (argv, message) => {
@@ -80,6 +88,7 @@ type Setup = {
   result?: ControlResult
   failure?: unknown
   answer?: boolean
+  outcome?: { ok: boolean; text: string }
 }
 
 function rig(setup: Setup = {}) {
@@ -88,6 +97,7 @@ function rig(setup: Setup = {}) {
   const requests: ControlRequest[] = []
   let served = 0
   const wrote: string[] = []
+  const helped: string[] = []
   const env = {
     out: (text: string) => out.push(text),
     err: (text: string) => err.push(text),
@@ -116,9 +126,41 @@ function rig(setup: Setup = {}) {
       return 'the-secret'
     },
     write: (text: string) => wrote.push(text),
+    helper: async (action: string) => {
+      helped.push(action)
+      return setup.outcome ?? { ok: true, text: `did ${action}` }
+    },
   }
-  return { env, out, err, requests, wrote, served: () => served }
+  return { env, out, err, requests, wrote, helped, served: () => served }
 }
+
+describe('runCli helper', () => {
+  it('runs the action and prints the outcome', async () => {
+    const r = rig()
+    expect(await runCli(['helper', 'status'], r.env)).toBe(0)
+    expect(r.helped).toEqual(['status'])
+    expect(r.out).toEqual(['did status'])
+  })
+
+  it('warns about what the helper allows before it installs', async () => {
+    const r = rig()
+    expect(await runCli(['helper', 'install'], r.env)).toBe(0)
+    expect(r.out[0]).toContain('UAC no longer protects you')
+    expect(r.out[1]).toBe('did install')
+  })
+
+  it('prints a failure on stderr and exits 1', async () => {
+    const r = rig({ outcome: { ok: false, text: 'no luck' } })
+    expect(await runCli(['helper', 'set-pin'], r.env)).toBe(1)
+    expect(r.err).toEqual(['no luck'])
+  })
+
+  it('does not contact the agent', async () => {
+    const r = rig()
+    await runCli(['helper', 'status'], r.env)
+    expect(r.requests).toEqual([])
+  })
+})
 
 describe('runCli', () => {
   it('prints help and exits 0 without contacting the agent', async () => {

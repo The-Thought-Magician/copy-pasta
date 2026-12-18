@@ -2,6 +2,7 @@ import type { SystemInfo } from '@copy-pasta/protocol'
 import { type Clipboard, createClipboard } from './clipboard.ts'
 import { createWindowsDesktop, type Desktop } from './desktop.ts'
 import { createDownloadsFinder } from './downloads.ts'
+import { createHelper, createHelperDesktop, createHelperState } from './helper.ts'
 import { createUnixLinks, createWindowsLinks, type Links } from './links.ts'
 import { createWindowsPaths, type Paths } from './paths.ts'
 import { createPower, type Power } from './power.ts'
@@ -54,6 +55,9 @@ export type Laptop = {
   links: Links
   desktop?: Desktop
   paths?: Paths
+  // The Windows helper: looks again at what it can do, and unlocks the screen. `features` follows the last refresh.
+  refresh?: () => Promise<void>
+  unlock?: () => Promise<void>
 }
 
 export type System = {
@@ -76,6 +80,8 @@ export type SystemDeps = {
 
 export function buildSystem(os: Os, { run, wait, env, home, uid, exists }: SystemDeps): System {
   if (os === 'wsl') {
+    const helper = createHelper(run)
+    const state = createHelperState(helper)
     return {
       info: WSL_SYSTEM,
       clipboard: createClipboard(run),
@@ -83,11 +89,15 @@ export function buildSystem(os: Os, { run, wait, env, home, uid, exists }: Syste
       downloads: createDownloadsFinder(run),
       commands: defaultCommands(home),
       laptop: {
-        features: WINDOWS_FEATURES,
+        get features() {
+          return [...WINDOWS_FEATURES, ...state.features()]
+        },
         status: createWindowsStatus(run),
         links: createWindowsLinks(run),
-        desktop: createWindowsDesktop(run),
+        desktop: createHelperDesktop(helper, createWindowsDesktop(run)),
         paths: createWindowsPaths({ run, home }),
+        refresh: state.refresh,
+        unlock: state.unlock,
       },
     }
   }

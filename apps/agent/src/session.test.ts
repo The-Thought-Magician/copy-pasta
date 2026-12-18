@@ -1234,6 +1234,21 @@ describe('features', () => {
     })
   })
 
+  it('looks at the Windows helper again before it lists the features', async () => {
+    const { rig, phone } = await withFeatures(BOTH)
+    rig.laptop.refreshAdds = ['unlock']
+    await phone.sendMessage({ t: 'features.get', re: 'f' })
+    expect(await phone.nextOfKind('features.info')).toMatchObject({
+      features: [...BOTH, 'unlock', 'term.text'],
+    })
+    rig.laptop.refreshAdds = []
+    await phone.sendMessage({ t: 'features.get', re: 'g' })
+    expect(await phone.nextOfKind('features.info')).toMatchObject({
+      features: [...BOTH, 'term.text'],
+    })
+    expect(rig.laptop.refreshes).toBe(2)
+  })
+
   it('needs an unlocked phone for every feature request', async () => {
     const { phone } = await locked()
     for (const request of [
