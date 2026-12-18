@@ -173,14 +173,14 @@ describe('input', () => {
   it('clicks with keys held when the laptop listed input.mods, and logs only the kind', async () => {
     const { rig, phone } = await setup()
     await picture(phone)
-    const click = {
+    const click: PhoneMessage = {
       t: 'input.click',
       re: 'c',
       action: 'right',
       x: 5,
       y: 6,
       mods: ['shift', 'ctrl'],
-    } as const
+    }
     await phone.sendMessage(click)
     expect(await answerTo(phone, 'c')).toEqual({ t: 'ok', re: 'c' })
     expect(rig.laptop.actions).toEqual([click])
@@ -198,14 +198,14 @@ describe('input', () => {
   it('refuses a click with keys held when input.mods is not listed, or the desktop cannot', async () => {
     const { rig, phone } = await setup(['status', 'link', 'screen', 'input'])
     await picture(phone)
-    const click = {
+    const click: PhoneMessage = {
       t: 'input.click',
       re: 'c',
       action: 'click',
       x: 1,
       y: 1,
       mods: ['shift'],
-    } as const
+    }
     await phone.sendMessage(click)
     expect(await answerTo(phone, 'c')).toMatchObject({ code: 'unsupported' })
     const { rig: other, phone: second } = await setup()

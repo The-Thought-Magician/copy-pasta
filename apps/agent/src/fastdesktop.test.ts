@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { type Action, type Geometry, planClick, type Shot, type WindowsDesktop } from './desktop.ts'
+import {
+  type Action,
+  type Click,
+  type Geometry,
+  planClick,
+  type Shot,
+  type WindowsDesktop,
+} from './desktop.ts'
 import { createFastDesktop } from './fastdesktop.ts'
 import type { Worker } from './worker.ts'
 
@@ -192,7 +199,7 @@ describe('input through the worker', () => {
     expect(acted).toEqual([click])
   })
 
-  const held = { t: 'input.click', re: 'c', action: 'click', x: 1, y: 1, mods: ['shift'] } as const
+  const held: Click = { t: 'input.click', re: 'c', action: 'click', x: 1, y: 1, mods: ['shift'] }
 
   it('clicks with a key held through the worker, or through the plain desktop without one', async () => {
     const { desktop, requests, acted } = setup({ ok: true })

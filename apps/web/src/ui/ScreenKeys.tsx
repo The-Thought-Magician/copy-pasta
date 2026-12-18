@@ -84,7 +84,12 @@ export function ScreenKeys({
         autoCorrect="off"
         autoComplete="off"
         spellCheck={false}
-        onFocus={() => change(true)}
+        onFocus={(event) => {
+          // New text goes after the marker.
+          const { length } = event.currentTarget.value
+          event.currentTarget.setSelectionRange(length, length)
+          change(true)
+        }}
         onBlur={() => {
           reset()
           change(false)

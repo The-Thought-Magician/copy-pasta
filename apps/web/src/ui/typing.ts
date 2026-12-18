@@ -14,11 +14,9 @@ export function diffInput(sent: string, now: string): Edit {
   return { backspaces: a.length - same, text: b.slice(same).join('') }
 }
 
-// The typed text in the field, and whether the marker itself was deleted (a Backspace past everything typed).
+// The typed text in the field, and whether the marker is still there. A keyboard may type before it or after it.
 export function readField(value: string): { body: string; marker: boolean } {
-  return value.startsWith(MARK)
-    ? { body: value.slice(MARK.length), marker: true }
-    : { body: value, marker: false }
+  return { body: value.replaceAll(MARK, ''), marker: value.includes(MARK) }
 }
 
 // A character that can go out as a key with a modifier held, or undefined for one that can only be typed.

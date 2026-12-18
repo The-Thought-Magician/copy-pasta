@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { FakeRun } from '../test/fakes.ts'
 import {
   type Action,
+  type Click,
   DesktopError,
   type Geometry,
   plan,
@@ -174,7 +175,7 @@ describe('the desktop through the helper', () => {
   })
 
   it('clicks with a key held through the helper, or the plain desktop when it is not there', async () => {
-    const held = { t: 'input.click', re: 'c', action: 'click', x: 1, y: 1, mods: ['ctrl'] } as const
+    const held: Click = { t: 'input.click', re: 'c', action: 'click', x: 1, y: 1, mods: ['ctrl'] }
     const { fake, used, desktop } = setup()
     fake.results.push(reply({ ok: true }))
     await desktop.click(held, geometry)

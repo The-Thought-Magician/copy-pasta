@@ -31,6 +31,11 @@ describe('reading the field', () => {
     expect(readField(MARK)).toEqual({ body: '', marker: true })
   })
 
+  it('finds the marker wherever the keyboard put its text', () => {
+    expect(readField(`hello${MARK}`)).toEqual({ body: 'hello', marker: true })
+    expect(readField(`he${MARK}llo`)).toEqual({ body: 'hello', marker: true })
+  })
+
   it('says when the marker was deleted', () => {
     expect(readField('hello')).toEqual({ body: 'hello', marker: false })
     expect(readField('')).toEqual({ body: '', marker: false })
