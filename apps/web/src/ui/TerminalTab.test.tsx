@@ -18,7 +18,7 @@ function setup(
   conn.snapshot = { ...conn.snapshot, terms: options.terms ?? [], system: options.system }
   const terminals = fakeTerminals()
   const viewport = new FakeViewport()
-  const clipboard = { readText: vi.fn(async () => 'pasted text') }
+  const clipboard = { readText: vi.fn(async () => 'pasted text'), writeText: vi.fn(async () => {}) }
   const view = render(
     <TerminalTab
       conn={conn}
@@ -635,7 +635,7 @@ describe('size and connection', () => {
     const conn = new FakeConnection()
     const terminals = fakeTerminals()
     const viewport = new FakeViewport()
-    const clipboard = { readText: async () => '' }
+    const clipboard = { readText: async () => '', writeText: async () => {} }
     const view = render(
       <TerminalTab
         conn={conn}
@@ -722,5 +722,64 @@ describe('TerminalTab on other systems', () => {
     setup({ system: { os: 'linux', power: [], shells: [] } })
     expect(screen.queryByRole('button', { name: /^New/ })).toBeNull()
     expect(screen.getByText('This laptop has no shell the app can start.')).toBeInTheDocument()
+  })
+})
+
+describe('taking text out of the terminal', () => {
+  const CODE = 'eyJ2IjoxLCJpZCI6IjAxOTRhZGE5LWQxYjctN2YzZC1hNmM1LWY4ZGE0M2I4YzJlMSJ9'
+
+  it('copies the selection when there is one', async () => {
+    const s = setup()
+    await openNew(s)
+    s.terminals.last.selected = CODE
+    await s.user.click(screen.getByRole('button', { name: 'Copy' }))
+    await waitFor(() => expect(s.clipboard.writeText).toHaveBeenCalledWith(CODE))
+    expect(screen.getByText(`Copied ${CODE.length} characters.`)).toBeInTheDocument()
+    expect(s.terminals.last.cleared).toBe(1)
+  })
+
+  it('copies the rows on screen when nothing is selected, so a long line comes off in one tap', async () => {
+    const s = setup()
+    await openNew(s)
+    s.terminals.last.screenText = `paste this code into the app: ${CODE}`
+    await s.user.click(screen.getByRole('button', { name: 'Copy' }))
+    await waitFor(() =>
+      expect(s.clipboard.writeText).toHaveBeenCalledWith(`paste this code into the app: ${CODE}`),
+    )
+  })
+
+  it('turns finger selection on and off, and leaves it after a copy', async () => {
+    const s = setup()
+    await openNew(s)
+    const select = screen.getByRole('button', { name: 'Select' })
+    expect(select).toHaveAttribute('aria-pressed', 'false')
+    await s.user.click(select)
+    expect(select).toHaveAttribute('aria-pressed', 'true')
+    expect(s.terminals.last.selecting).toBe(true)
+    expect(screen.getByText('Drag over the text to select it, then tap Copy.')).toBeInTheDocument()
+    s.terminals.last.selected = CODE
+    await s.user.click(screen.getByRole('button', { name: 'Copy' }))
+    await waitFor(() => expect(s.terminals.last.selecting).toBe(false))
+    expect(select).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.queryByText('Drag over the text to select it, then tap Copy.')).toBeNull()
+  })
+
+  it('tells him when the clipboard refuses', async () => {
+    const s = setup()
+    await openNew(s)
+    s.terminals.last.screenText = 'text'
+    s.clipboard.writeText.mockRejectedValueOnce(new Error('no clipboard'))
+    await s.user.click(screen.getByRole('button', { name: 'Copy' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Could not copy. Allow clipboard access and try again.',
+    )
+  })
+
+  it('says there is nothing to copy yet', async () => {
+    const s = setup()
+    await openNew(s)
+    await s.user.click(screen.getByRole('button', { name: 'Copy' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('There is nothing to copy yet.')
+    expect(s.clipboard.writeText).not.toHaveBeenCalled()
   })
 })

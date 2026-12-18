@@ -1,6 +1,7 @@
 import { FitAddon } from '@xterm/addon-fit'
 import { type ILinkHandler, Terminal } from '@xterm/xterm'
 import { type Composer, watchComposition } from './composition.ts'
+import { type Cell, cellAt, span } from './select.ts'
 
 export type TerminalHandle = {
   write(data: string): Promise<void>
@@ -13,6 +14,10 @@ export type TerminalHandle = {
   takeNext(on: boolean): void
   settle(): void
   focus(): void
+  setSelecting(on: boolean): void
+  selection(): string
+  screen(): string
+  clearSelection(): void
   dispose(): void
 }
 
@@ -48,41 +53,81 @@ export const createXterm: CreateTerminal = (container) => {
   let fingerY: number | undefined
   // tmux may hold the shell in copy mode after a swipe; the next input has to leave it first.
   let scrolled = false
-  container.addEventListener('touchstart', (event) => {
-    fingerY = event.touches[0]?.clientY
-  })
-  container.addEventListener('touchmove', (event) => {
-    const touch = event.touches[0]
-    if (fingerY === undefined || !touch) return
-    if (term.modes.mouseTrackingMode === 'none') {
-      const rows = Math.trunc((fingerY - touch.clientY) / ROW_PX)
-      if (rows === 0) return
-      fingerY -= rows * ROW_PX
-      term.scrollLines(rows)
-      return
-    }
-    const steps = Math.trunc((fingerY - touch.clientY) / STEP_PX)
-    if (steps === 0) return
-    fingerY -= steps * STEP_PX
-    scrolled = true
-    for (let step = 0; step < Math.abs(steps); step += 1) {
-      for (const screen of container.getElementsByClassName('xterm')) {
-        // xterm drops a report whose position is outside its rows, and a finger can be anywhere on the pane.
-        const box = screen.getBoundingClientRect()
-        screen.dispatchEvent(
-          new WheelEvent('wheel', {
-            deltaY: Math.sign(steps),
-            deltaMode: WheelEvent.DOM_DELTA_LINE,
-            clientX: box.left + box.width / 2,
-            clientY: box.top + box.height / 2,
-            bubbles: true,
-            cancelable: true,
-          }),
-        )
+  // A finger cannot drag a selection the way a mouse does, so select mode turns a drag into one.
+  let selecting = false
+  let anchor: Cell | undefined
+  const screenBox = () => {
+    const screen = term.element?.querySelector('.xterm-screen')
+    const box = screen?.getBoundingClientRect()
+    if (!box) return undefined
+    return { left: box.left, top: box.top, width: box.width, height: box.height }
+  }
+  const cellOf = (touch: { clientX: number; clientY: number }): Cell | undefined => {
+    const box = screenBox()
+    return box ? cellAt(box, term.cols, term.rows, touch.clientX, touch.clientY) : undefined
+  }
+  const selectTo = (focus: Cell) => {
+    if (!anchor) return
+    const { column, row, length } = span(anchor, focus, term.cols)
+    term.select(column, term.buffer.active.viewportY + row, length)
+  }
+  container.addEventListener(
+    'touchstart',
+    (event) => {
+      const touch = event.touches[0]
+      if (selecting) {
+        event.preventDefault()
+        anchor = touch ? cellOf(touch) : undefined
+        if (anchor) selectTo(anchor)
+        return
       }
-    }
-  })
+      fingerY = touch?.clientY
+    },
+    { passive: false },
+  )
+  container.addEventListener(
+    'touchmove',
+    (event) => {
+      const touch = event.touches[0]
+      if (selecting) {
+        event.preventDefault()
+        const focus = touch ? cellOf(touch) : undefined
+        if (focus) selectTo(focus)
+        return
+      }
+      if (fingerY === undefined || !touch) return
+      if (term.modes.mouseTrackingMode === 'none') {
+        const rows = Math.trunc((fingerY - touch.clientY) / ROW_PX)
+        if (rows === 0) return
+        fingerY -= rows * ROW_PX
+        term.scrollLines(rows)
+        return
+      }
+      const steps = Math.trunc((fingerY - touch.clientY) / STEP_PX)
+      if (steps === 0) return
+      fingerY -= steps * STEP_PX
+      scrolled = true
+      for (let step = 0; step < Math.abs(steps); step += 1) {
+        for (const screen of container.getElementsByClassName('xterm')) {
+          // xterm drops a report whose position is outside its rows, and a finger can be anywhere on the pane.
+          const box = screen.getBoundingClientRect()
+          screen.dispatchEvent(
+            new WheelEvent('wheel', {
+              deltaY: Math.sign(steps),
+              deltaMode: WheelEvent.DOM_DELTA_LINE,
+              clientX: box.left + box.width / 2,
+              clientY: box.top + box.height / 2,
+              bubbles: true,
+              cancelable: true,
+            }),
+          )
+        }
+      }
+    },
+    { passive: false },
+  )
   container.addEventListener('touchend', () => {
+    anchor = undefined
     fingerY = undefined
   })
   return {
@@ -108,6 +153,25 @@ export const createXterm: CreateTerminal = (container) => {
     takeNext: (on) => composer.takeNext(on),
     settle: () => composer.settle(),
     focus: () => term.focus(),
+    setSelecting(on) {
+      selecting = on
+      anchor = undefined
+    },
+    selection: () => term.getSelection(),
+    // The rows on screen, with a wrapped line joined back into one so a long line stays one line.
+    screen() {
+      const buffer = term.buffer.active
+      let text = ''
+      for (let row = 0; row < term.rows; row += 1) {
+        const line = buffer.getLine(buffer.viewportY + row)
+        if (!line) continue
+        const piece = line.translateToString(true)
+        if (line.isWrapped) text += piece
+        else text += (text.length > 0 ? '\n' : '') + piece
+      }
+      return text.replace(/\n+$/, '')
+    },
+    clearSelection: () => term.clearSelection(),
     dispose: () => term.dispose(),
   }
 }

@@ -284,3 +284,105 @@ describe('createXterm', () => {
     expect(linkHandler.allowNonHttpProtocols).toBe(false)
   })
 })
+
+describe('taking text off the screen', () => {
+  // A finger, which carries a point in both directions where the scroll tests only need one.
+  function finger(container: HTMLElement, type: string, x: number, y: number) {
+    const event = new Event(type, { bubbles: true, cancelable: true })
+    Object.defineProperty(event, 'touches', { value: [{ clientX: x, clientY: y }] })
+    container.dispatchEvent(event)
+    return event
+  }
+
+  // Ten pixels a column and seventeen a row, which is roughly a phone at this font.
+  function measure(container: HTMLElement, cols: number, rows: number) {
+    const screen = container.querySelector('.xterm-screen')
+    if (!screen) throw new Error('xterm opened without a screen')
+    vi.spyOn(screen, 'getBoundingClientRect').mockReturnValue(
+      new DOMRect(0, 0, cols * 10, rows * 17),
+    )
+  }
+
+  it('selects the cells between where the finger went down and where it stopped', () => {
+    const select = vi.spyOn(Terminal.prototype, 'select')
+    const { container, handle } = setup()
+    const { cols, rows } = handle.fit()
+    measure(container, cols, rows)
+    handle.setSelecting(true)
+    finger(container, 'touchstart', 5, 5)
+    expect(select).toHaveBeenLastCalledWith(0, 0, 1)
+    finger(container, 'touchmove', 25, 22)
+    expect(select).toHaveBeenLastCalledWith(0, 0, cols + 3)
+    handle.dispose()
+  })
+
+  it('takes a drag the other way as the same selection', () => {
+    const select = vi.spyOn(Terminal.prototype, 'select')
+    const { container, handle } = setup()
+    const { cols, rows } = handle.fit()
+    measure(container, cols, rows)
+    handle.setSelecting(true)
+    finger(container, 'touchstart', 25, 22)
+    finger(container, 'touchmove', 5, 5)
+    expect(select).toHaveBeenLastCalledWith(0, 0, cols + 3)
+    handle.dispose()
+  })
+
+  it('scrolls instead of selecting when select mode is off', () => {
+    const select = vi.spyOn(Terminal.prototype, 'select')
+    const scroll = vi.spyOn(Terminal.prototype, 'scrollLines')
+    const { container, handle } = setup()
+    const { cols, rows } = handle.fit()
+    measure(container, cols, rows)
+    handle.setSelecting(true)
+    finger(container, 'touchstart', 5, 5)
+    handle.setSelecting(false)
+    finger(container, 'touchstart', 5, 5)
+    finger(container, 'touchmove', 5, 5 + 17 * 4)
+    expect(select).toHaveBeenCalledTimes(1)
+    expect(scroll).toHaveBeenLastCalledWith(-4)
+    handle.dispose()
+  })
+
+  it('does not scroll while a finger is selecting', () => {
+    const scroll = vi.spyOn(Terminal.prototype, 'scrollLines')
+    const { container, handle } = setup()
+    const { cols, rows } = handle.fit()
+    measure(container, cols, rows)
+    handle.setSelecting(true)
+    finger(container, 'touchstart', 5, 5)
+    finger(container, 'touchmove', 5, 5 + 17 * 4)
+    expect(scroll).not.toHaveBeenCalled()
+    handle.dispose()
+  })
+
+  it('gives back the text the finger selected', async () => {
+    const { container, handle } = setup()
+    const { cols, rows } = handle.fit()
+    measure(container, cols, rows)
+    await handle.write('hi')
+    handle.setSelecting(true)
+    finger(container, 'touchstart', 0, 0)
+    finger(container, 'touchmove', cols * 10 - 1, 0)
+    expect(handle.selection()).toBe('hi')
+    handle.clearSelection()
+    expect(handle.selection()).toBe('')
+    handle.dispose()
+  })
+
+  it('gives the rows on screen, with a wrapped line kept in one piece', async () => {
+    const { handle } = setup()
+    const { cols, rows } = handle.fit()
+    // One line longer than the row, which the terminal wraps onto the next one.
+    const code = 'x'.repeat(cols + 5)
+    await handle.write(`first\r\n${code}`)
+    expect(handle.screen()).toBe(rows > 1 ? `first\n${code}` : 'first')
+    handle.dispose()
+  })
+
+  it('gives nothing for a screen that has not been written to', () => {
+    const { handle } = setup()
+    expect(handle.screen()).toBe('')
+    handle.dispose()
+  })
+})
