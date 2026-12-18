@@ -9,7 +9,7 @@ import { errorCode, type Logger } from './log.ts'
 import type { PushStore } from './pushstore.ts'
 import type { DeviceStore } from './store.ts'
 import type { Terminals } from './terminals.ts'
-import { buildPush, type PushPost, type Vapid } from './webpush.ts'
+import { buildPush, type PushPost, pushEndpointAllowed, type Vapid } from './webpush.ts'
 
 // Where a hook says it runs: a tmux pane of the copypasta socket (`%3`) or a terminal id.
 export type TerminalRef = { pane: string } | { id: string }
@@ -39,12 +39,16 @@ type NotifierDeps = {
   // The wire name `zsh` is shown as `shell` on Linux and macOS, as the phone does.
   unixShell: string
   subject: string
+  // Test builds only: a push address on the loopback over http.
+  allowLocal?: boolean
   now(): number
   log: Logger
 }
 
 export type Notifier = {
   publicKey: string
+  // Whether the laptop may post to this push address.
+  accepts(endpoint: string): boolean
   info(deviceId: string): { on: boolean; modes: PushModes }
   subscribe(deviceId: string, sub: PushSubscription, modes: PushModes): Promise<void>
   setModes(deviceId: string, modes: PushModes): Promise<boolean>
@@ -63,6 +67,7 @@ const SHELL_NAMES = { powershell: 'PowerShell' } as const
 
 export function createNotifier(deps: NotifierDeps): Notifier {
   const { vapid, store, post, devices, terminals, log } = deps
+  const accepts = (endpoint: string) => pushEndpointAllowed(endpoint, deps.allowLocal === true)
 
   // One device that cannot be reached, or whose subscription is bad, must not stop the others.
   async function sendTo(id: string, kind: PushKind, payload: PushPayload): Promise<boolean> {
@@ -73,6 +78,7 @@ export function createNotifier(deps: NotifierDeps): Notifier {
         return false
       }
       if (!entry || entry.modes[kind] === 'off') return false
+      if (!accepts(entry.sub.endpoint)) return false
       const request = buildPush(
         vapid,
         entry.sub,
@@ -102,6 +108,7 @@ export function createNotifier(deps: NotifierDeps): Notifier {
       const entry = store.get(id)
       return { on: entry !== undefined, modes: entry?.modes ?? DEFAULT_MODES }
     },
+    accepts,
     subscribe: (id, sub, modes) => store.set(id, { sub, modes }),
     async setModes(id, modes) {
       const entry = store.get(id)

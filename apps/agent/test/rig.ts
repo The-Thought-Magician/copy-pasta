@@ -221,6 +221,8 @@ export async function makeRig(
     direct?: SessionCtx['direct']
     // Gives the laptop a push key and a fake push service, so that notifications and approvals are listed.
     push?: boolean
+    // Refuse a loopback push address, as a build without the test flag does.
+    pushStrict?: boolean
   } = {},
 ) {
   const dir = await scratchDir()
@@ -264,6 +266,7 @@ export async function makeRig(
           webpush: {
             vapid,
             store: pushStore,
+            allowLocal: !options.pushStrict,
             post: async (request: PushRequest) => {
               pushed.push(request)
               return push.status

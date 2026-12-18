@@ -214,7 +214,7 @@ The message formats are in [protocol.md](protocol.md).
   A long command is marked by `long-command; copypasta notify command`.
 - Approvals (feature `approve`): the `PermissionRequest` hook of Claude Code runs `copypasta ask`, which sends the tool name and the request to the agent and waits.
   The agent pushes a `needs` notification with Approve and Deny and shows the question to every unlocked phone that has the app open (`ask.get`, then `ask.new` and `ask.gone`).
-  Approve and Deny in the notification only open the app on `/?ask=<id>&answer=allow` (or `deny`).
+  Approve and Deny in the notification only open the app on `/?ask=<id>&answer=allow` (or `deny`): after the unlock, the app shows a dialog on that request with Approve (or Deny) focused, and sends or asks for nothing until the owner taps there.
   With several laptops on one phone, each push carries the laptop's tag, the first 8 hex digits of the SHA-256 of its public key, which the phone already stores; the tap opens that laptop first.
   The tag is public and the push stays readable only by the phone, so it adds nothing an eavesdropper could use; an old phone ignores the field.
   A locked phone asks for the passkey first and the app shows the whole request.

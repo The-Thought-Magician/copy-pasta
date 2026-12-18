@@ -659,17 +659,33 @@ textarea:not(.xterm-helper-textarea) {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  max-height: 45%;
-  overflow-y: auto;
 }
 
-.ask-card {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 12px;
+.ask-dialog {
+  width: min(100%, 420px);
+  max-height: 100%;
+  min-height: 0;
+  overflow: hidden;
   border: 2px solid var(--accent);
-  border-radius: 8px;
+}
+
+.ask-count {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.ask-actions {
+  display: flex;
+  flex-wrap: nowrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.ask-actions .btn {
+  flex: 1 1 0;
+  min-width: 0;
+  padding-inline: 8px;
 }
 
 .ask-title {
@@ -679,7 +695,9 @@ textarea:not(.xterm-helper-textarea) {
 
 .ask-detail {
   margin: 0;
-  max-height: 40vh;
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: 50vh;
   overflow: auto;
   padding: 8px;
   background: var(--surface);

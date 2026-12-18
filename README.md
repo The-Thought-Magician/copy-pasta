@@ -60,7 +60,7 @@ Everything between them is encrypted end to end, so the server in the middle can
 - **Approve or Deny:** when Claude Code asks for permission, the notification has Approve and Deny.
   Tapping one opens the app, which asks for the passkey if it is locked and shows the whole request read from the laptop.
   Approve always asks for a fresh passkey check, even when the app is already unlocked; Deny does not.
-  Nothing is approved by the notification alone.
+  Nothing is approved by the notification alone, and a notification never sends a Deny either: the app opens a dialog on the request, and you tap.
 - **Your own TURN server at home (optional, Windows only):** a small program on the laptop, `copypasta turn install`, that helps the direct link between phone and laptop get through strict networks while the laptop is at home.
   It needs router ports forwarded by hand and a Namecheap dynamic DNS name, and it fails quietly when it cannot be reached. See `SECURITY.md` and `docs/setup.md`.
 - **Open a folder or file (Windows):** type a path, or tap Documents, Downloads, Desktop or the WSL home folder, and the laptop opens it in File Explorer or its default app.

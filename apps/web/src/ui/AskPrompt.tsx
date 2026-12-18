@@ -1,13 +1,13 @@
 import { type Ask, approveChallenge, FEATURE_APPROVE_VERIFY } from '@copy-pasta/protocol'
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
 import type { IntentStore } from '../intent.ts'
 import type { Connection } from '../net/connection.ts'
 import { PasskeyError } from '../net/passkey.ts'
 
 type Props = { conn: Connection; intent: IntentStore }
 
-// Permission questions that Claude Code is waiting on, read from the laptop after unlock.
-// A tap on Approve in a notification only opens this and starts the passkey check; Approve always needs a fresh one.
+// Permission questions that Claude Code is waiting on, read from the laptop after unlock, in a modal dialog.
+// A tap on a notification only opens the dialog on that request; Approve starts a fresh passkey check, only when tapped here.
 // An older laptop that cannot check it takes the answer over the unlocked session, as before.
 export function AskPrompt({ conn, intent }: Props) {
   const store = intent
@@ -17,6 +17,11 @@ export function AskPrompt({ conn, intent }: Props) {
   const [loaded, setLoaded] = useState(false)
   const [notice, setNotice] = useState<string | undefined>()
   const sending = useRef(new Set<string>())
+  const dialog = useRef<HTMLDivElement>(null)
+  const titleId = useId()
+  // Questions the owner put off; they stay on the laptop until they time out.
+  const [later, setLater] = useState<string[]>([])
+  const [pinned, setPinned] = useState<{ id: string; choice: 'allow' | 'deny' | undefined }>()
   const connected = snapshot.status === 'connected'
   const verified = snapshot.features?.includes(FEATURE_APPROVE_VERIFY) === true
 
@@ -83,9 +88,10 @@ export function AskPrompt({ conn, intent }: Props) {
     }
   }
 
-  // A tap on Approve or Deny in the notification: the passkey unlock has happened, so send what was chosen.
-  const latest = useRef({ asks, answer, store })
-  latest.current = { asks, answer, store }
+  // A tap on the notification, or on Approve or Deny in it, only opens the dialog on that request.
+  // The owner reads it and taps; nothing is sent, and no passkey prompt starts, before that.
+  const latest = useRef({ asks, store })
+  latest.current = { asks, store }
   useEffect(() => {
     if (!wanted?.ask || !loaded) return
     const { ask: id, answer: choice } = wanted
@@ -93,40 +99,74 @@ export function AskPrompt({ conn, intent }: Props) {
     now.store.done('ask')
     if (!now.asks.some((ask) => ask.id === id)) {
       setNotice('That request is no longer waiting.')
-    } else if (choice) {
-      void now.answer(id, choice === 'allow')
+      return
     }
+    setLater((ids) => ids.filter((known) => known !== id))
+    setPinned({ id, choice })
   }, [wanted, loaded])
 
-  if (asks.length === 0 && !notice) return null
+  const shown = asks
+    .filter((ask) => !later.includes(ask.id))
+    .sort((one, two) => Number(two.id === pinned?.id) - Number(one.id === pinned?.id))
+  const current = shown[0]
+  const focusId = current?.id
+  const focusChoice = current && pinned?.id === current.id ? pinned.choice : undefined
+  useEffect(() => {
+    if (!focusId) return
+    const button = focusChoice && dialog.current?.querySelector(`[data-choice="${focusChoice}"]`)
+    ;((button as HTMLElement | null) ?? dialog.current)?.focus()
+  }, [focusId, focusChoice])
+
+  const status = notice && (
+    <p role="status" className="ask-notice">
+      {notice}{' '}
+      <button type="button" className="btn" onClick={() => setNotice(undefined)}>
+        Close
+      </button>
+    </p>
+  )
+  if (!current) return status ? <section className="ask">{status}</section> : null
   return (
-    <section className="ask" aria-label="Permission requests">
-      {asks.map((ask) => (
-        <div key={ask.id} className="ask-card">
-          <h2 className="ask-title">
-            Claude Code wants to use {ask.tool}
-            {ask.label ? ` in ${ask.label}` : ''}
-          </h2>
-          {ask.detail && <pre className="ask-detail">{ask.detail}</pre>}
-          {verified && <p className="ask-hint">Approve asks for your passkey.</p>}
-          <div className="row">
-            <button type="button" className="btn" onClick={() => void answer(ask.id, false)}>
-              Deny
-            </button>
-            <button type="button" className="btn primary" onClick={() => void answer(ask.id, true)}>
-              Approve
-            </button>
-          </div>
-        </div>
-      ))}
-      {notice && (
-        <p role="status" className="ask-notice">
-          {notice}{' '}
-          <button type="button" className="btn" onClick={() => setNotice(undefined)}>
-            Close
+    <div className="overlay">
+      <div className="backdrop" aria-hidden="true" />
+      <div
+        ref={dialog}
+        className="dialog ask-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+      >
+        {shown.length > 1 && <p className="ask-count">1 of {shown.length}</p>}
+        <h2 id={titleId} className="ask-title">
+          Claude Code wants to use {current.tool}
+          {current.label ? ` in ${current.label}` : ''}
+        </h2>
+        {current.detail && <pre className="ask-detail">{current.detail}</pre>}
+        {verified && <p className="ask-hint">Approve asks for your passkey.</p>}
+        {status}
+        <div className="ask-actions">
+          <button type="button" className="btn" onClick={() => setLater([...later, current.id])}>
+            Later
           </button>
-        </p>
-      )}
-    </section>
+          <button
+            type="button"
+            className="btn"
+            data-choice="deny"
+            onClick={() => void answer(current.id, false)}
+          >
+            Deny
+          </button>
+          <button
+            type="button"
+            className="btn primary"
+            data-choice="allow"
+            onClick={() => void answer(current.id, true)}
+          >
+            Approve
+          </button>
+        </div>
+      </div>
+    </div>
   )
 }

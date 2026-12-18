@@ -143,6 +143,7 @@ export async function startStack(name: string): Promise<Stack> {
     HOME: home,
     TMUX_TMPDIR: tmux,
     TERM: 'xterm-256color',
+    COPYPASTA_TEST_PUSH: '1',
   }
   return {
     home,

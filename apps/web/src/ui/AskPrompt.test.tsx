@@ -58,11 +58,25 @@ describe('AskPrompt', () => {
     act(() => conn.emit({ t: 'ask.new', ask: ask(A) }))
     act(() => conn.emit({ t: 'ask.new', ask: ask(A) }))
     act(() => conn.emit({ t: 'ask.new', ask: ask(B, { tool: 'Edit' }) }))
-    expect(screen.getAllByRole('heading')).toHaveLength(2)
+    expect(screen.getByText('1 of 2')).toBeInTheDocument()
+    expect(screen.getByRole('heading')).toHaveTextContent('Bash')
     act(() => conn.emit({ t: 'ask.gone', id: A }))
-    expect(screen.getAllByRole('heading')).toHaveLength(1)
+    expect(screen.getByRole('heading')).toHaveTextContent('Edit')
+    expect(screen.queryByText(/ of /)).toBeNull()
     act(() => conn.emit({ t: 'ok', re: 'x' }))
     expect(screen.getAllByRole('heading')).toHaveLength(1)
+  })
+
+  it('is a modal dialog with the focus in it, and shows the next question after Later', async () => {
+    const { user } = await setup({ asks: [ask(A), ask(B, { tool: 'Edit' })] })
+    const dialog = screen.getByRole('dialog')
+    expect(dialog).toHaveAttribute('aria-modal', 'true')
+    expect(dialog).toHaveFocus()
+    expect(dialog).toHaveAccessibleName(/Bash/)
+    await user.click(screen.getByRole('button', { name: 'Later' }))
+    expect(screen.getByRole('dialog')).toHaveAccessibleName(/Edit/)
+    await user.click(screen.getByRole('button', { name: 'Later' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
   })
 
   it('keeps a question that arrived before the list', async () => {
@@ -70,7 +84,7 @@ describe('AskPrompt', () => {
     render(<AskPrompt conn={conn} intent={createIntentStore()} />)
     act(() => conn.emit({ t: 'ask.new', ask: ask(B) }))
     await act(async () => conn.last.resolve({ t: 'ask.list', re: 'r1', asks: [ask(A), ask(B)] }))
-    expect(screen.getAllByRole('heading')).toHaveLength(2)
+    expect(screen.getByText('1 of 2')).toBeInTheDocument()
   })
 
   it('sends Approve or Deny over the session and says what happened', async () => {
@@ -102,15 +116,29 @@ describe('AskPrompt', () => {
     expect(conn.waiting.filter((entry) => entry.message.t === 'ask.answer')).toHaveLength(1)
   })
 
-  it('answers by itself when the tap on a notification chose Approve, after the unlock', async () => {
-    const { conn, intent } = await setup({ asks: [ask(A)], intent: { ask: A, answer: 'allow' } })
-    expect(conn.last.message).toEqual({ t: 'ask.answer', re: 'r2', id: A, allow: true })
+  it('opens the dialog on the request with Approve focused, and sends nothing, when the tap chose Approve', async () => {
+    const { conn, intent } = await setup({
+      asks: [ask(B, { tool: 'Edit' }), ask(A)],
+      intent: { ask: A, answer: 'allow' },
+    })
+    expect(screen.getByRole('dialog')).toHaveAccessibleName(/Bash/)
+    expect(screen.getByRole('button', { name: 'Approve' })).toHaveFocus()
+    expect(conn.waiting).toHaveLength(1)
     expect(intent.get()).toBeUndefined()
   })
 
-  it('answers Deny the same way', async () => {
+  it('opens the dialog with Deny focused, and denies nothing by itself, when the tap chose Deny', async () => {
     const { conn } = await setup({ asks: [ask(A)], intent: { ask: A, answer: 'deny' } })
-    expect(conn.last.message).toMatchObject({ t: 'ask.answer', allow: false })
+    expect(screen.getByRole('button', { name: 'Deny' })).toHaveFocus()
+    expect(conn.waiting).toHaveLength(1)
+  })
+
+  it('brings back a question that was put off when its notification is tapped', async () => {
+    const { user, intent } = await setup({ asks: [ask(A)] })
+    await user.click(screen.getByRole('button', { name: 'Later' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    act(() => intent.set({ ask: A }))
+    expect(screen.getByRole('dialog')).toHaveFocus()
   })
 
   it('only shows the question when the tap was on the notification itself', async () => {
@@ -182,13 +210,13 @@ describe('AskPrompt', () => {
         asks: [ask(A), ask(B)],
         verify: true,
       })
-      const buttons = screen.getAllByRole('button', { name: 'Approve' })
-      await user.click(buttons[0] as HTMLElement)
+      await user.click(screen.getByRole('button', { name: 'Approve' }))
       await begin(conn, 'r2')
       await vi.waitFor(() => expect(conn.asserted).toHaveLength(1))
       await vi.waitFor(() => expect(conn.last.message.t).toBe('ask.approve'))
       await act(async () => conn.last.resolve({ t: 'ok', re: 'r3' }))
-      await user.click(buttons[1] as HTMLElement)
+      act(() => conn.emit({ t: 'ask.gone', id: A }))
+      await user.click(screen.getByRole('button', { name: 'Approve' }))
       await vi.waitFor(() => expect(conn.last.message).toMatchObject({ t: 'ask.begin', id: B }))
     })
 
@@ -226,15 +254,16 @@ describe('AskPrompt', () => {
       expect(await screen.findByRole('status')).toHaveTextContent('no longer waiting')
     })
 
-    it('starts the passkey check, and sends nothing before it, when the tap on a notification chose Approve', async () => {
-      const { conn, intent } = await setup({
+    it('starts the passkey check only when Approve is tapped in the dialog, after a tap on the notification', async () => {
+      const { conn, user } = await setup({
         asks: [ask(A)],
         intent: { ask: A, answer: 'allow' },
         verify: true,
       })
+      expect(conn.waiting).toHaveLength(1)
+      expect(conn.asserted).toEqual([])
+      await user.click(screen.getByRole('button', { name: 'Approve' }))
       expect(conn.last.message).toEqual({ t: 'ask.begin', re: 'r2', id: A })
-      expect(conn.waiting.some((entry) => entry.message.t === 'ask.answer')).toBe(false)
-      expect(intent.get()).toBeUndefined()
     })
   })
 })
