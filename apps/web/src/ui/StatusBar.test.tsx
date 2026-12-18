@@ -12,6 +12,7 @@ const base: Snapshot = {
   unlocking: false,
   problem: undefined,
   system: undefined,
+  features: undefined,
 }
 
 describe('StatusBar', () => {
@@ -39,5 +40,27 @@ describe('StatusBar', () => {
     expect(onLock).toHaveBeenCalledOnce()
     rerender(<StatusBar snapshot={{ ...base, status: 'locked' }} onLock={onLock} />)
     expect(screen.queryByRole('button', { name: 'Lock' })).toBeNull()
+  })
+
+  it('shows the battery and uptime on a line of its own, outside the live region', () => {
+    const laptop = { battery: { percent: 34, charging: true }, uptime: 2 * 86400 }
+    render(<StatusBar snapshot={base} laptop={laptop} onLock={() => {}} />)
+    expect(screen.getByText('34% · charging · up 2 d')).toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent(/^Connected to LAPTOP$/)
+  })
+
+  it('shows only the uptime for a laptop without a battery', () => {
+    render(<StatusBar snapshot={base} laptop={{ battery: null, uptime: 7200 }} onLock={() => {}} />)
+    expect(screen.getByText('up 2 h')).toBeInTheDocument()
+  })
+
+  it('shows nothing extra without a status, or when not connected', () => {
+    const laptop = { battery: null, uptime: 7200 }
+    const { container, rerender } = render(<StatusBar snapshot={base} onLock={() => {}} />)
+    expect(container.querySelector('.laptop-line')).toBeNull()
+    rerender(
+      <StatusBar snapshot={{ ...base, status: 'locked' }} laptop={laptop} onLock={() => {}} />,
+    )
+    expect(container.querySelector('.laptop-line')).toBeNull()
   })
 })
