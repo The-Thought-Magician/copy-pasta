@@ -110,6 +110,32 @@ export async function scenarioA(chrome: Chrome): Promise<void> {
     await terminalLooksRight(page)
     step('the terminal is styled: no helper box, no measuring row, first row on top')
 
+    await page.getByRole('button', { name: 'Commands' }).click()
+    const saved = page.getByRole('dialog', { name: 'Commands' })
+    await saved.getByRole('button', { name: 'Add a command' }).click()
+    await saved.getByLabel('Command').fill('echo saved-$((6*7))')
+    await saved.getByLabel('Press Enter after typing it').check()
+    await saved.getByRole('button', { name: 'Save' }).click()
+    await saved.getByRole('button', { name: 'Add a command' }).click()
+    await saved.getByLabel('Command').fill('echo kept-for-later')
+    await saved.getByRole('button', { name: 'Save' }).click()
+    await shot(phone, 'saved-commands')
+    await saved.getByRole('button', { name: 'Type echo saved-$((6*7))' }).click()
+    await lineAppears(page, 'saved-42')
+    await page.getByRole('button', { name: 'Commands' }).click()
+    await saved.getByRole('button', { name: 'Type echo kept-for-later' }).click()
+    await until('the command typed but not run', 15_000, async () =>
+      (await page.locator('.xterm-rows').innerText()).includes('% echo kept-for-later'),
+    )
+    assert.equal(
+      (await page.locator('.xterm-rows').innerText()).split('kept-for-later').length - 1,
+      1,
+      'a command without Enter is typed only once',
+    )
+    await page.locator('.xterm-helper-textarea').focus()
+    await page.keyboard.press('Control+U')
+    step('saved commands: one runs with Enter, one is only typed')
+
     // A line of 309 characters, longer than the screen is wide, that the shell prints as one line.
     const long = `long-${'0'.repeat(299)}7-fin`
     await typeLine(page, "echo long-$(printf '%0300d' 7)-$(echo fin)")

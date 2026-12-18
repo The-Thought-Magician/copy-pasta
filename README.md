@@ -23,6 +23,13 @@ Everything between them is encrypted end to end, so the server in the middle can
   In Select mode a tap on a line copies the whole line, even when it runs past the screen.
 - **Claude Code:** runs in those terminals like any other program.
 - **Laptop status:** the top bar shows the battery percent, whether it is charging and how long the laptop has been on, such as `34% · charging · up 2 d`. A desktop shows only the uptime.
+- **Share menu:** on Android, share text, a link, a photo or a file to copy-pasta from any app and the app opens a "Send to laptop" sheet.
+  Nothing is sent until you tap one button on that sheet.
+  The share target needs the app on the home screen.
+- **Saved commands:** a Commands button in a terminal keeps a list of commands you type often, on the phone, for each laptop.
+  Tap one to type it into the terminal, with an option to press Enter too.
+- **Several laptops:** one phone can pair with several laptops that use the same copy-pasta address.
+  Pick the laptop from the name at the top, and add another under Settings, Add a laptop.
 - **Open a link:** type or paste a web link on the phone and the laptop opens it in its default browser. Only `http` and `https` links are accepted.
 - **Devices:** a Devices screen under Settings lists every paired phone with its name, whether it is online, unlocked or locked, and when it was last seen.
   One paired phone is the owner, the earliest by default.
@@ -68,6 +75,7 @@ Be careful with `--dangerously-skip-permissions`, above all in the home folder.
 2. Run `copypasta pair` on the laptop and scan the QR code from inside the app.
 3. Check that both show the same 6-digit code, then approve on the laptop.
 4. Unlock on the phone with its passkey. It locks again after 15 minutes without use.
+5. To use a second laptop, run `copypasta pair` on it and choose Settings, Add a laptop on the phone. The laptop must use this same copy-pasta address.
 
 ## Laptop commands
 

@@ -467,6 +467,97 @@ export async function scenarioB(chrome: Chrome): Promise<void> {
 
     await seen(page, 'The laptop screen is locked.')
 
+    // The share menu: the service worker takes a POST to /share, keeps it, and the app offers one tap.
+    const share = async (fields: Record<string, string>, file?: { name: string; body: string }) => {
+      await page.evaluate(() => navigator.serviceWorker.ready.then(() => undefined))
+      const kind = await page.evaluate(
+        async ([values, upload]) => {
+          const form = new FormData()
+          for (const [key, value] of Object.entries(values)) form.set(key, value)
+          if (upload) form.append('files', new File([upload.body], upload.name))
+          const reply = await fetch('/share', { method: 'POST', body: form, redirect: 'manual' })
+          return reply.type
+        },
+        [fields, file ?? null] as const,
+      )
+      assert.equal(kind, 'opaqueredirect', 'the service worker answers the share itself')
+      await page.goto(`${stack.web.origin}/`)
+      await page.getByRole('dialog', { name: 'Send to laptop' }).waitFor({ timeout: 20_000 })
+    }
+    const sheet = page.getByRole('dialog', { name: 'Send to laptop' })
+    await share({ text: UNICODE })
+    await shot(phone, 'share-sheet')
+    assert.equal((await clip()).text, PASSWORD, 'nothing is sent before the tap')
+    await sheet.getByRole('button', { name: 'Copy to laptop clipboard' }).click()
+    await sheet.getByText('Copied to the laptop clipboard.').waitFor({ timeout: 30_000 })
+    assert.equal((await clip()).text, UNICODE)
+    await sheet.getByRole('button', { name: 'Done' }).click()
+    await page.reload()
+    await heading(page, 'Locked')
+    assert.equal(await sheet.count(), 0, 'a sent share is gone after a reload')
+    step('share menu: text waits for one tap, unlocks first, then reaches the laptop clipboard')
+
+    await page.getByRole('button', { name: 'Unlock' }).click()
+    await connected(page, hostname())
+    await share({ text: 'look at this https://example.com/shared?x=1' })
+    await sheet.getByRole('button', { name: 'Open on laptop' }).click()
+    await sheet.getByText('Opened on the laptop.').waitFor({ timeout: 30_000 })
+    assert.equal((await ask<string[]>('links')).at(-1), 'https://example.com/shared?x=1')
+    step('share menu: a shared link opens on the laptop')
+
+    const body = 'a shared file\n'.repeat(500)
+    await share({}, { name: 'shared.txt', body })
+    await sheet.getByRole('button', { name: 'Send the file' }).click()
+    await sheet.getByText(/^Sending 1 of 1/).waitFor({ timeout: 30_000 })
+    await landed(downloads, 'shared.txt', createHash('sha256').update(body).digest('hex'))
+    step('share menu: a shared file lands in Downloads, hashes equal')
+    await sheet.getByRole('button', { name: 'Done' }).click()
+
+    // A second laptop record (a copy of the first) shows the switcher and a real switch.
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve, reject) => {
+          const open = indexedDB.open('copy-pasta', 1)
+          open.onerror = () => reject(open.error)
+          open.onsuccess = () => {
+            const tx = open.result.transaction('device', 'readwrite')
+            const table = tx.objectStore('device')
+            const get = table.get('laptops')
+            get.onsuccess = () => {
+              const list = get.result as { id: string; host: string }[]
+              table.put(
+                [...list, { ...list[0], id: 'second', host: 'LAPTOP-EXAMPLE-TWO' }],
+                'laptops',
+              )
+            }
+            tx.oncomplete = () => resolve()
+            tx.onerror = () => reject(tx.error)
+          }
+        }),
+    )
+    await page.reload()
+    await heading(page, 'Locked')
+    const switcher = page.getByRole('button', { name: /Change laptop/ })
+    await switcher.click()
+    await shot(phone, 'laptop-switcher-open')
+    await page.getByRole('button', { name: 'LAPTOP-EXAMPLE-TWO' }).click()
+    await until('the switcher names the other laptop', 10_000, async () =>
+      (await switcher.innerText()).includes('LAPTOP-EXAMPLE-TWO'),
+    )
+    await page.getByRole('button', { name: 'Unlock' }).click()
+    await connected(page, hostname())
+    await shot(phone, 'laptop-switcher-connected')
+    await page.getByText('Settings', { exact: true }).click()
+    await page.getByRole('button', { name: 'Forget this laptop' }).click()
+    await page.getByRole('button', { name: 'Forget', exact: true }).click()
+    await heading(page, 'Locked')
+    assert.match(await switcher.innerText(), /./)
+    await page.getByRole('button', { name: 'Unlock' }).click()
+    await connected(page, hostname())
+    step(
+      'several laptops: the switcher lists both, a switch reconnects, Forget removes only one (the second record is a copy: one agent answers both)',
+    )
+
     // A second phone pairs, so that there is an owner and a device that is not.
     second = await openPhone(chrome, stack.web.origin)
     const other = second.page

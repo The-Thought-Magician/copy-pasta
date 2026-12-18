@@ -221,11 +221,27 @@ To start it now, in PowerShell: `Start-ScheduledTask -TaskName 'copy-pasta keep 
 4. Check that the phone and the laptop show the same 6-digit code, then answer `y` on the laptop.
 5. Unlock on the phone with its passkey.
 
+### Another laptop
+
+One phone can pair with more than one laptop.
+Run `copypasta pair` on the other laptop, then on the phone open Settings and choose Add a laptop.
+The other laptop must use this same copy-pasta address and Redis: a laptop on a different deployment cannot be added.
+Switch between laptops with the name at the top of the app.
+Saved commands and the passkey are kept for each laptop.
+
+### Share menu
+
+On Android, the phone's share menu lists copy-pasta only when the app is on the home screen.
+After an update, open the app once so the new service worker takes over; if the menu still does not list it, remove the app from the home screen and add it again, because Android reads the manifest when the app is installed.
+A share that arrives before the new service worker is in control is not received.
+Shared items are kept on the phone for at most 10 minutes and deleted when sent or cancelled.
+
 ## 11. Check that it works
 
 - `copypasta status` lists the phone and its unlock state.
 - On the phone, the Clipboard tab sends text, and `copypasta send-text` on the laptop sends text back.
 - Open a terminal tab on the phone and run `echo hi`.
+- In a terminal, the Commands button saves a command and types it for you.
 - Under Settings on the phone, Devices and activity lists the phones and what they did.
   The same log is `copypasta activity`, with times in UTC, and `copypasta activity --device <id>` shows one phone.
 - `copypasta devices` marks the owner, the phone paired first.
