@@ -570,3 +570,54 @@ textarea:not(.xterm-helper-textarea) {
 .devices-screen .field select {
   width: 100%;
 }
+
+/* The Screen tab. Every class starts with desk- so that nothing else picks them up. */
+.desk-view {
+  position: relative;
+  overflow: auto;
+  max-height: 75dvh;
+  min-height: 7rem;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.desk-img {
+  display: block;
+  max-width: none;
+  height: auto;
+  -webkit-user-drag: none;
+}
+
+.desk-empty {
+  padding: 12px;
+}
+
+.desk-time {
+  min-width: 0;
+}
+
+/* Always there, so a message that comes and goes does not move what is below it. */
+.desk-note {
+  min-height: 1.45em;
+}
+
+.desk-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(5.5rem, 1fr));
+  gap: 6px;
+}
+
+.btn.desk-key {
+  min-width: 0;
+  padding-inline: 4px;
+}
+
+.desk-set {
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+}

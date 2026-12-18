@@ -14,7 +14,7 @@ async function problems(page: Page): Promise<string[]> {
     const found: string[] = []
     const wide = innerWidth
     if (document.documentElement.scrollWidth > wide) found.push('the page scrolls sideways')
-    const skip = '.xterm, .visually-hidden, [hidden]'
+    const skip = '.xterm, .visually-hidden, [hidden], .desk-view'
     for (const element of document.body.querySelectorAll('*')) {
       const box = element.getBoundingClientRect()
       if (box.width === 0 || element.closest(skip)) continue
@@ -37,7 +37,7 @@ async function layout(phone: Phone, name: string): Promise<void> {
     [390, undefined],
     [320, undefined],
   ]
-  if (name.startsWith('clipboard')) checks.push([320, '24px'])
+  if (name.startsWith('clipboard') || name.startsWith('screen')) checks.push([320, '24px'])
   for (const [width, size] of checks) {
     await page.setViewportSize({ width, height: 844 })
     if (size)
@@ -60,15 +60,19 @@ export async function shot(phone: Phone, name: string, scrollTo?: string): Promi
       .evaluate((element) => element.scrollIntoView({ block: 'start' }))
     await sleep(150)
   }
-  // The screens of the devices feature are also kept at the narrowest width.
-  const narrow = name.startsWith('devices') || name === 'terminals-two'
-  for (const width of narrow ? [390, 320] : [390]) {
+  // The screen tab is also kept at the narrowest width, where the keys and buttons wrap the most.
+  // The screens of the devices feature are kept at the narrowest width too.
+  const widths =
+    name.startsWith('screen') || name.startsWith('devices') || name === 'terminals-two'
+      ? [390, 320]
+      : [390]
+  for (const width of widths) {
     await phone.page.setViewportSize({ width, height: 844 })
     await sleep(150)
     for (const scheme of ['light', 'dark'] as const) {
       await phone.page.emulateMedia({ colorScheme: scheme })
-      const suffix = width === 390 ? '' : `-${width}`
-      await phone.page.screenshot({ path: join(SHOTS, `${name}${suffix}-${scheme}.png`) })
+      const file = width === 390 ? `${name}-${scheme}.png` : `${name}-${width}-${scheme}.png`
+      await phone.page.screenshot({ path: join(SHOTS, file) })
     }
   }
   await phone.page.setViewportSize({ width: 390, height: 844 })

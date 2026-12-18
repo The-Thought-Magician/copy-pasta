@@ -8,6 +8,7 @@ import { DevicesScreen } from './DevicesScreen.tsx'
 import { FilesTab } from './FilesTab.tsx'
 import { useLaptopStatus } from './laptopStatus.ts'
 import { PowerTab } from './PowerTab.tsx'
+import { ScreenTab } from './ScreenTab.tsx'
 import { SettingsPanel } from './SettingsPanel.tsx'
 import { StatePanel } from './StatePanel.tsx'
 import { StatusBar } from './StatusBar.tsx'
@@ -28,6 +29,7 @@ const TABS = [
   ['clipboard', 'Clipboard'],
   ['files', 'Files'],
   ['terminal', 'Terminal'],
+  ['screen', 'Screen'],
   ['power', 'Power'],
 ] as const
 
@@ -60,7 +62,13 @@ export function Session({ services }: { services: SessionServices }) {
     if (!connected) setDevicesOpen(false)
   }, [connected])
 
-  const shown = (name: TabName) => connected && tab === name
+  // The Screen tab exists only when the laptop listed "screen"; an older laptop never sees a request for it.
+  const listed = (name: string) => snapshot.features?.includes(name) === true
+  const hasScreen = listed('screen')
+  const tabs = TABS.filter(([name]) => name !== 'screen' || hasScreen)
+  const current =
+    tab === 'screen' && snapshot.features !== undefined && !hasScreen ? 'clipboard' : tab
+  const shown = (name: TabName) => connected && current === name
 
   return (
     <div className="app" style={{ height: `${height}px` }}>
@@ -72,13 +80,13 @@ export function Session({ services }: { services: SessionServices }) {
       />
       {connected && (
         <div role="tablist" aria-label="Sections" className="tabs">
-          {TABS.map(([name, label]) => (
+          {tabs.map(([name, label]) => (
             <button
               key={name}
               type="button"
               role="tab"
               id={`tab-${name}`}
-              aria-selected={tab === name}
+              aria-selected={current === name}
               aria-controls={`panel-${name}`}
               className="tab-button"
               onClick={() => setTab(name)}
@@ -88,7 +96,7 @@ export function Session({ services }: { services: SessionServices }) {
           ))}
         </div>
       )}
-      {TABS.map(([name, label]) => (
+      {tabs.map(([name, label]) => (
         <div
           key={name}
           role="tabpanel"
@@ -114,6 +122,15 @@ export function Session({ services }: { services: SessionServices }) {
               viewport={viewport}
               clipboard={services.clipboard}
               visible={shown('terminal')}
+            />
+          )}
+          {name === 'screen' && (
+            <ScreenTab
+              conn={conn}
+              visible={shown('screen')}
+              schedule={services.schedule}
+              canInput={listed('input')}
+              canOpen={listed('open.path')}
             />
           )}
           {name === 'power' && <PowerTab conn={conn} />}

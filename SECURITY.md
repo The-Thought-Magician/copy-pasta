@@ -12,3 +12,7 @@ This is a guard inside the app, not a security boundary: a phone with a terminal
 
 Activity log: the laptop keeps the newest 1000 actions in `~/.config/copy-pasta/activity.jsonl`, readable by its owner only.
 It holds the time, the phone and what it did, never typed text, clipboard text, file contents, file names, links beyond the host, or screen data.
+An unlocked paired phone can run terminals, read and write the clipboard, send and receive files, power the laptop off, and, on Windows, see the whole screen and use the mouse and keyboard like the person at the laptop.
+Before the unlock it can do none of this, and the laptop sends no screen picture or other laptop content to a locked phone.
+Windows does not let injected input reach the lock screen, User Account Control prompts or Ctrl+Alt+Del, and the program does not try to get around that.
+If a paired phone is lost, run `copypasta revoke <id>`.

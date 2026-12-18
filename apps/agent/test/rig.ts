@@ -23,6 +23,7 @@ import {
 import { type Activity, openActivity } from '../src/activity.ts'
 import { type Agent, createAgent } from '../src/agent.ts'
 import type { History, HistoryText } from '../src/clipboard.ts'
+import { DesktopError } from '../src/desktop.ts'
 import { createInbox, type Inbox } from '../src/inbox.ts'
 import { makeLogger } from '../src/log.ts'
 import { openSource } from '../src/outbox.ts'
@@ -105,6 +106,49 @@ export class FakeLaptop {
     open: async (href: string) => {
       if (this.linkFailure) throw this.linkFailure
       this.opened.push(href)
+    },
+  }
+
+  // Records what the phone asked for. The picture is a fake with the JPEG signature.
+  shots = 0
+  shotFailure: Error | undefined
+  shotBytes = 10
+  shotValue = {
+    width: 1600,
+    height: 900,
+    left: -1920,
+    top: 0,
+    desktopWidth: 3840,
+    desktopHeight: 1080,
+  }
+  actions: unknown[] = []
+  actionGeometry: unknown[] = []
+  actionFailure: Error | undefined
+  desktop = {
+    capture: async () => {
+      this.shots += 1
+      if (this.shotFailure) throw this.shotFailure
+      const jpeg = Buffer.alloc(this.shotBytes, 7)
+      jpeg.set([0xff, 0xd8, 0xff], 0)
+      return { jpeg, ...this.shotValue }
+    },
+    act: async (action: { t: string }, geometry: unknown) => {
+      const pointer = ['input.mouse', 'input.drag', 'input.scroll'].includes(action.t)
+      if (pointer && !geometry) throw new DesktopError('no_screen')
+      if (this.actionFailure) throw this.actionFailure
+      this.actions.push(action)
+      this.actionGeometry.push(geometry)
+    },
+  }
+  places: string[] = []
+  paths = {
+    open: async (path: string) => {
+      if (this.actionFailure) throw this.actionFailure
+      this.places.push(path)
+    },
+    place: async (place: string) => {
+      if (this.actionFailure) throw this.actionFailure
+      this.places.push(`place:${place}`)
     },
   }
 

@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
   decodeFrame,
+  type PhoneMessage,
   parseOffer,
   randomBytes,
   randomId,
@@ -515,5 +516,58 @@ describe('without a log', () => {
       'term.owner',
       'activity',
     ])
+  })
+})
+
+describe('activity log of the screen, input and path features', () => {
+  async function desk() {
+    const rig = await makeRig({ activity: true, features: ['screen', 'input', 'open.path'] })
+    const phone = await rig.addDevice()
+    await phone.ready()
+    await phone.next()
+    return { rig, phone }
+  }
+  const lines = (rig: Rig) =>
+    rig.activity
+      ?.list()
+      .reverse()
+      .slice(2)
+      .map((e) => `${e.action} ${e.detail}`.trim())
+
+  it('records the kind of each action and never what it showed, typed or opened', async () => {
+    const { rig, phone } = await desk()
+    await phone.sendMessage({ t: 'screen.get', re: 's' })
+    await phone.nextOfKind('screen.image')
+    const messages: PhoneMessage[] = [
+      { t: 'input.mouse', re: 'a', action: 'right', x: 1, y: 1 },
+      { t: 'input.drag', re: 'b', x: 1, y: 1, toX: 2, toY: 2 },
+      { t: 'input.scroll', re: 'c', x: 1, y: 1, steps: 2 },
+      { t: 'input.text', re: 'd', text: 'hunter2 🎉' },
+      { t: 'input.keys', re: 'e', key: 'c', mods: ['ctrl'] },
+      { t: 'open.path', re: 'f', path: 'C:\\Users\\me\\Private notes' },
+      { t: 'open.place', re: 'g', place: 'downloads' },
+    ]
+    for (const message of messages) {
+      await phone.sendMessage(message)
+      await phone.nextOfKind('ok')
+    }
+    expect(lines(rig)).toEqual([
+      'screen.viewed',
+      'click.sent right',
+      'click.sent drag',
+      'click.sent scroll',
+      'text.typed 9 characters',
+      'keys.sent',
+      'path.opened',
+      'path.opened downloads',
+    ])
+    expect(JSON.stringify(rig.activity?.list())).not.toMatch(/hunter2|Private|ctrl/)
+  })
+
+  it('records nothing for an action that failed', async () => {
+    const { rig, phone } = await desk()
+    await phone.sendMessage({ t: 'input.mouse', re: 'm', action: 'click', x: 1, y: 1 })
+    await phone.nextOfKind('error')
+    expect(lines(rig)).toEqual([])
   })
 })

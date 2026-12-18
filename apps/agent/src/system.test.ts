@@ -149,8 +149,18 @@ describe('buildSystem', () => {
     expect(system.info.shells).toEqual([])
   })
 
-  it.each(['wsl', 'linux', 'darwin'] as const)('offers status and link on %s', (os) => {
-    expect(build(os).system.laptop.features).toEqual(['status', 'link'])
+  it.each(['linux', 'darwin'] as const)('offers only status and link on %s', (os) => {
+    const { laptop } = build(os).system
+    expect(laptop.features).toEqual(['status', 'link'])
+    expect(laptop.desktop).toBeUndefined()
+    expect(laptop.paths).toBeUndefined()
+  })
+
+  it('also offers the screen, input and open.path on WSL, with the modules behind them', () => {
+    const { laptop } = build('wsl').system
+    expect(laptop.features).toEqual(['status', 'link', 'screen', 'input', 'open.path'])
+    expect(laptop.desktop).toBeDefined()
+    expect(laptop.paths).toBeDefined()
   })
 
   it('reads the status and opens links through Windows on WSL', async () => {

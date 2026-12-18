@@ -78,11 +78,13 @@ export const ACTIONS = {
   power: 'power',
   dropped: 'dropped',
   removed: 'removed',
-  // Reserved for features that are not built yet.
+  // The screen, input and open-path features.
   screenViewed: 'screen.viewed',
   clickSent: 'click.sent',
   keysSent: 'keys.sent',
+  textTyped: 'text.typed',
   pathOpened: 'path.opened',
+  // Reserved for features that are not built yet.
   notification: 'notification',
   approval: 'approval',
 } as const
@@ -107,6 +109,7 @@ const LABELS: Record<string, string> = {
   'screen.viewed': 'viewed the screen',
   'click.sent': 'sent a click',
   'keys.sent': 'sent keys',
+  'text.typed': 'typed text',
   'path.opened': 'opened a path',
   notification: 'notification',
   approval: 'approval',

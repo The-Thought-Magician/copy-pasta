@@ -5,6 +5,7 @@ import { hostname } from 'node:os'
 import { join } from 'node:path'
 import type { Page } from 'playwright-core'
 import { noBrowserErrors } from './lib/checks.ts'
+import { FAKE_HEIGHT, FAKE_WIDTH } from './lib/fake-screen.ts'
 import { startBAgent } from './lib/link.ts'
 import { type Chrome, openPhone, type Phone } from './lib/phone.ts'
 import { stop } from './lib/procs.ts'
@@ -42,6 +43,8 @@ export async function scenarioB(chrome: Chrome): Promise<void> {
   const work = join(stack.home, 'work')
   mkdirSync(downloads)
   mkdirSync(work)
+  for (const name of ['Documents', 'Desktop', 'home']) mkdirSync(join(stack.home, name))
+  writeFileSync(join(stack.home, 'Documents', 'my notes.txt'), 'x')
   const agent = await startBAgent(stack, downloads)
   const ask = agent.ask
   let phone: Phone | undefined
@@ -189,6 +192,155 @@ export async function scenarioB(chrome: Chrome): Promise<void> {
     await page.getByRole('button', { name: 'Show history' }).waitFor()
     assert.equal(await historyCalls(), before, 'unlocking read the history by itself')
     step('a locked phone shows no history and the laptop reads none; unlocking brings none back')
+
+    await page.getByRole('tab', { name: 'Screen' }).click()
+    type Desk = {
+      shots: number
+      plays: number[][]
+      state: string
+      explorer: string[]
+      files: string[]
+    }
+    const desk = () => ask<Desk>('desk')
+    const img = page.getByRole('img', { name: 'The laptop screen' })
+    await img.waitFor({ timeout: 20_000 })
+    assert.equal((await desk()).shots, 1)
+    assert.deepEqual(
+      await img.evaluate((e: HTMLImageElement) => [e.naturalWidth, e.naturalHeight]),
+      [FAKE_WIDTH, FAKE_HEIGHT],
+      'the picture did not arrive whole',
+    )
+    await page.getByText(/^Taken \d/).waitFor({ timeout: 10_000 })
+    await shot(phone, 'screen-tab')
+    step('screen tab: the fake picture arrives in parts and shows')
+
+    // A tap at a known place in the picture is mapped to the whole virtual desktop, 0 to 65535.
+    const across = (n: number, of: number) => Math.min(65535, Math.round(((n + 0.5) * 65536) / of))
+    const frame = (await img.boundingBox()) ?? { x: 0, y: 0, width: 1, height: 1 }
+    const at = { x: Math.floor(frame.width / 4), y: Math.floor(frame.height / 2) }
+    await img.click({ position: at })
+    await until(
+      'the click reached the desktop',
+      10_000,
+      async () => (await desk()).plays.length === 1,
+    )
+    const px = Math.floor((at.x / frame.width) * FAKE_WIDTH)
+    const py = Math.floor((at.y / frame.height) * FAKE_HEIGHT)
+    assert.deepEqual((await desk()).plays[0], [
+      0,
+      across(px, FAKE_WIDTH),
+      across(py, FAKE_HEIGHT),
+      1,
+      2,
+      0,
+      1,
+      4,
+      0,
+    ])
+    await until(
+      'the screen refreshed after the click',
+      10_000,
+      async () => (await desk()).shots === 2,
+    )
+    step('a tap sends a left click at the mapped point, then the screen refreshes')
+
+    const text = 'a+b ^c %d ~e {f} é 🎉'
+    await page.getByLabel('Text to type').fill(text)
+    await page.getByRole('button', { name: 'Type', exact: true }).click()
+    await until(
+      'the text reached the desktop',
+      10_000,
+      async () => (await desk()).plays.length === 2,
+    )
+    assert.deepEqual(
+      (await desk()).plays[1],
+      [...text].flatMap((c) =>
+        [...c].length === 1 && c.length === 1
+          ? [4, c.charCodeAt(0), 0]
+          : [4, c.charCodeAt(0), 0, 4, c.charCodeAt(1), 0],
+      ),
+    )
+    await until(
+      'the text field to clear',
+      10_000,
+      async () => (await page.getByLabel('Text to type').inputValue()) === '',
+    )
+    step('typed text is sent as Unicode units, with + ^ % ~ { } left alone')
+
+    await page.getByRole('button', { name: 'Ctrl', exact: true }).click()
+    await page.getByRole('button', { name: 'Shift', exact: true }).click()
+    await page.getByRole('button', { name: 'Esc', exact: true }).click()
+    await until(
+      'the keys reached the desktop',
+      10_000,
+      async () => (await desk()).plays.length === 3,
+    )
+    assert.deepEqual(
+      (await desk()).plays[2],
+      [3, 0xa2, 0, 3, 0xa0, 0, 3, 0x1b, 0, 3, 0x1b, 2, 3, 0xa0, 2, 3, 0xa2, 2],
+    )
+    await page.getByRole('button', { name: 'Win', exact: true }).click()
+    await page.getByLabel('Then this key').selectOption('e')
+    await page.getByRole('button', { name: 'Press Win+E' }).click()
+    await until('Win+E reached the desktop', 10_000, async () => (await desk()).plays.length === 4)
+    assert.deepEqual((await desk()).plays[3], [3, 0x5b, 1, 3, 0x45, 0, 3, 0x45, 2, 3, 0x5b, 3])
+    step('Ctrl+Shift+Esc and Win+E go out with the modifiers held around the key')
+
+    await page.getByRole('button', { name: 'Documents', exact: true }).click()
+    await until(
+      'Explorer opened Documents',
+      10_000,
+      async () => (await desk()).explorer.length === 1,
+    )
+    assert.equal(
+      (await desk()).explorer[0],
+      `C:\\wsl${join(stack.home, 'Documents').replaceAll('/', '\\')}`,
+    )
+    const wanted = join(stack.home, 'Documents', 'my notes.txt')
+    await page.getByLabel('Path to open').fill(wanted)
+    await page.getByRole('button', { name: 'Open path' }).click()
+    await until('the file was opened', 10_000, async () => (await desk()).files.length === 1)
+    assert.equal((await desk()).files[0], `C:\\wsl${wanted.replaceAll('/', '\\')}`)
+    await until(
+      'the path field to clear',
+      10_000,
+      async () => (await page.getByLabel('Path to open').inputValue()) === '',
+    )
+    await page.getByLabel('Path to open').fill(join(stack.home, 'missing'))
+    await page.getByRole('button', { name: 'Open path' }).click()
+    await page
+      .getByRole('alert')
+      .filter({ hasText: 'nothing at that path' })
+      .waitFor({ timeout: 10_000 })
+    assert.equal((await desk()).files.length, 1)
+    assert.deepEqual(await ask<string[]>('links'), [target], 'a path was opened as a link')
+    step('Open: a known folder in Explorer, a file by its default app, a missing path refused')
+
+    await ask('desk.state', { reply: 'locked' })
+    await page.getByRole('button', { name: 'Refresh' }).click()
+    await page.getByRole('alert').filter({ hasText: 'locked' }).waitFor({ timeout: 10_000 })
+    await page.getByRole('button', { name: 'Enter', exact: true }).click()
+    await page.getByRole('alert').filter({ hasText: 'locked' }).waitFor({ timeout: 10_000 })
+    await shot(phone, 'screen-locked')
+    await ask('desk.state', { reply: 'ok' })
+    await page.getByRole('button', { name: 'Refresh' }).click()
+    await page.getByRole('alert').waitFor({ state: 'detached', timeout: 10_000 })
+    step('a locked laptop is said in plain words, for the screen and for input')
+
+    await page.getByRole('button', { name: 'Zoom 2x' }).click()
+    await shot(phone, 'screen-zoom')
+    await page.getByRole('button', { name: 'Zoom 2x' }).click()
+
+    await page.getByRole('button', { name: 'Lock', exact: true }).click()
+    await heading(page, 'Locked')
+    assert.equal(await img.count(), 0, 'the picture stayed in the page after the lock')
+    const shots = (await desk()).shots
+    await page.getByRole('button', { name: 'Unlock' }).click()
+    await connected(page, hostname())
+    // The Screen tab is still the open tab, so it reads the screen again, once, after the unlock.
+    await img.waitFor({ timeout: 20_000 })
+    assert.equal((await desk()).shots, shots + 1)
+    step('lock drops the picture from the page; unlocking reads it again once')
 
     await page.getByRole('tab', { name: 'Files' }).click()
     const input = page.locator('input[type=file]')
@@ -355,15 +507,15 @@ export async function scenarioB(chrome: Chrome): Promise<void> {
 
     const entries = page.locator('.activity-item')
     await until('activity entries', 10_000, async () => (await entries.count()) >= 4)
-    const text = await page.locator('.activity-list').innerText()
-    assert.match(text, /connected/)
-    assert.match(text, /unlocked/)
-    assert.match(text, /read the clipboard/)
-    assert.match(text, /received a file \(/)
-    assert.match(text, /opened a link \(example\.com\)/)
-    assert.match(text, /power action \(shutdown\)/)
-    assert.doesNotMatch(text, /up-5mb|resume-up|Grüße|p@ss|a\?b=1/)
-    assert.doesNotMatch(text, /status/i)
+    const logText = await page.locator('.activity-list').innerText()
+    assert.match(logText, /connected/)
+    assert.match(logText, /unlocked/)
+    assert.match(logText, /read the clipboard/)
+    assert.match(logText, /received a file \(/)
+    assert.match(logText, /opened a link \(example\.com\)/)
+    assert.match(logText, /power action \(shutdown\)/)
+    assert.doesNotMatch(logText, /up-5mb|resume-up|Grüße|p@ss|a\?b=1/)
+    assert.doesNotMatch(logText, /status/i)
     await shot(phone, 'devices-activity', '.activity-list')
     const all = await entries.count()
     const filter = page.getByLabel('Show activity of')

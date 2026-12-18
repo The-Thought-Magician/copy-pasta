@@ -1,6 +1,6 @@
 # copy-pasta
 
-Use your laptop from your phone: send text, passwords and files either way, open its terminals, run Claude Code in them, and shut down, restart, sleep, hibernate or lock it.
+Use your laptop from your phone: send text, passwords and files either way, open its terminals, run Claude Code in them, see and control its screen, and shut down, restart, sleep, hibernate or lock it.
 
 Windows 11 with WSL2 is the supported laptop.
 Linux and macOS are experimental: they are tested with fakes only, never on a real desktop.
@@ -31,6 +31,11 @@ Everything between them is encrypted end to end, so the server in the middle can
   Older terminals say `unknown`.
 - **Activity:** the laptop keeps a log of what each phone did, with the time and the phone's name, never the contents.
   Any unlocked phone can read the newest 200 entries on the Devices screen, filtered by phone.
+- **Screen (Windows):** see the whole desktop, all monitors, as a picture that you refresh, and use it like the person at the laptop. Tap to click, tap twice to double click, right click, drag, scroll, type text, and press keys and combinations such as Ctrl+C, Alt+Tab or Win+E.
+  Windows does not allow input on the lock screen, on User Account Control prompts or on Ctrl+Alt+Del, and the phone says so.
+  An unlocked paired phone can now see the screen and control the mouse and keyboard, so lock the phone and revoke a lost one.
+  Linux and macOS do not list this, so the phone hides the tab there.
+- **Open a folder or file (Windows):** type a path, or tap Documents, Downloads, Desktop or the WSL home folder, and the laptop opens it in File Explorer or its default app.
 - **Power:** shut down, restart, sleep, hibernate and lock, each confirmed first. It cannot turn the laptop on.
   The phone shows only what the laptop can do: macOS has no hibernate.
   Only lock has been tried on a real laptop so far.
@@ -77,6 +82,7 @@ Be careful with `--dangerously-skip-permissions`, above all in the home folder.
 
 If a paired phone is lost, run `copypasta revoke <id>`: an unlocked phone has full control of the laptop.
 The owner rule only guards the app: a phone with a terminal can run `copypasta revoke` on the laptop too, so it is not a security boundary against a phone that has a shell.
+If a paired phone is lost, run `copypasta revoke <id>`: an unlocked phone has full control of the laptop, including its screen, mouse and keyboard.
 
 ## Set up
 

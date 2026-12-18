@@ -25,6 +25,7 @@ import {
 } from '@copy-pasta/protocol'
 import type { Activity } from './activity.ts'
 import type { Clipboard, HistoryText } from './clipboard.ts'
+import { createDesktopControl } from './desktopctl.ts'
 import { createDeviceControl, deviceFeatures, type Roster } from './devicectl.ts'
 import { fitsMessage } from './fits.ts'
 import type { Inbox } from './inbox.ts'
@@ -55,6 +56,8 @@ const GUARDED = new Set([
   'clip.text',
   'term.text',
   'status.info',
+  'screen.part',
+  'screen.image',
   'dev.list',
   'term.owners',
   'activity.list',
@@ -69,6 +72,7 @@ const PASSIVE = new Set([
   'sys.get',
   'features.get',
   'status.get',
+  'screen.get',
   'dev.get',
   'term.who',
   'activity.get',
@@ -264,6 +268,14 @@ export function createSession(ctx: SessionCtx, conn: Uint8Array, target: Target)
       TERM_TEXT_FEATURE,
       ...deviceFeatures(ctx),
     ]
+    const desktopControl = createDesktopControl({
+      laptop: () => ctx.laptop,
+      allowed: () => !closed && ctx.windows.isOpen(current.id),
+      post,
+      log,
+      who,
+      audit: (action, detail) => void audit(action, detail),
+    })
 
     function unsupported(re: string): Promise<void> {
       return post({ t: 'error', code: 'unsupported', message: 'this laptop cannot do that', re })
@@ -436,6 +448,15 @@ export function createSession(ctx: SessionCtx, conn: Uint8Array, target: Target)
           void audit(ACTIONS.linkOpened, host)
           return post({ t: 'ok', re: message.re })
         }
+        case 'screen.get':
+        case 'input.mouse':
+        case 'input.drag':
+        case 'input.scroll':
+        case 'input.text':
+        case 'input.keys':
+        case 'open.path':
+        case 'open.place':
+          return desktopControl.handle(message)
         case 'power': {
           if (!ctx.system.power.includes(message.action)) {
             return post({
@@ -506,6 +527,7 @@ export function createSession(ctx: SessionCtx, conn: Uint8Array, target: Target)
       end: (reason) => end(reason),
       announce,
       windowEnded() {
+        desktopControl.forget()
         void audit(ACTIONS.locked)
         control.detachAll()
         holdTransfers()
@@ -529,6 +551,7 @@ export function createSession(ctx: SessionCtx, conn: Uint8Array, target: Target)
         await dispatch(decodeMessage(plain, 'phone'))
       },
       cleanup() {
+        desktopControl.forget()
         control.detachAll()
         holdTransfers()
       },
