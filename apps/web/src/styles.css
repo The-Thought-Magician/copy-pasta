@@ -1309,14 +1309,13 @@ textarea:not(.xterm-helper-textarea) {
 
 /* Top bar status and empty states */
 button.topbar-state {
-  /* Wide enough for "Reconnecting…" and "Not recognised", so a new word does not move the name. */
-  min-width: 7.75rem;
-  min-height: 44px;
-  padding: 0;
-  border: 0;
-  background: none;
+  /* The word takes only its own width, so the laptop name gets the rest of the line.
+     Lock is shown only while connected, so the longer words never share the line with it. */
+  appearance: none;
+  gap: 5px;
+  padding-inline: 4px;
   font: inherit;
-  font-size: 0.8rem;
+  font-size: var(--fs-footnote);
   font-weight: 600;
   text-align: left;
 }
@@ -1677,4 +1676,26 @@ textarea.desk-field {
 
 .menu-item:not(:disabled):active {
   background: var(--pressed);
+}
+
+/* The last item scrolls fully clear of the tab bar on every tab. */
+.panel-area:not(:has(> .desk-tab))::after {
+  content: "";
+  flex: none;
+  height: var(--s6);
+}
+
+/* A 390 px line holds LAPTOP-IJ0A1RKV, the word and Lock; a 320 px line shortens only the name. */
+.topbar {
+  gap: var(--s1);
+  padding-inline: calc(env(safe-area-inset-left) + 12px) calc(env(safe-area-inset-right) + 12px);
+}
+
+.topbar .laptop-switch-button {
+  gap: 6px;
+  font-size: 0.95rem;
+}
+
+.topbar .topbar-lock {
+  padding-inline: 10px;
 }
