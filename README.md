@@ -35,7 +35,9 @@ Everything between them is encrypted end to end, so the server in the middle can
   Without the optional Windows helper, Windows does not allow input on the lock screen, on User Account Control prompts or on Ctrl+Alt+Del, and the phone says so.
   With the helper installed (see below), the screen and input also reach the lock screen, UAC prompts and administrator windows.
   An unlocked paired phone can now see the screen and control the mouse and keyboard, so lock the phone and revoke a lost one.
-  Linux and macOS do not list this, so the phone hides the tab there.
+  Linux and macOS list it only when the tools it needs are installed, and mark it experimental, never run on a real desktop: X11 with `xdotool` and ImageMagick, Wayland on wlroots compositors with `grim` and `ydotool`, and macOS with its own tools after you allow Screen Recording and Accessibility once.
+  GNOME and KDE on Wayland block both for a plain program, so the phone hides the tab there, and `copypasta status` says why.
+  See `docs/setup.md`.
 - **Windows helper (optional, Windows only):** a small service that runs as SYSTEM, installed once with one UAC prompt by `copypasta helper install`.
   It lets an unlocked phone see and click UAC prompts, the lock screen and administrator windows, and adds an Unlock laptop button that types a PIN that you stored with `copypasta helper set-pin`.
   It also keeps the laptop awake on mains power.

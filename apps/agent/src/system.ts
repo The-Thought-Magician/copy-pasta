@@ -10,6 +10,7 @@ import type { Run } from './run.ts'
 import { createUnixStatus, createWindowsStatus, type Status } from './status.ts'
 import { defaultCommands, type Shell, type ShellCommand } from './terminals.ts'
 import { createUnixClipboard } from './unixclip.ts'
+import { createUnixDesktop } from './unixdesktop.ts'
 import { createUnixDownloads } from './unixdownloads.ts'
 import { createUnixPower } from './unixpower.ts'
 
@@ -17,7 +18,7 @@ export type Os = SystemInfo['os']
 type Commands = Partial<Record<Shell, ShellCommand>>
 
 const FEATURES = ['status', 'link']
-// Only Windows can show and drive its desktop and open a path in Explorer.
+// Windows lists the desktop features always. Linux and macOS list them only when their tools are there.
 const WINDOWS_FEATURES = [...FEATURES, 'screen', 'input', 'open.path']
 
 export const WSL_SYSTEM: SystemInfo = {
@@ -58,6 +59,8 @@ export type Laptop = {
   // The Windows helper: looks again at what it can do, and unlocks the screen. `features` follows the last refresh.
   refresh?: () => Promise<void>
   unlock?: () => Promise<void>
+  // Why a feature is off, for `copypasta status`.
+  notes?: () => string[]
 }
 
 export type System = {
@@ -76,9 +79,14 @@ export type SystemDeps = {
   home: string
   uid: number
   exists(path: string): boolean
+  // Where macOS keeps a picture for a moment. The system temporary folder when absent.
+  tmp?: string | undefined
 }
 
-export function buildSystem(os: Os, { run, wait, env, home, uid, exists }: SystemDeps): System {
+export function buildSystem(
+  os: Os,
+  { run, wait, env, home, uid, exists, tmp }: SystemDeps,
+): System {
   if (os === 'wsl') {
     const helper = createHelper(run)
     const state = createHelperState(helper)
@@ -102,6 +110,7 @@ export function buildSystem(os: Os, { run, wait, env, home, uid, exists }: Syste
     }
   }
   const commands = unixCommands(os, env, home, exists)
+  const unix = createUnixDesktop({ os, run, wait, env, home, uid, exists, tmp })
   return {
     info: {
       os,
@@ -116,9 +125,15 @@ export function buildSystem(os: Os, { run, wait, env, home, uid, exists }: Syste
     downloads: createUnixDownloads(os, { run, home, env }),
     commands,
     laptop: {
-      features: FEATURES,
+      get features() {
+        return [...FEATURES, ...unix.features()]
+      },
       status: createUnixStatus(os, { run, root: '/', now: Date.now }),
       links: createUnixLinks(os, run, env),
+      desktop: unix.desktop,
+      paths: unix.paths,
+      refresh: unix.refresh,
+      notes: unix.notes,
     },
   }
 }

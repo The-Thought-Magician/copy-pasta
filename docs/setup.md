@@ -19,6 +19,7 @@ Nothing is shared with anyone else.
   Downloads go to the folder that `xdg-user-dir DOWNLOAD` names, or `~/Downloads`.
   Power uses `systemctl`, and lock uses `loginctl`, which come with systemd.
   On Debian or Ubuntu: `sudo apt install build-essential python3 git tmux zsh wl-clipboard xclip` (untested as one command).
+  Optional, for the Screen tab and opening paths (experimental, untested): see "Screen, input and open path on Linux and macOS" below.
 - macOS (experimental, never run on real hardware): Node 24, pnpm, git and tmux from Homebrew (`brew install node@24 pnpm git tmux`, untested).
   `node-pty` ships a prebuilt binary for macOS, so no compiler should be needed (untested).
 - The Vercel CLI (`npm install -g vercel`) and a Vercel account.
@@ -328,6 +329,42 @@ Skip the first command if you used the free address.
 | Linux: lock does nothing                       | `loginctl show-user "$USER" --property=Display --value` must print a session id.                                          |
 | macOS: shut down and restart do nothing        | Allow the Automation prompt for `node`, as described in step 8.                                                           |
 | macOS: lock only turns the screen off          | Set System Settings, Lock Screen, "Require password after screen saver begins or display is turned off" to "Immediately". |
+
+## Screen, input and open path on Linux and macOS (experimental, untested)
+
+The phone shows the Screen tab, and the Open path field, only for a feature that the agent lists.
+The agent lists a feature only when the tools it needs are on its `PATH`, and it looks again each time a phone connects.
+`copypasta status` prints why a feature is off.
+Nothing here has been run on a real desktop: the code is tested with fake programs only.
+An unlocked paired phone that sees the screen and controls the mouse and keyboard can do what you can do there, so lock the phone and revoke a lost one.
+
+| System                         | Needs                                                         | Install on Debian or Ubuntu, or with Homebrew |
+| ------------------------------ | ------------------------------------------------------------- | --------------------------------------------- |
+| Linux, X11                     | `xdotool` and ImageMagick's `import`                          | `sudo apt install xdotool imagemagick`        |
+| Linux, Wayland with wlroots    | `grim`; with `ydotool` and its daemon `ydotoold`, also input  | `sudo apt install grim ydotool`               |
+| Linux, GNOME or KDE on Wayland | nothing works: both are blocked for a plain program           | use an X11 session instead                    |
+| Linux, open path               | `xdg-open` and a graphical session; places use `xdg-user-dir` | `sudo apt install xdg-utils`                  |
+| macOS                          | `screencapture`, `sips`, `osascript` and `open`, all built in | nothing to install                            |
+
+Linux details:
+
+- X11 means `DISPLAY` is set and `WAYLAND_DISPLAY` is not. The service needs both variables that your session has: see the `import-environment` line above.
+- On Wayland, `ydotoold` must be running as your user, and its socket must be at `$YDOTOOL_SOCKET`, `$XDG_RUNTIME_DIR/.ydotool_socket` or `/tmp/.ydotool_socket`. `ydotool` types for a US keyboard layout only. Absolute pointer moves are known to be unreliable with it, so treat Wayland input as a best effort.
+- GNOME and KDE on Wayland refuse screenshots and fake input from a plain program unless a desktop portal asks you each time. This build does not use portals, so those sessions list neither feature.
+- The lock screen is detected with `loginctl show-session` (`LockedHint`). When logind cannot say, the picture is sent as it is.
+
+macOS details:
+
+- The first picture asks for Screen Recording permission, and the first click or key asks for Accessibility permission, each for the program that runs the agent (for a LaunchAgent that is `node`). Answer at the laptop, or allow it in System Settings, Privacy and Security. Without Screen Recording the picture shows only the wallpaper, and without Accessibility the clicks and keys are ignored; the agent cannot tell.
+- The picture is the main display only. It goes through a private temporary file that is deleted at once.
+- The lock screen is detected with `CGSSessionScreenIsLocked`. The phone then shows that the laptop is locked.
+
+| Problem                                         | Fix                                                                                 |
+| ----------------------------------------------- | ----------------------------------------------------------------------------------- |
+| The Screen tab is missing                       | Run `copypasta status` and read the reason, then install the tool it names.         |
+| Linux: the picture is black or the click misses | Check that the session is X11, and that the service has `DISPLAY` and `XAUTHORITY`. |
+| macOS: the picture is only the wallpaper        | Allow Screen Recording for `node`.                                                  |
+| macOS: clicks and keys do nothing               | Allow Accessibility for `node`.                                                     |
 
 ## What it may cost
 
