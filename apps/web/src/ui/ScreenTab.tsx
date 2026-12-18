@@ -68,7 +68,7 @@ export function ScreenTab({
   const [liveOn, setLiveOn] = useState(true)
   const pageVisible = usePageVisible()
   const choiceRef = useRef<Choice>(null)
-  const acked = useRef<number | undefined>(undefined)
+  const acked = useRef<string | undefined>(undefined)
   const live = useRef(false)
   const image = useRef<HTMLImageElement>(null)
   const generation = useRef(0)
@@ -232,10 +232,10 @@ export function ScreenTab({
 
   // A frame of the live view counts as shown when the page has drawn it, or has failed to.
   function drawn() {
-    const frame = picture?.frame
-    if (frame === undefined || acked.current === frame) return
-    acked.current = frame
-    conn.send({ t: 'live.ack', frame })
+    // Frames are numbered again in a new live view, so the picture itself tells whether it was answered.
+    if (picture?.frame === undefined || acked.current === picture.url) return
+    acked.current = picture.url
+    conn.send({ t: 'live.ack', frame: picture.frame })
   }
 
   function down(event: PointerEvent) {

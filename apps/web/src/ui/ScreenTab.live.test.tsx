@@ -241,6 +241,20 @@ describe('the live view', () => {
     expect(acks(conn)[1]).toEqual({ t: 'live.ack', frame: 2 })
   })
 
+  it('acknowledges frame 1 of a new live view, which is numbered again from 1', async () => {
+    const { conn, user } = await live()
+    await frame(conn, 1)
+    fireEvent.load(picture())
+    await user.click(screen.getByRole('button', { name: 'Live' }))
+    await user.click(screen.getByRole('button', { name: 'Live' }))
+    await frame(conn, 1)
+    fireEvent.load(picture())
+    expect(acks(conn)).toEqual([
+      { t: 'live.ack', frame: 1 },
+      { t: 'live.ack', frame: 1 },
+    ])
+  })
+
   it('acknowledges a frame that cannot be drawn too, so the laptop does not wait', async () => {
     const { conn } = await live()
     await frame(conn, 1)
