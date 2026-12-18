@@ -194,6 +194,12 @@ export class FakeLaptop {
     this.unlocks += 1
     if (this.unlockFailure) throw this.unlockFailure
   }
+  // What the helper says about the lock; an Error makes the question fail.
+  lockState: boolean | undefined | Error = true
+  locked = async () => {
+    if (this.lockState instanceof Error) throw this.lockState
+    return this.lockState
+  }
   places: string[] = []
   paths = {
     open: async (path: string) => {

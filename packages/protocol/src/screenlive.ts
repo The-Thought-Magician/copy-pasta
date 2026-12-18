@@ -8,6 +8,8 @@ const re = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/)
 export const MAX_MONITORS = 16
 export const FEATURE_MONITORS = 'screen.monitors'
 export const FEATURE_LIVE = 'screen.live'
+// The laptop can say whether it is locked. Separate from `unlock`: an older helper unlocks but cannot tell.
+export const FEATURE_DESK_STATE = 'unlock.state'
 
 // One part of a picture, base64url, as `screen.part` and `live.part` carry it.
 export const screenPart = z.string().refine((text) => {
@@ -41,9 +43,11 @@ export const screenLivePhoneMessages = [
   z.strictObject({ t: z.literal('live.start'), re, monitor }),
   z.strictObject({ t: z.literal('live.stop'), re }),
   z.strictObject({ t: z.literal('live.ack'), frame }),
+  z.strictObject({ t: z.literal('desk.get'), re }),
 ] as const
 
 export const screenLiveAgentMessages = [
+  z.strictObject({ t: z.literal('desk.state'), re, locked: z.boolean() }),
   z.strictObject({
     t: z.literal('mon.list'),
     re,

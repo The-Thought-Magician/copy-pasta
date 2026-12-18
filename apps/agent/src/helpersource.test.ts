@@ -106,3 +106,24 @@ describe('the helper source: the pipe', () => {
     expect(check).not.toContain('OpenProcess')
   })
 })
+
+describe('the helper source: unlock', () => {
+  it('reads the lock state from Windows at byte 16 of WTSSessionInfoEx, and is unlocked only when it says so', () => {
+    const check = body(
+      'public static bool SessionLocked()',
+      'public static string InputDesktopName()',
+    )
+    expect(check).toContain('WTSGetActiveConsoleSessionId(), 25,')
+    expect(check).toContain('Marshal.ReadInt32(buffer, 16) == 0')
+    expect(check).toContain('WTSFreeMemory(buffer)')
+  })
+
+  it('clears the lock curtain on the Default desktop before it looks for the sign-in screen', () => {
+    const unlock = body('static string Unlock(string desktop)', 'sealed class HelperService')
+    expect(unlock).toContain('if (desktop == "Default" && !Native.SessionLocked())')
+    expect(unlock.indexOf('desktop = Native.AttachInputDesktop();')).toBeLessThan(
+      unlock.indexOf('if (desktop != "Winlogon") return Json.Fail("no_desktop");'),
+    )
+    expect(unlock).toContain('Native.InputDesktopName() == "Default" && !Native.SessionLocked()')
+  })
+})

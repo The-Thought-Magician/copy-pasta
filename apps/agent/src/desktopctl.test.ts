@@ -424,3 +424,58 @@ describe('unlock', () => {
     expect(rig.laptop.unlocks).toBe(0)
   })
 })
+
+describe('the lock state', () => {
+  const WITH = [...ALL, 'unlock', 'unlock.state']
+
+  it('says whether the laptop is locked, and does not log anything', async () => {
+    const { rig, phone } = await setup(WITH)
+    await phone.sendMessage({ t: 'desk.get', re: 'd' })
+    expect(await answerTo(phone, 'd')).toEqual({ t: 'desk.state', re: 'd', locked: true })
+    rig.laptop.lockState = false
+    await phone.sendMessage({ t: 'desk.get', re: 'e' })
+    expect(await answerTo(phone, 'e')).toEqual({ t: 'desk.state', re: 'e', locked: false })
+  })
+
+  it('answers unsupported when unlock.state is not listed or the laptop cannot ask', async () => {
+    const { rig, phone } = await setup([...ALL, 'unlock'])
+    await phone.sendMessage({ t: 'desk.get', re: 'd' })
+    expect(await answerTo(phone, 'd')).toMatchObject({ t: 'error', code: 'unsupported' })
+    const second = await setup(WITH)
+    Object.assign(second.rig.laptop, { locked: undefined })
+    await second.phone.sendMessage({ t: 'desk.get', re: 'd' })
+    expect(await answerTo(second.phone, 'd')).toMatchObject({ code: 'unsupported' })
+    expect(rig.laptop.refreshes).toBe(0)
+  })
+
+  it('answers failed when the helper cannot say', async () => {
+    const { rig, phone } = await setup(WITH)
+    rig.laptop.lockState = undefined
+    await phone.sendMessage({ t: 'desk.get', re: 'd' })
+    expect(await answerTo(phone, 'd')).toMatchObject({ t: 'error', code: 'failed' })
+    rig.laptop.lockState = new Error('gone')
+    await phone.sendMessage({ t: 'desk.get', re: 'e' })
+    expect(await answerTo(phone, 'e')).toMatchObject({ t: 'error', code: 'failed' })
+  })
+
+  it('answers nothing when the unlock ends while the helper is asked', async () => {
+    const { rig, phone } = await setup(WITH)
+    Object.assign(rig.laptop, {
+      locked: async () => {
+        rig.timers.advance(16 * MIN)
+        return true
+      },
+    })
+    await phone.sendMessage({ t: 'desk.get', re: 'd' })
+    expect(await phone.next()).toMatchObject({ t: 'state', unlocked: false })
+    expect(JSON.stringify(rig.published.map((entry) => entry.message))).not.toContain('desk.state')
+  })
+
+  it('is refused while the phone is locked', async () => {
+    const rig = await makeRig({ features: WITH })
+    const phone = await rig.addDevice()
+    await phone.handshake()
+    await phone.sendMessage({ t: 'desk.get', re: 'd' })
+    expect(await phone.next()).toMatchObject({ t: 'error', code: 'locked' })
+  })
+})

@@ -39,6 +39,7 @@ type Options = {
   canInput?: boolean
   canOpen?: boolean
   canUnlock?: boolean
+  canLockState?: boolean
   canMods?: boolean
 }
 
@@ -81,8 +82,9 @@ const IMAGE = (re: string): AgentMessage => ({
 
 // Answers the last request, which must be a screen.get, with a three byte picture.
 async function serve(conn: FakeConnection) {
-  const { message } = conn.last
-  if (message.t !== 'screen.get') throw new Error(`not a screen request: ${message.t}`)
+  const entry = conn.waiting.findLast((waiting) => waiting.message.t === 'screen.get')
+  const message = entry?.message
+  if (message?.t !== 'screen.get' || !entry) throw new Error('no screen request')
   await act(async () => {
     conn.emit({
       t: 'screen.part',
@@ -90,7 +92,7 @@ async function serve(conn: FakeConnection) {
       index: 0,
       data: toBase64Url(new Uint8Array([0xff, 0xd8, 0xff])),
     })
-    conn.last.resolve(IMAGE(message.re))
+    entry.resolve(IMAGE(message.re))
   })
 }
 
@@ -901,5 +903,84 @@ describe('unlocking the laptop', () => {
       ),
     )
     expect(screen.getByRole('alert')).toHaveTextContent('Only the owner device')
+  })
+})
+
+describe('showing Unlock laptop only while the laptop is locked', () => {
+  const asks = (conn: FakeConnection) =>
+    conn.waiting.filter((entry) => entry.message.t === 'desk.get')
+  const answer = (conn: FakeConnection, locked: boolean) =>
+    act(async () => asks(conn).at(-1)?.resolve({ t: 'desk.state', re: 'x', locked }))
+  const item = () => screen.queryByRole('menuitem', { name: 'Unlock laptop' })
+  const open = (user: ReturnType<typeof userEvent.setup>) =>
+    user.click(screen.getByRole('button', { name: 'More screen actions' }))
+
+  it('asks nothing when the laptop cannot say, and keeps the item', async () => {
+    const { conn, user } = await ready({ canUnlock: true })
+    expect(asks(conn)).toHaveLength(0)
+    await open(user)
+    expect(item()).not.toBeNull()
+  })
+
+  it('asks nothing when unlock is not listed or the tab is not shown', () => {
+    const first = setup({ canLockState: true })
+    expect(asks(first.conn)).toHaveLength(0)
+    cleanup()
+    const second = setup({ canUnlock: true, canLockState: true, visible: false })
+    expect(asks(second.conn)).toHaveLength(0)
+  })
+
+  it('keeps the item until the laptop answers, hides it when unlocked, and shows it when locked', async () => {
+    const { conn, user, scheduler } = await ready({ canUnlock: true, canLockState: true })
+    expect(asks(conn)).toHaveLength(1)
+    expect(asks(conn)[0]?.message).toEqual({ t: 'desk.get', re: expect.any(String) })
+    await open(user)
+    expect(item()).not.toBeNull()
+    await user.keyboard('{Escape}')
+    await answer(conn, false)
+    await open(user)
+    expect(item()).toBeNull()
+    await user.keyboard('{Escape}')
+    await act(async () => scheduler.fireMs(3000))
+    expect(asks(conn)).toHaveLength(2)
+    await answer(conn, true)
+    await open(user)
+    expect(item()).not.toBeNull()
+  })
+
+  it('keeps the item and asks again when the answer is odd or fails', async () => {
+    const { conn, user, scheduler } = await ready({ canUnlock: true, canLockState: true })
+    await act(async () => asks(conn)[0]?.resolve({ t: 'ok', re: 'x' }))
+    await act(async () => scheduler.fireMs(3000))
+    await act(async () => asks(conn)[1]?.reject(new RequestError('failed', 'no')))
+    expect(scheduler.pending.some((job) => job.ms === 3000)).toBe(true)
+    await open(user)
+    expect(item()).not.toBeNull()
+  })
+
+  it('hides the item after a successful unlock, and not after a refusal', async () => {
+    const { conn, user } = await ready({ canUnlock: true, canLockState: true })
+    await answer(conn, true)
+    await menu(user, 'Unlock laptop')
+    await act(async () =>
+      conn.last.reject(
+        new RequestError('forbidden', 'Only the owner device can unlock the laptop.'),
+      ),
+    )
+    await open(user)
+    expect(item()).not.toBeNull()
+    await user.keyboard('{Escape}')
+    await menu(user, 'Unlock laptop')
+    await answerOk(conn)
+    await open(user)
+    expect(item()).toBeNull()
+  })
+
+  it('stops asking when the tab goes away or the answer comes late', async () => {
+    const { conn, scheduler, show } = await ready({ canUnlock: true, canLockState: true })
+    show({ visible: false })
+    expect(scheduler.pending.filter((job) => job.ms === 3000)).toHaveLength(0)
+    await answer(conn, false)
+    expect(scheduler.pending.filter((job) => job.ms === 3000)).toHaveLength(0)
   })
 })

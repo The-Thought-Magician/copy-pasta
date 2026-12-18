@@ -26,9 +26,15 @@ async function pair(options: { activity?: boolean } = {}): Promise<Pair> {
   return { rig, first, second }
 }
 
+// Waits for the reply to this request: other messages, such as a state push, may arrive first.
 async function ask(phone: Phone, message: Parameters<Phone['sendMessage']>[0]) {
   await phone.sendMessage(message)
-  return phone.next()
+  const re = 're' in message ? message.re : undefined
+  for (let turn = 0; turn < 50; turn++) {
+    const reply = await phone.next()
+    if (re === undefined || ('re' in reply && reply.re === re)) return reply
+  }
+  throw new Error(`no reply to ${re}`)
 }
 
 describe('devices', () => {

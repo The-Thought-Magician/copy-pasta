@@ -190,6 +190,7 @@ export function Session({ services }: { services: SessionServices }) {
               canInput={listed('input')}
               canOpen={listed('open.path')}
               canUnlock={listed('unlock')}
+              canLockState={listed('unlock.state')}
               canMonitors={listed('screen.monitors')}
               canLive={listed('screen.live')}
               canMods={listed('input.mods')}

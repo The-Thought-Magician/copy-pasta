@@ -84,6 +84,19 @@ describe('the helper client', () => {
     expect(await helper.status()).toEqual({ pin: false })
   })
 
+  it('reads the lock when the helper reports it, and takes an older helper without it', async () => {
+    const fake = new FakeRun()
+    fake.results.push(
+      reply({ ok: true, pin: true, locked: true }),
+      reply({ ok: true, pin: true }),
+      reply({ ok: true, pin: true, locked: 'yes' }),
+    )
+    const helper = createHelper(fake.run)
+    expect(await helper.status()).toEqual({ pin: true, locked: true })
+    expect(await helper.status()).toEqual({ pin: true })
+    expect(await helper.status()).toBeUndefined()
+  })
+
   it('treats an unreadable or refused status as no helper', async () => {
     const fake = new FakeRun()
     fake.results.push(
@@ -310,6 +323,58 @@ describe('the helper state', () => {
     expect(state.features()).toEqual([])
     fake.results.push(reply({ ok: true, pin: true }), new Error('gone'))
     await state.refresh()
+    await state.refresh()
+    expect(state.features()).toEqual([])
+  })
+
+  it('lists unlock.state only for a helper that reports the lock', async () => {
+    const fake = new FakeRun()
+    const state = createHelperState(createHelper(fake.run))
+    fake.results.push(reply({ ok: true, pin: true, locked: false }))
+    await state.refresh()
+    expect(state.features()).toEqual(['unlock', 'unlock.state'])
+    fake.results.push(reply({ ok: true, pin: true }))
+    await state.refresh()
+    expect(state.features()).toEqual(['unlock'])
+  })
+
+  it('looks at the lock at most once in two seconds, and shares a question in flight', async () => {
+    const fake = new FakeRun()
+    let at = 1000
+    const state = createHelperState(createHelper(fake.run), () => at)
+    fake.results.push(reply({ ok: true, pin: true, locked: true }))
+    const both = await Promise.all([state.locked(), state.locked()])
+    expect(both).toEqual([true, true])
+    expect(fake.calls).toHaveLength(1)
+    at += 1999
+    expect(await state.locked()).toBe(true)
+    expect(fake.calls).toHaveLength(1)
+    at += 1
+    fake.results.push(reply({ ok: true, pin: true, locked: false }))
+    expect(await state.locked()).toBe(false)
+    expect(fake.calls).toHaveLength(2)
+  })
+
+  it('uses what refresh saw, forgets it after an unlock, and does not keep a failed look', async () => {
+    const fake = new FakeRun()
+    let at = 0
+    const state = createHelperState(createHelper(fake.run), () => at)
+    fake.results.push(reply({ ok: true, pin: true, locked: true }))
+    await state.refresh()
+    expect(await state.locked()).toBe(true)
+    expect(fake.calls).toHaveLength(1)
+    fake.results.push(
+      reply({ ok: true, unlocked: true }),
+      reply({ ok: true, pin: true, locked: false }),
+    )
+    await state.unlock()
+    expect(await state.locked()).toBe(false)
+    at += 5000
+    fake.results.push(new Error('gone'))
+    expect(await state.locked()).toBeUndefined()
+    fake.results.push(reply({ ok: true, pin: true, locked: true }))
+    expect(await state.locked()).toBe(true)
+    fake.results.push(new Error('gone'))
     await state.refresh()
     expect(state.features()).toEqual([])
   })

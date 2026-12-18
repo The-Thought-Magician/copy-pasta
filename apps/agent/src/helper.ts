@@ -20,7 +20,10 @@ const UNLOCK_MS = 14_000
 const MAX_REPLY = 1_500_000
 
 const failed = z.object({ ok: z.literal(false), code: z.string() })
-const statusReply = z.union([z.object({ ok: z.literal(true), pin: z.boolean() }), failed])
+const statusReply = z.union([
+  z.object({ ok: z.literal(true), pin: z.boolean(), locked: z.boolean().optional() }),
+  failed,
+])
 const inputReply = z.union([z.object({ ok: z.literal(true) }), failed])
 const unlockReply = z.union([z.object({ ok: z.literal(true), unlocked: z.boolean() }), failed])
 const dimension = z.number().int().min(-100_000).max(100_000)
@@ -49,7 +52,8 @@ const CODES: Record<string, ConstructorParameters<typeof DesktopError>[0]> = {
 
 export type Helper = {
   // Each answers undefined when the helper is not installed or not running, so the caller can fall back.
-  status(): Promise<{ pin: boolean } | undefined>
+  // `locked` is absent from a helper that predates it.
+  status(): Promise<{ pin: boolean; locked?: boolean | undefined } | undefined>
   capture(): Promise<Shot | undefined>
   input(ops: readonly number[]): Promise<boolean>
   unlock(): Promise<boolean | undefined>
@@ -91,7 +95,7 @@ export function createHelper(run: Run): Helper {
   return {
     async status() {
       const reply = await call({ op: 'status' }, statusReply, STATUS_MS).catch(() => undefined)
-      return reply?.ok ? { pin: reply.pin } : undefined
+      return reply?.ok ? { pin: reply.pin, locked: reply.locked } : undefined
     },
     async capture() {
       const reply = await call({ op: 'capture' }, captureReply, CALL_MS)
@@ -166,21 +170,45 @@ export type HelperState = {
   refresh(): Promise<void>
   features(): string[]
   unlock(): Promise<void>
+  // Whether the screen is locked. undefined when the helper cannot say. Looked up at most once in LOCKED_MS.
+  locked(): Promise<boolean | undefined>
 }
 
-// `unlock` is listed only while the helper answers and a PIN is stored. refresh() looks again.
-export function createHelperState(helper: Helper): HelperState {
+const LOCKED_MS = 2_000
+
+// `unlock` is listed only while the helper answers and a PIN is stored, and `unlock.state` only when
+// that helper also reports the lock. refresh() looks again.
+export function createHelperState(helper: Helper, now: () => number = Date.now): HelperState {
   let ready = false
+  let reports = false
+  let seen: { at: number; locked: boolean | undefined } | undefined
+  let asking: Promise<boolean | undefined> | undefined
   return {
     async refresh() {
       const status = await helper.status()
       ready = status?.pin === true
+      reports = status?.locked !== undefined
+      if (status) seen = { at: now(), locked: status.locked }
     },
-    features: () => (ready ? ['unlock'] : []),
+    features: () => (ready ? ['unlock', ...(reports ? ['unlock.state'] : [])] : []),
     async unlock() {
       const unlocked = await helper.unlock()
       if (unlocked === undefined) throw new DesktopError('no_helper')
       if (!unlocked) throw new DesktopError('unlock_failed')
+      seen = undefined
+    },
+    locked() {
+      if (seen && now() - seen.at < LOCKED_MS) return Promise.resolve(seen.locked)
+      asking ??= helper
+        .status()
+        .then((status) => {
+          seen = status ? { at: now(), locked: status.locked } : undefined
+          return status?.locked
+        })
+        .finally(() => {
+          asking = undefined
+        })
+      return asking
     },
   }
 }
