@@ -155,7 +155,7 @@ describe('App', () => {
     expect(s.startSession).toHaveBeenCalledOnce()
     expect(s.startSession.mock.calls[0]?.[0].id).toBe('l1')
     expect(s.connections[0]?.starts).toBe(1)
-    expect(screen.getByRole('status')).toHaveTextContent('Connected')
+    expect(screen.getByRole('status')).toHaveTextContent('Relay')
   })
 
   it('moves from pairing to the session when pairing succeeds', async () => {

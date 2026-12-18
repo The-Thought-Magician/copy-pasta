@@ -8,7 +8,6 @@ import {
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import type { Connection } from '../net/connection.ts'
 import { ConfirmDialog } from './ConfirmDialog.tsx'
-import { EmptyState } from './EmptyState.tsx'
 import { errorText } from './errors.ts'
 
 type DeviceList = Extract<AgentMessage, { t: 'dev.list' }>
@@ -141,12 +140,7 @@ export function DevicesScreen({ conn, features, onClose }: Props) {
           Refresh
         </button>
       </div>
-      {problem && (
-        <div className="empty">
-          <p role="alert">{problem}</p>
-          <p className="empty-text">Tap Refresh to try again, or Back to return.</p>
-        </div>
-      )}
+      {problem && <p role="alert">{problem}</p>}
       {showDevices && (
         <section className="group">
           <h2 className="group-title">Devices</h2>
@@ -219,11 +213,7 @@ export function DevicesScreen({ conn, features, onClose }: Props) {
           {entries === undefined ? (
             <p className="group-note">Loading.</p>
           ) : entries.length === 0 ? (
-            <EmptyState
-              title="Nothing has been logged yet."
-              text="What the paired phones do on this laptop is listed here as it happens."
-              next="Use the app, then tap Refresh."
-            />
+            <p className="group-note">Nothing has been logged yet.</p>
           ) : (
             <ol className="list activity-list">
               {keyed(entries).map(({ entry, key }) => (

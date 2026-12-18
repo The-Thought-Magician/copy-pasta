@@ -1,7 +1,6 @@
 import type { AgentMessage } from '@copy-pasta/protocol'
 import { useEffect, useRef, useState } from 'react'
 import type { Connection } from '../net/connection.ts'
-import { EmptyState } from './EmptyState.tsx'
 import { errorText } from './errors.ts'
 
 type Props = {
@@ -120,26 +119,12 @@ export function ClipboardHistory({ conn, clipboard, visible }: Props) {
               </button>
             </div>
           </div>
-          {list.state === 'off' && (
-            <EmptyState
-              title="History is off"
-              text={OFF}
-              next="Turn it on in Windows, then tap Refresh."
-            />
-          )}
+          {list.state === 'off' && <p className="group-note">{OFF}</p>}
           {list.state === 'unsupported' && (
-            <EmptyState
-              title="No history on this laptop"
-              text="This laptop has no clipboard history to show."
-              next="Use Get from laptop to read what it copied last."
-            />
+            <p className="group-note">This laptop has no clipboard history to show.</p>
           )}
           {list.state === 'available' && list.items.length === 0 && (
-            <EmptyState
-              title="The history is empty."
-              text="Nothing was copied on the laptop since the history was turned on."
-              next="Copy something there, then tap Refresh."
-            />
+            <p className="group-note">The history is empty.</p>
           )}
           {list.items.length > 0 && (
             <ul className="list history">

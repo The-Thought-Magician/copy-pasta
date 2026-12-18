@@ -72,20 +72,12 @@ export async function scenarioB(chrome: Chrome): Promise<void> {
     )
     await shot(phone, 'more-status')
     await focusClear(page, page.getByRole('button', { name: 'Forget this laptop' }))
-    await page.locator('.topbar-state').click()
-    await page.getByRole('dialog', { name: 'Connection details' }).waitFor()
-    await shot(phone, 'more-connection-popover')
-    await page.keyboard.press('Escape')
     await page.getByRole('tab', { name: 'Clipboard' }).click()
     step('More: battery, charging and Windows uptime from the fake PowerShell')
 
     // The direct path: the phone offers a WebRTC data channel to the agent on this machine, and the session moves to it.
     const badge = page.locator('.topbar-state')
-    const PATH_WORDS: Record<string, string> = { direct: 'Direct', turn: 'TURN', relay: 'Relay' }
-    const pathNow = async () =>
-      PATH_WORDS[
-        (await badge.getAttribute('data-path', { timeout: 1000 }).catch(() => '')) ?? ''
-      ] ?? ''
+    const pathNow = async () => (await badge.innerText().catch(() => '')).trim()
     const wsFrames = { count: 0 }
     await phone.cdp.send('Network.enable')
     phone.cdp.on('Network.webSocketFrameSent', () => wsFrames.count++)

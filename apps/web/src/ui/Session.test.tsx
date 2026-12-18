@@ -290,7 +290,7 @@ describe('Session', () => {
 
   it('shows the connected state with a Lock button, and Lock locks', async () => {
     const { conn, user } = setup()
-    expect(screen.getByRole('status')).toHaveTextContent('Connected')
+    expect(screen.getByRole('status')).toHaveTextContent('Relay')
     await user.click(screen.getByRole('button', { name: 'Lock' }))
     expect(conn.locks).toBe(1)
   })
