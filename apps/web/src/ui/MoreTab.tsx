@@ -12,6 +12,8 @@ type Props = {
   // The notification settings, when the laptop offers them.
   notify?: ReactNode
   connected: boolean
+  // Tells the session which page is open, by name; unused until the tab has pages.
+  onView?: ((name: string | undefined) => void) | undefined
   onAdd(): void
   onForget(): void
 }

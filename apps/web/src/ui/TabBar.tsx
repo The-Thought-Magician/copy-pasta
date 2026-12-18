@@ -33,39 +33,50 @@ type Props<Name extends string> = {
   tabs: readonly (readonly [Name, string])[]
   current: Name
   onSelect(name: Name): void
+  // A red count on a tab, with the words a screen reader says after the tab name.
+  badges?: Partial<Record<Name, { count: number; label: string }>>
 }
 
-export function TabBar<Name extends string>({ tabs, current, onSelect }: Props<Name>) {
+export function TabBar<Name extends string>({ tabs, current, onSelect, badges }: Props<Name>) {
   return (
     <div role="tablist" aria-label="Sections" className="tabbar">
-      {tabs.map(([name, label]) => (
-        <button
-          key={name}
-          type="button"
-          role="tab"
-          id={`tab-${name}`}
-          aria-selected={current === name}
-          aria-controls={`panel-${name}`}
-          className="tabbar-tab"
-          onClick={() => onSelect(name)}
-        >
-          <svg
-            className="tabbar-icon"
-            viewBox="0 0 24 24"
-            width="24"
-            height="24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            aria-hidden="true"
+      {tabs.map(([name, label]) => {
+        const badge = badges?.[name]
+        return (
+          <button
+            key={name}
+            type="button"
+            role="tab"
+            id={`tab-${name}`}
+            aria-selected={current === name}
+            aria-controls={`panel-${name}`}
+            aria-label={badge ? `${label}, ${badge.label}` : undefined}
+            className="tabbar-tab"
+            onClick={() => onSelect(name)}
           >
-            {ICONS[name]}
-          </svg>
-          <span className="tabbar-label">{label}</span>
-        </button>
-      ))}
+            <svg
+              className="tabbar-icon"
+              viewBox="0 0 24 24"
+              width="24"
+              height="24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              {ICONS[name]}
+            </svg>
+            <span className="tabbar-label">{label}</span>
+            {badge && (
+              <span className="tabbar-badge" aria-hidden="true">
+                {badge.count}
+              </span>
+            )}
+          </button>
+        )
+      })}
     </div>
   )
 }
