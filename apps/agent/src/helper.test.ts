@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import { FakeRun } from '../test/fakes.ts'
-import { type Action, type Desktop, DesktopError, type Geometry, plan } from './desktop.ts'
+import {
+  type Action,
+  DesktopError,
+  type Geometry,
+  plan,
+  planClick,
+  type WindowsDesktop,
+} from './desktop.ts'
 import { createHelper, createHelperDesktop, createHelperState, HELPER_EXE } from './helper.ts'
 
 const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3])
@@ -139,13 +146,16 @@ describe('the desktop through the helper', () => {
   function setup() {
     const fake = new FakeRun()
     const used: string[] = []
-    const fallback: Desktop = {
+    const fallback: WindowsDesktop = {
       capture: async () => {
         used.push('capture')
         return { jpeg: JPEG, ...geometry }
       },
       act: async () => {
         used.push('act')
+      },
+      click: async () => {
+        used.push('click')
       },
     }
     return { fake, used, desktop: createHelperDesktop(createHelper(fake.run), fallback) }
@@ -161,6 +171,20 @@ describe('the desktop through the helper', () => {
       op: 'input',
       ops: plan(click, geometry),
     })
+  })
+
+  it('clicks with a key held through the helper, or the plain desktop when it is not there', async () => {
+    const held = { t: 'input.click', re: 'c', action: 'click', x: 1, y: 1, mods: ['ctrl'] } as const
+    const { fake, used, desktop } = setup()
+    fake.results.push(reply({ ok: true }))
+    await desktop.click(held, geometry)
+    expect(JSON.parse(fake.calls[0]?.options.input ?? '')).toEqual({
+      op: 'input',
+      ops: planClick(held, geometry),
+    })
+    fake.results.push(new Error('spawn ENOENT'))
+    await desktop.click(held, geometry)
+    expect(used).toEqual(['click'])
   })
 
   it('falls back to the plain desktop when the helper is not there', async () => {
@@ -185,7 +209,7 @@ describe('the helper desktop with monitors and live frames', () => {
     const seen: unknown[] = []
     const fail = (code: ConstructorParameters<typeof DesktopError>[0]) =>
       Promise.reject(new DesktopError(code))
-    const plain: Desktop = {
+    const plain: WindowsDesktop = {
       capture: async (monitor) => {
         seen.push(['capture', monitor])
         if (options.plain === 'locked') return fail('desktop_locked')
@@ -193,6 +217,7 @@ describe('the helper desktop with monitors and live frames', () => {
         return shot
       },
       act: async () => undefined,
+      click: async () => undefined,
       monitors: async () => [
         { id: 1, left: 0, top: 0, width: 1920, height: 1080, primary: true, dpi: 96 },
       ],
@@ -203,7 +228,11 @@ describe('the helper desktop with monitors and live frames', () => {
         return { same: true, hash: 'h' }
       },
     }
-    const bare: Desktop = { capture: async () => shot, act: async () => undefined }
+    const bare: WindowsDesktop = {
+      capture: async () => shot,
+      act: async () => undefined,
+      click: async () => undefined,
+    }
     return {
       fake,
       seen,

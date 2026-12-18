@@ -170,6 +170,12 @@ export class FakeLaptop {
       this.actions.push(action)
       this.actionGeometry.push(geometry)
     },
+    click: async (click: { t: string }, geometry: unknown) => {
+      if (!geometry) throw new DesktopError('no_screen')
+      if (this.actionFailure) throw this.actionFailure
+      this.actions.push(click)
+      this.actionGeometry.push(geometry)
+    },
   }
   // The Windows helper: what it looks at again, and the unlocks it was asked for.
   refreshes = 0

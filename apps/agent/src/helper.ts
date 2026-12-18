@@ -1,5 +1,13 @@
 import { z } from 'zod'
-import { checkShot, type Desktop, DesktopError, framed, plan, type Shot } from './desktop.ts'
+import {
+  checkShot,
+  DesktopError,
+  framed,
+  plan,
+  planClick,
+  type Shot,
+  type WindowsDesktop,
+} from './desktop.ts'
 import type { Run } from './run.ts'
 
 // The Windows helper service (apps/agent/helper). The agent reaches it through the client mode of its exe,
@@ -116,7 +124,7 @@ const unseen = (error: unknown): boolean =>
 // elevated windows. Without it, or when its service is not running, the plain desktop is used.
 // A single monitor, the monitor list and the live view come from the plain desktop first, which is the faster
 // one; they turn to the helper's whole-desktop picture only when the plain desktop sees nothing.
-export function createHelperDesktop(helper: Helper, fallback: Desktop): Desktop {
+export function createHelperDesktop(helper: Helper, fallback: WindowsDesktop): WindowsDesktop {
   const { monitors, watch } = fallback
   return {
     async capture(monitor) {
@@ -132,6 +140,10 @@ export function createHelperDesktop(helper: Helper, fallback: Desktop): Desktop 
     async act(action, geometry) {
       const ops = plan(action, geometry)
       if (!(await helper.input(ops))) await fallback.act(action, geometry)
+    },
+    async click(click, geometry) {
+      const ops = planClick(click, geometry)
+      if (!(await helper.input(ops))) await fallback.click(click, geometry)
     },
     ...(monitors ? { monitors: () => monitors.call(fallback) } : {}),
     ...(watch

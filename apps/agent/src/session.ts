@@ -585,6 +585,7 @@ export function createSession(ctx: SessionCtx, conn: Uint8Array, target: Target)
         case 'live.stop':
         case 'live.ack':
         case 'input.mouse':
+        case 'input.click':
         case 'input.drag':
         case 'input.scroll':
         case 'input.text':
