@@ -485,20 +485,21 @@ export async function scenarioB(chrome: Chrome): Promise<void> {
       await page.getByRole('dialog', { name: 'Send to laptop' }).waitFor({ timeout: 20_000 })
     }
     const sheet = page.getByRole('dialog', { name: 'Send to laptop' })
+    await page.getByRole('button', { name: 'Lock', exact: true }).click()
+    await heading(page, 'Locked')
     await share({ text: UNICODE })
     await shot(phone, 'share-sheet')
     assert.equal((await clip()).text, PASSWORD, 'nothing is sent before the tap')
     await sheet.getByRole('button', { name: 'Copy to laptop clipboard' }).click()
     await sheet.getByText('Copied to the laptop clipboard.').waitFor({ timeout: 30_000 })
-    assert.equal((await clip()).text, UNICODE)
+    // Windows keeps line ends as CR LF.
+    assert.equal((await clip()).text.replace(/\r\n/g, '\n'), UNICODE)
     await sheet.getByRole('button', { name: 'Done' }).click()
     await page.reload()
-    await heading(page, 'Locked')
+    await connected(page, hostname())
     assert.equal(await sheet.count(), 0, 'a sent share is gone after a reload')
     step('share menu: text waits for one tap, unlocks first, then reaches the laptop clipboard')
 
-    await page.getByRole('button', { name: 'Unlock' }).click()
-    await connected(page, hostname())
     await share({ text: 'look at this https://example.com/shared?x=1' })
     await sheet.getByRole('button', { name: 'Open on laptop' }).click()
     await sheet.getByText('Opened on the laptop.').waitFor({ timeout: 30_000 })
@@ -513,6 +514,20 @@ export async function scenarioB(chrome: Chrome): Promise<void> {
     step('share menu: a shared file lands in Downloads, hashes equal')
     await sheet.getByRole('button', { name: 'Done' }).click()
 
+    const stored = <T = string>(key: string) =>
+      page.evaluate(
+        (name) =>
+          new Promise<T>((resolve, reject) => {
+            const open = indexedDB.open('copy-pasta', 1)
+            open.onerror = () => reject(open.error)
+            open.onsuccess = () => {
+              const get = open.result.transaction('device').objectStore('device').get(name)
+              get.onsuccess = () => resolve(get.result as T)
+              get.onerror = () => reject(get.error)
+            }
+          }),
+        key,
+      )
     // A second laptop record (a copy of the first) shows the switcher and a real switch.
     await page.evaluate(
       () =>
@@ -536,24 +551,27 @@ export async function scenarioB(chrome: Chrome): Promise<void> {
         }),
     )
     await page.reload()
-    await heading(page, 'Locked')
+    await connected(page, hostname())
     const switcher = page.getByRole('button', { name: /Change laptop/ })
     await switcher.click()
     await shot(phone, 'laptop-switcher-open')
     await page.getByRole('button', { name: 'LAPTOP-EXAMPLE-TWO' }).click()
-    await until('the switcher names the other laptop', 10_000, async () =>
-      (await switcher.innerText()).includes('LAPTOP-EXAMPLE-TWO'),
+    await until(
+      'the other laptop to be selected',
+      10_000,
+      async () => (await stored('selected')) === 'second',
     )
-    await page.getByRole('button', { name: 'Unlock' }).click()
     await connected(page, hostname())
     await shot(phone, 'laptop-switcher-connected')
     await page.getByText('Settings', { exact: true }).click()
     await page.getByRole('button', { name: 'Forget this laptop' }).click()
     await page.getByRole('button', { name: 'Forget', exact: true }).click()
-    await heading(page, 'Locked')
-    assert.match(await switcher.innerText(), /./)
-    await page.getByRole('button', { name: 'Unlock' }).click()
     await connected(page, hostname())
+    await until(
+      'only one laptop left',
+      10_000,
+      async () => (await stored<unknown[]>('laptops')).length === 1,
+    )
     step(
       'several laptops: the switcher lists both, a switch reconnects, Forget removes only one (the second record is a copy: one agent answers both)',
     )
