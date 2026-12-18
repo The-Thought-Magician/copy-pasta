@@ -97,6 +97,26 @@ describe('terminals with a real tmux and pty', () => {
     expect(listed.code).not.toBe(0)
   })
 
+  it('keeps who opened a terminal in tmux, through a restart of the manager', async () => {
+    const { make } = await manager()
+    const first = make()
+    const { attachment, id } = await first.open('zsh', 80, 24, watcher().sink, 'dev-1')
+    const { attachment: plain, id: older } = await first.open('zsh', 80, 24, watcher().sink)
+    expect(first.owners()).toEqual([
+      { id, owner: 'dev-1' },
+      { id: older, owner: undefined },
+    ])
+    const second = make()
+    await second.load()
+    expect(second.owners()).toHaveLength(2)
+    expect(second.owners()).toContainEqual({ id, owner: 'dev-1' })
+    expect(second.owners()).toContainEqual({ id: older, owner: undefined })
+    attachment.detach()
+    plain.detach()
+    await second.kill(id)
+    await second.kill(older)
+  })
+
   it('reports a terminal gone when its shell exits', async () => {
     const { make } = await manager()
     const terminals = make()

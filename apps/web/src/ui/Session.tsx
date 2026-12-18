@@ -4,6 +4,7 @@ import type { Transfers } from '../net/transfers.ts'
 import type { CreateTerminal } from '../terminal/xterm.ts'
 import type { Viewport } from '../viewport.ts'
 import { ClipboardTab } from './ClipboardTab.tsx'
+import { DevicesScreen } from './DevicesScreen.tsx'
 import { FilesTab } from './FilesTab.tsx'
 import { useLaptopStatus } from './laptopStatus.ts'
 import { PowerTab } from './PowerTab.tsx'
@@ -37,6 +38,7 @@ export function Session({ services }: { services: SessionServices }) {
   const snapshot = useSyncExternalStore(conn.subscribe, conn.getSnapshot)
   const height = useSyncExternalStore(viewport.subscribe, viewport.height)
   const [tab, setTab] = useState<TabName>('clipboard')
+  const [devicesOpen, setDevicesOpen] = useState(false)
   const connected = snapshot.status === 'connected'
   const laptop = useLaptopStatus(
     conn,
@@ -51,6 +53,12 @@ export function Session({ services }: { services: SessionServices }) {
     if (connected) transfers.resume()
     else transfers.pause()
   }, [connected, transfers])
+
+  const features = snapshot.features ?? []
+  const hasDevices = ['devices', 'activity'].some((name) => features.includes(name))
+  useEffect(() => {
+    if (!connected) setDevicesOpen(false)
+  }, [connected])
 
   const shown = (name: TabName) => connected && tab === name
 
@@ -111,7 +119,13 @@ export function Session({ services }: { services: SessionServices }) {
           {name === 'power' && <PowerTab conn={conn} />}
         </div>
       ))}
-      <SettingsPanel onForget={services.onForget} />
+      <SettingsPanel
+        onForget={services.onForget}
+        onDevices={hasDevices && connected ? () => setDevicesOpen(true) : undefined}
+      />
+      {hasDevices && connected && devicesOpen && (
+        <DevicesScreen conn={conn} features={features} onClose={() => setDevicesOpen(false)} />
+      )}
     </div>
   )
 }

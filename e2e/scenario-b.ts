@@ -45,6 +45,7 @@ export async function scenarioB(chrome: Chrome): Promise<void> {
   const agent = await startBAgent(stack, downloads)
   const ask = agent.ask
   let phone: Phone | undefined
+  let second: Phone | undefined
   try {
     phone = await openPhone(chrome, stack.web.origin)
     const { page, context } = phone
@@ -304,12 +305,136 @@ export async function scenarioB(chrome: Chrome): Promise<void> {
     step('cancelling a power dialog sends nothing')
 
     await seen(page, 'The laptop screen is locked.')
+
+    // A second phone pairs, so that there is an owner and a device that is not.
+    second = await openPhone(chrome, stack.web.origin)
+    const other = second.page
+    await other.getByRole('button', { name: 'Continue in the browser' }).click()
+    await ask('pair')
+    await startPairing(other, String((await agent.event('offer')).code))
+    await agent.event('confirm')
+    await heading(other, 'Locked')
+    await other.getByRole('button', { name: 'Unlock' }).click()
+    await connected(other, hostname())
+    step('a second phone is paired and unlocked')
+
+    const openDevices = async (p: Page) => {
+      await p.getByText('Settings', { exact: true }).click()
+      await p.getByRole('button', { name: 'Devices and activity' }).click()
+      await p.getByRole('region', { name: 'Devices' }).waitFor()
+      await p.locator('.device').first().waitFor()
+    }
+    const devicesOf = (p: Page) => p.locator('.device')
+    const manage = (p: Page, label: string) =>
+      p.locator('.device').getByRole('button', { name: new RegExp(`^${label} `) })
+    await openDevices(page)
+    await until('both phones listed', 10_000, async () => (await devicesOf(page).count()) === 2)
+    const first = devicesOf(page).nth(0)
+    const next = devicesOf(page).nth(1)
+    assert.match(await first.innerText(), /This device/)
+    assert.match(await first.innerText(), /Owner/)
+    assert.match(await first.innerText(), /Online, unlocked/)
+    assert.match(await next.innerText(), /Online, unlocked/)
+    assert.doesNotMatch(await next.innerText(), /This device|Owner/)
+    assert.equal(await manage(page, 'Disconnect').count(), 1)
+    assert.equal(await manage(page, 'Remove').count(), 1)
+    assert.equal(await first.getByRole('button').count(), 0, 'the owner can act on itself')
+    await shot(phone, 'devices-owner')
+    step('the owner sees Disconnect and Remove for the other phone only')
+
+    await openDevices(other)
+    await until(
+      'both phones listed on the second phone',
+      10_000,
+      async () => (await devicesOf(other).count()) === 2,
+    )
+    assert.match(await devicesOf(other).nth(1).innerText(), /This device/)
+    assert.equal(await other.locator('.device').getByRole('button').count(), 0)
+    await shot(second, 'devices-member')
+    step('a phone that is not the owner sees no Disconnect and no Remove')
+
+    const entries = page.locator('.activity-item')
+    await until('activity entries', 10_000, async () => (await entries.count()) >= 4)
+    const text = await page.locator('.activity-list').innerText()
+    assert.match(text, /connected/)
+    assert.match(text, /unlocked/)
+    assert.match(text, /read the clipboard/)
+    assert.match(text, /received a file \(/)
+    assert.match(text, /opened a link \(example\.com\)/)
+    assert.match(text, /power action \(shutdown\)/)
+    assert.doesNotMatch(text, /up-5mb|resume-up|Grüße|p@ss|a\?b=1/)
+    assert.doesNotMatch(text, /status/i)
+    await shot(phone, 'devices-activity', '.activity-list')
+    const all = await entries.count()
+    const filter = page.getByLabel('Show activity of')
+    await filter.selectOption({ index: 2 })
+    await until('only the second phone in the list', 10_000, async () => {
+      const count = await entries.count()
+      return count > 0 && count < all
+    })
+    assert.doesNotMatch(await page.locator('.activity-list').innerText(), /power action/)
+    await filter.selectOption({ index: 0 })
+    await until('all entries again', 10_000, async () => (await entries.count()) === all)
+    const logged = await ask<{ action: string; detail: string }[]>('activity')
+    assert.ok(logged.some((entry) => entry.action === 'power' && entry.detail === 'shutdown'))
+    assert.ok(!JSON.stringify(logged).includes('up-5mb'), 'a file name reached the log')
+    step('the activity list shows what the phones did, filtered by device, with no contents')
+
+    const ids = (await ask<{ id: string; owner: boolean }[]>('devices')).map((d) => d.id)
+    assert.equal(await ask('owner', { device: ids[1] }), true)
+    await page.getByRole('button', { name: 'Refresh' }).click()
+    await until('the first phone loses the buttons', 10_000, async () => {
+      const marked = await devicesOf(page).nth(1).innerText()
+      return /Owner/.test(marked) && (await manage(page, 'Remove').count()) === 0
+    })
+    await other.getByRole('button', { name: 'Refresh' }).click()
+    await until(
+      'the second phone gets the buttons',
+      10_000,
+      async () => (await manage(other, 'Remove').count()) === 1,
+    )
+    assert.equal(await ask('owner', { device: ids[0] }), true)
+    await page.getByRole('button', { name: 'Refresh' }).click()
+    await other.getByRole('button', { name: 'Refresh' }).click()
+    await until(
+      'the first phone is the owner again',
+      10_000,
+      async () => (await manage(page, 'Remove').count()) === 1,
+    )
+    await until(
+      'the second phone loses the buttons',
+      10_000,
+      async () => (await manage(other, 'Remove').count()) === 0,
+    )
+    step('copypasta owner moves the buttons to the other phone and back')
+
+    await manage(page, 'Disconnect').click()
+    await shot(phone, 'devices-confirm')
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Cancel' }).click()
+    assert.equal((await ask<{ unlocked: boolean }[]>('devices'))[1]?.unlocked, true)
+    await manage(page, 'Disconnect').click()
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Disconnect' }).click()
+    await heading(other, 'Locked')
+    assert.equal((await ask<{ unlocked: boolean }[]>('devices'))[1]?.unlocked, false)
+    await other.getByRole('button', { name: 'Unlock' }).click()
+    await connected(other, hostname())
+    step('Disconnect asks first, then the other phone must unlock again')
+
+    await page.getByRole('button', { name: 'Refresh' }).click()
+    await manage(page, 'Remove').click()
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Remove' }).click()
+    await until('one phone left', 10_000, async () => (await devicesOf(page).count()) === 1)
+    assert.equal((await ask<unknown[]>('devices')).length, 1)
+    await heading(other, 'This laptop no longer accepts this phone', 90_000)
+    step('Remove forgets the other phone, which is told it is no longer accepted')
+
     noBrowserErrors(phone)
   } catch (error) {
     await diagnose(phone, 'b')
     console.error(`agent output:\n${agent.proc.output()}`)
     throw error
   } finally {
+    await second?.close().catch(() => undefined)
     await phone?.close().catch(() => undefined)
     await stop(agent.proc)
     await stack.stop()

@@ -330,6 +330,10 @@ export async function scenarioA(chrome: Chrome): Promise<void> {
     step('PowerShell: a swipe reaches an early number and typing returns to the live prompt')
 
     await page.getByRole('button', { name: 'Back' }).click()
+    const openers = page.locator('.term-owner')
+    await until('who opened each terminal', 15_000, async () => (await openers.count()) === 2)
+    assert.match(await openers.nth(0).innerText(), /^zsh 1 · opened by \S/)
+    assert.doesNotMatch(await openers.nth(0).innerText(), /unknown/)
     await shot(phone, 'terminals-two')
     await page.getByRole('button', { name: 'Open zsh 1' }).click()
     await swipeBackUntil(phone, 200)
@@ -365,7 +369,26 @@ export async function scenarioA(chrome: Chrome): Promise<void> {
     const push = await copypasta(stack, ['send-text'])
     assert.equal(push.code, 1)
     assert.match(push.out, /no phone is connected and unlocked/)
-    assert.match((await copypasta(stack, ['devices'])).out, /locked/)
+    const locked = await copypasta(stack, ['devices'])
+    assert.match(locked.out, /locked\s+owner/)
+    const deviceId = locked.out.trim().split(/\s+/)[0] ?? ''
+    const log = await copypasta(stack, ['activity'])
+    for (const want of [
+      /connected/,
+      /unlocked/,
+      /opened a terminal \(zsh\)/,
+      /opened a terminal \(powershell\)/,
+    ]) {
+      assert.match(log.out, want)
+    }
+    assert.doesNotMatch(log.out, /echo|ps-live|again-ok/)
+    assert.equal((await copypasta(stack, ['activity', '--device', deviceId])).out, log.out)
+    assert.match(
+      (await copypasta(stack, ['activity', '--device', 'nobody'])).out,
+      /nothing has been logged/,
+    )
+    assert.match((await copypasta(stack, ['owner', deviceId])).out, /is now the owner/)
+    assert.equal((await copypasta(stack, ['owner', 'nobody'])).code, 1)
     await page.reload()
     await heading(page, 'Locked')
     assert.equal(await page.getByRole('tab').count(), 0)

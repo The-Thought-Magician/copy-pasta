@@ -14,18 +14,47 @@ function fakeAgent(overrides: Partial<ControlAgent> = {}): { agent: ControlAgent
   const agent: ControlAgent = {
     status: () => ({ sessions: 2, unlocked: 1, terminals: 3 }),
     devices: () => [
-      { id: 'd1', name: 'Pixel', addedAt: 1_700_000_000_000, connected: true, unlocked: true },
+      {
+        id: 'd1',
+        name: 'Pixel',
+        addedAt: 1_700_000_000_000,
+        connected: true,
+        unlocked: true,
+        owner: true,
+        lastSeen: null,
+      },
       {
         id: 'd2',
         name: 'Old phone',
         addedAt: 1_600_000_000_000,
         connected: false,
         unlocked: false,
+        owner: false,
+        lastSeen: null,
       },
     ],
     revoke: async (id) => {
       calls.push(`revoke ${id}`)
       return id === 'd1'
+    },
+    setOwner: async (id) => {
+      calls.push(`owner ${id}`)
+      return id === 'd2'
+    },
+    activity: (device) => {
+      calls.push(`activity ${device}`)
+      return device === 'none'
+        ? []
+        : [
+            {
+              at: 1_700_000_000_000,
+              id: 'd1',
+              name: 'Pixel',
+              action: 'file.received',
+              detail: '2.0 KB',
+            },
+            { at: 1_700_000_060_000, id: 'd1', name: 'Pixel', action: 'clip.read', detail: '' },
+          ]
     },
     sendText: async (text, secret) => {
       calls.push(`text ${text} ${secret}`)
@@ -84,7 +113,54 @@ describe('control socket', () => {
     const { path, server } = await serve(fakeAgent().agent)
     const out: string[] = []
     await callControl(path, { cmd: 'devices' }, { ...quiet, out: (t) => out.push(t) })
-    expect(out).toEqual(['d1  Pixel  2023-11-14  unlocked', 'd2  Old phone  2020-09-13  offline'])
+    expect(out).toEqual([
+      'd1  Pixel  2023-11-14  unlocked  owner',
+      'd2  Old phone  2020-09-13  offline',
+    ])
+    await server.close()
+  })
+
+  it('makes a device the owner', async () => {
+    const { agent, calls } = fakeAgent()
+    const { path, server } = await serve(agent)
+    expect(await callControl(path, { cmd: 'owner', id: 'd2' }, quiet)).toEqual({
+      ok: true,
+      text: 'd2 is now the owner',
+    })
+    expect(await callControl(path, { cmd: 'owner', id: 'x' }, quiet)).toEqual({
+      ok: false,
+      text: 'no device with id x',
+    })
+    expect(calls).toEqual(['owner d2', 'owner x'])
+    await server.close()
+  })
+
+  it('prints the activity, one line each, with the time in UTC', async () => {
+    const { agent, calls } = fakeAgent()
+    const { path, server } = await serve(agent)
+    const out: string[] = []
+    await callControl(
+      path,
+      { cmd: 'activity', device: 'd1' },
+      { ...quiet, out: (t) => out.push(t) },
+    )
+    expect(out).toEqual([
+      '2023-11-14 22:13:20  Pixel  received a file (2.0 KB)',
+      '2023-11-14 22:14:20  Pixel  read the clipboard',
+    ])
+    expect(calls).toEqual(['activity d1'])
+    await server.close()
+  })
+
+  it('says so when nothing has been logged', async () => {
+    const { path, server } = await serve(fakeAgent().agent)
+    const out: string[] = []
+    await callControl(
+      path,
+      { cmd: 'activity', device: 'none' },
+      { ...quiet, out: (t) => out.push(t) },
+    )
+    expect(out).toEqual(['nothing has been logged yet'])
     await server.close()
   })
 
@@ -99,7 +175,17 @@ describe('control socket', () => {
   it('shows a connected phone that is locked', async () => {
     const { path, server } = await serve(
       fakeAgent({
-        devices: () => [{ id: 'd', name: 'P', addedAt: 0, connected: true, unlocked: false }],
+        devices: () => [
+          {
+            id: 'd',
+            name: 'P',
+            addedAt: 0,
+            connected: true,
+            unlocked: false,
+            owner: false,
+            lastSeen: 5,
+          },
+        ],
       }).agent,
     )
     const out: string[] = []

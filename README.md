@@ -24,6 +24,13 @@ Everything between them is encrypted end to end, so the server in the middle can
 - **Claude Code:** runs in those terminals like any other program.
 - **Laptop status:** the top bar shows the battery percent, whether it is charging and how long the laptop has been on, such as `34% · charging · up 2 d`. A desktop shows only the uptime.
 - **Open a link:** type or paste a web link on the phone and the laptop opens it in its default browser. Only `http` and `https` links are accepted.
+- **Devices:** a Devices screen under Settings lists every paired phone with its name, whether it is online, unlocked or locked, and when it was last seen.
+  One paired phone is the owner, the earliest by default.
+  Only an unlocked owner can disconnect or remove another phone from the app.
+- **Terminal owner:** the terminal list says which phone opened each terminal, such as `zsh 1 · opened by My Pixel`.
+  Older terminals say `unknown`.
+- **Activity:** the laptop keeps a log of what each phone did, with the time and the phone's name, never the contents.
+  Any unlocked phone can read the newest 200 entries on the Devices screen, filtered by phone.
 - **Power:** shut down, restart, sleep, hibernate and lock, each confirmed first. It cannot turn the laptop on.
   The phone shows only what the laptop can do: macOS has no hibernate.
   Only lock has been tried on a real laptop so far.
@@ -53,19 +60,23 @@ Be careful with `--dangerously-skip-permissions`, above all in the home folder.
 
 ## Laptop commands
 
-| Command                        | What it does                             |
-| ------------------------------ | ---------------------------------------- |
-| `copypasta init`               | writes the laptop config                 |
-| `copypasta relay-secret`       | prints the relay secret, to a pipe only  |
-| `copypasta pair`               | pairs a new phone                        |
-| `copypasta devices`            | lists paired phones                      |
-| `copypasta revoke <id>`        | forgets a phone and ends its session     |
-| `copypasta send <file>`        | sends a file to the unlocked phone       |
-| `copypasta send-text`          | sends standard input as text             |
-| `copypasta send-text --secret` | the same, marked as a password           |
-| `copypasta status`             | shows phones, unlock state and terminals |
+| Command                            | What it does                             |
+| ---------------------------------- | ---------------------------------------- |
+| `copypasta init`                   | writes the laptop config                 |
+| `copypasta relay-secret`           | prints the relay secret, to a pipe only  |
+| `copypasta pair`                   | pairs a new phone                        |
+| `copypasta devices`                | lists paired phones, marking the owner   |
+| `copypasta revoke <id>`            | forgets a phone and ends its session     |
+| `copypasta owner <id>`             | makes a phone the owner                  |
+| `copypasta activity`               | prints the activity log, times in UTC    |
+| `copypasta activity --device <id>` | the same for one phone                   |
+| `copypasta send <file>`            | sends a file to the unlocked phone       |
+| `copypasta send-text`              | sends standard input as text             |
+| `copypasta send-text --secret`     | the same, marked as a password           |
+| `copypasta status`                 | shows phones, unlock state and terminals |
 
 If a paired phone is lost, run `copypasta revoke <id>`: an unlocked phone has full control of the laptop.
+The owner rule only guards the app: a phone with a terminal can run `copypasta revoke` on the laptop too, so it is not a security boundary against a phone that has a shell.
 
 ## Set up
 

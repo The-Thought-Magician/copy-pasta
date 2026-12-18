@@ -61,6 +61,12 @@ const phoneSamples: PhoneMessageType[] = [
   { t: 'features.get', re: 'r7' },
   { t: 'status.get', re: 'r8' },
   { t: 'link.open', re: 'r9', url: 'https://example.com/a?b=1&c=2' },
+  { t: 'dev.get', re: 'r10' },
+  { t: 'dev.disconnect', re: 'r10', id: 'dev-1' },
+  { t: 'dev.remove', re: 'r10', id: 'dev-1' },
+  { t: 'term.who', re: 'r10' },
+  { t: 'activity.get', re: 'r10' },
+  { t: 'activity.get', re: 'r10', device: 'dev-1' },
 ]
 
 const agentSamples: AgentMessageType[] = [
@@ -94,6 +100,44 @@ const agentSamples: AgentMessageType[] = [
   { t: 'features.info', re: 'r7', features: ['status', 'link', 'screenshot.v2'] },
   { t: 'status.info', re: 'r8', uptime: 172800, battery: { percent: 34, charging: true } },
   { t: 'status.info', re: 'r8', uptime: 0, battery: null },
+  {
+    t: 'dev.list',
+    re: 'r10',
+    self: 'dev-1',
+    devices: [
+      {
+        id: 'dev-1',
+        name: 'My Pixel',
+        online: true,
+        unlocked: true,
+        seen: 1_700_000_000_000,
+        owner: true,
+      },
+      { id: 'dev-2', name: 'Old tablet', online: false, unlocked: false, seen: null, owner: false },
+    ],
+  },
+  {
+    t: 'term.owners',
+    re: 'r10',
+    owners: [
+      { id, by: 'My Pixel' },
+      { id, by: null },
+    ],
+  },
+  {
+    t: 'activity.list',
+    re: 'r10',
+    entries: [
+      { at: 1_700_000_000_000, id: 'dev-1', name: 'My Pixel', action: 'clip.read', detail: '' },
+      {
+        at: 1_700_000_000_001,
+        id: 'dev-1',
+        name: 'My Pixel',
+        action: 'file.sent',
+        detail: '2.0 KB',
+      },
+    ],
+  },
 ]
 
 const fileSamples = [
@@ -611,5 +655,66 @@ describe('encodeMessage', () => {
     expect(
       encodeMessage({ t: 'clip.set', re: 'r', text: fits, secret: false }).length,
     ).toBeLessThanOrEqual(MAX_PLAINTEXT)
+  })
+})
+
+describe('devices and activity messages', () => {
+  const entry = { at: 1, id: 'dev-1', name: 'My Pixel', action: 'clip.read', detail: '' }
+  const device = { id: 'dev-1', name: 'n', online: true, unlocked: true, seen: null, owner: false }
+
+  it('lets an action name that this version does not know through', () => {
+    const list = {
+      t: 'activity.list',
+      re: 'r',
+      entries: [{ ...entry, action: 'screen.viewed2' }],
+    }
+    expect(decodeMessage(json(list), 'agent')).toEqual(list)
+  })
+
+  it.each([
+    ['upper case action', { t: 'activity.list', re: 'r', entries: [{ ...entry, action: 'Clip' }] }],
+    [
+      'long detail',
+      { t: 'activity.list', re: 'r', entries: [{ ...entry, detail: 'a'.repeat(101) }] },
+    ],
+    ['extra entry field', { t: 'activity.list', re: 'r', entries: [{ ...entry, text: 'x' }] }],
+    ['too many entries', { t: 'activity.list', re: 'r', entries: Array(201).fill(entry) }],
+    [
+      'long name',
+      { t: 'dev.list', re: 'r', self: 'a', devices: [{ ...device, name: 'a'.repeat(65) }] },
+    ],
+    ['extra device field', { t: 'dev.list', re: 'r', self: 'a', devices: [{ ...device, x: 1 }] }],
+    ['no self', { t: 'dev.list', re: 'r', devices: [] }],
+    ['too many devices', { t: 'dev.list', re: 'r', self: 'a', devices: Array(65).fill(device) }],
+    ['fractional seen', { t: 'dev.list', re: 'r', self: 'a', devices: [{ ...device, seen: 1.5 }] }],
+    ['bad terminal id', { t: 'term.owners', re: 'r', owners: [{ id: 'x', by: null }] }],
+  ])('rejects %s', (_name, message) => {
+    expect(() => decodeMessage(json(message), 'agent')).toThrow(ProtocolError)
+  })
+
+  it.each([
+    ['a bad device id', { t: 'dev.remove', re: 'r', id: 'a b' }],
+    ['no id', { t: 'dev.disconnect', re: 'r' }],
+    ['a bad filter', { t: 'activity.get', re: 'r', device: '' }],
+    ['an extra field', { t: 'term.who', re: 'r', x: 1 }],
+  ])('rejects a phone request with %s', (_name, message) => {
+    expect(() => decodeMessage(json(message), 'phone')).toThrow(ProtocolError)
+  })
+
+  it('fits the largest answers in one message', () => {
+    const name = '😀'.repeat(32)
+    const full = {
+      t: 'activity.list',
+      re: 'r',
+      entries: Array(200).fill({ ...entry, id: 'a'.repeat(64), name, detail: '😀'.repeat(25) }),
+    } as const
+    expect(encodeMessage(full).length).toBeLessThan(MAX_PLAINTEXT)
+    const devices = {
+      t: 'dev.list',
+      re: 'r',
+      self: 'a',
+      devices: Array(64).fill({ ...device, name }),
+    } as const
+    expect(encodeMessage(devices).length).toBeLessThan(MAX_PLAINTEXT)
   })
 })

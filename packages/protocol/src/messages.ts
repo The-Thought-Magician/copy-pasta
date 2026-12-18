@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { concat, fromBase64Url, fromUtf8, toBase64Url, utf8 } from './bytes.ts'
+import { deviceAgentMessages, devicePhoneMessages } from './devices.ts'
 import { ProtocolError } from './errors.ts'
 import {
   CHUNK_SIZE,
@@ -64,6 +65,7 @@ const phoneOnly = [
   z.strictObject({ t: z.literal('features.get'), re }),
   z.strictObject({ t: z.literal('status.get'), re }),
   z.strictObject({ t: z.literal('link.open'), re, url: link }),
+  ...devicePhoneMessages,
 ] as const
 
 const agentOnly = [
@@ -112,6 +114,7 @@ const agentOnly = [
       .strictObject({ percent: z.number().int().min(0).max(100), charging: z.boolean() })
       .nullable(),
   }),
+  ...deviceAgentMessages,
 ] as const
 
 const eitherWay = [

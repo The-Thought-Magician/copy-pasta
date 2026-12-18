@@ -8,6 +8,7 @@ import { randomBytes, toBase64Url } from '@copy-pasta/protocol'
 import { Redis } from 'ioredis'
 import { spawn } from 'node-pty'
 import qrcode from 'qrcode-terminal'
+import { openActivity } from './activity.ts'
 import { type Agent, createAgent } from './agent.ts'
 import { createBus, retryDelay } from './bus.ts'
 import { askYesNo, runCli } from './cli.ts'
@@ -16,6 +17,7 @@ import { createInbox } from './inbox.ts'
 import { readRelaySecret, runInit } from './init.ts'
 import { makeLogger } from './log.ts'
 import { openSource } from './outbox.ts'
+import { openOwner } from './owner.ts'
 import { readHidden } from './prompt.ts'
 import { readLine } from './readline.ts'
 import { run } from './run.ts'
@@ -61,6 +63,8 @@ async function serve(): Promise<void> {
   const config = await loadConfig(dir)
   const identity = await loadIdentity(dir)
   const devices = await openDevices(dir)
+  const owner = await openOwner(dir)
+  const activity = await openActivity(join(dir, 'activity.jsonl'), { now: Date.now, log })
   let agent: Agent | undefined
   const bus = createBus({
     timers: realTimers,
@@ -95,6 +99,8 @@ async function serve(): Promise<void> {
     rpId: rpIdOf(config),
     host: hostname(),
     devices,
+    owner,
+    activity,
     terminals,
     clipboard: system.clipboard,
     power: system.power,

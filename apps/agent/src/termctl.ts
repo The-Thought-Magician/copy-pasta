@@ -1,4 +1,4 @@
-import type { AgentMessage, PhoneMessage } from '@copy-pasta/protocol'
+import { ACTIONS, type AgentMessage, type PhoneMessage } from '@copy-pasta/protocol'
 import { type Attachment, TermError, type Terminals, type TermSink } from './terminals.ts'
 
 export type TermMessage = Extract<
@@ -24,10 +24,19 @@ export type TermControl = {
 type TermControlDeps = {
   terminals: Terminals
   allowed(): boolean
+  // The device that sends these messages, and where to write what it does.
+  owner: string
+  audit(action: string, detail?: string): void
   post(message: AgentMessage): Promise<void>
 }
 
-export function createTermControl({ terminals, allowed, post }: TermControlDeps): TermControl {
+export function createTermControl({
+  terminals,
+  allowed,
+  owner,
+  audit,
+  post,
+}: TermControlDeps): TermControl {
   const attached = new Map<string, Attachment>()
 
   const sink: TermSink = {
@@ -57,7 +66,9 @@ export function createTermControl({ terminals, allowed, post }: TermControlDeps)
           message.cols,
           message.rows,
           sink,
+          owner,
         )
+        audit(ACTIONS.terminalOpened, message.shell)
         if (!allowed()) return refuse(attachment, message.re)
         attached.set(id, attachment)
         return post({ t: 'term.opened', re: message.re, id })
@@ -82,7 +93,9 @@ export function createTermControl({ terminals, allowed, post }: TermControlDeps)
       case 'term.kill':
         attached.get(message.id)?.detach()
         attached.delete(message.id)
-        return terminals.kill(message.id)
+        await terminals.kill(message.id)
+        audit(ACTIONS.terminalClosed)
+        return
       case 'term.read':
         return post({ t: 'term.text', re: message.re, text: await terminals.read(message.id) })
       case 'term.line':

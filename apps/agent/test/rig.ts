@@ -1,3 +1,4 @@
+import { join } from 'node:path'
 import {
   type AgentMessage,
   type Channel,
@@ -19,11 +20,13 @@ import {
   toHex,
   unlockChallenge,
 } from '@copy-pasta/protocol'
+import { type Activity, openActivity } from '../src/activity.ts'
 import { type Agent, createAgent } from '../src/agent.ts'
 import type { History, HistoryText } from '../src/clipboard.ts'
 import { createInbox, type Inbox } from '../src/inbox.ts'
 import { makeLogger } from '../src/log.ts'
 import { openSource } from '../src/outbox.ts'
+import { openOwner } from '../src/owner.ts'
 import type { LaptopStatus } from '../src/status.ts'
 import { type Device, type DeviceStore, openDevices } from '../src/store.ts'
 import { type Verifier, webauthn } from '../src/webauthn.ts'
@@ -120,19 +123,27 @@ export async function makeRig(
     wrapOpenSource?: (open: typeof openSource) => typeof openSource
     system?: SystemInfo
     features?: readonly string[]
+    // Keeps an activity log and an owner file in the rig's folder.
+    activity?: boolean
+    // Leaves the owner to the agent's memory, as a laptop without an owner file would.
+    memoryOwner?: boolean
   } = {},
 ) {
   const dir = await scratchDir()
+  const lines: string[] = []
+  const log = makeLogger((line) => lines.push(line))
   const downloads = await scratchDir()
+  const timers = new FakeTimers()
   const identity = await generateIdentity()
   const devices = await openDevices(dir)
-  const timers = new FakeTimers()
+  const activity: Activity | undefined = options.activity
+    ? await openActivity(join(dir, 'activity.jsonl'), { now: timers.now, log })
+    : undefined
+  const owner = await openOwner(dir)
   const terminals = new FakeTerminals()
   const clipboard = new FakeClipboard()
   const power = new FakePower()
   const laptop = new FakeLaptop(options.features ?? [])
-  const lines: string[] = []
-  const log = makeLogger((line) => lines.push(line))
   const inbox = (options.wrapInbox ?? ((plain: Inbox) => plain))(
     createInbox({ downloads: async () => downloads, timers, log }),
   )
@@ -145,6 +156,8 @@ export async function makeRig(
     rpId: RP_ID,
     host: 'laptop',
     devices,
+    ...(options.memoryOwner ? {} : { owner }),
+    ...(activity ? { activity } : {}),
     terminals,
     clipboard,
     power,
@@ -198,12 +211,14 @@ export async function makeRig(
     lines,
     inbox,
     agent,
+    activity,
+    owner,
     published,
     nextPublished,
     failPublish(value: boolean) {
       failPublish = value
     },
-    async addDevice(name = 'My Pixel', counter = 0): Promise<Phone> {
+    async addDevice(name = 'My Pixel', counter = 0, addedAt = timers.now()): Promise<Phone> {
       const phoneIdentity = await generateIdentity()
       const passkey = await makePasskey(ORIGIN, RP_ID)
       const id = toBase64Url(randomBytes(12))
@@ -214,7 +229,7 @@ export async function makeRig(
         credentialId: passkey.credentialId,
         credentialPublicKey: toBase64Url(passkey.cosePublicKey),
         counter,
-        addedAt: timers.now(),
+        addedAt,
       }
       await devices.add(device)
       return new Phone(core, device, phoneIdentity, passkey)

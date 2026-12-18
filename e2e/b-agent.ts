@@ -2,6 +2,7 @@ import { hostname } from 'node:os'
 import { join } from 'node:path'
 import { randomBytes, toBase64Url } from '@copy-pasta/protocol'
 import { Redis } from 'ioredis'
+import { openActivity } from '../apps/agent/src/activity.ts'
 import { createAgent } from '../apps/agent/src/agent.ts'
 import { createBus, retryDelay } from '../apps/agent/src/bus.ts'
 import { createClipboard, POWERSHELL } from '../apps/agent/src/clipboard.ts'
@@ -10,6 +11,7 @@ import { createInbox } from '../apps/agent/src/inbox.ts'
 import { createWindowsLinks } from '../apps/agent/src/links.ts'
 import { makeLogger } from '../apps/agent/src/log.ts'
 import { openSource } from '../apps/agent/src/outbox.ts'
+import { openOwner } from '../apps/agent/src/owner.ts'
 import { createPower } from '../apps/agent/src/power.ts'
 import type { Run } from '../apps/agent/src/run.ts'
 import { createWindowsStatus } from '../apps/agent/src/status.ts'
@@ -90,6 +92,7 @@ const run: Run = async (file, args, options) => {
 const noTerminals: Terminals = {
   load: async () => undefined,
   list: () => [],
+  owners: () => [],
   open: () => Promise.reject(new Error('no terminals in this run')),
   attach: () => Promise.reject(new Error('no terminals in this run')),
   read: () => Promise.reject(new Error('no terminals in this run')),
@@ -100,6 +103,8 @@ const noTerminals: Terminals = {
 const config = await loadConfig(dir)
 const devices = await openDevices(dir)
 const identity = await loadIdentity(dir)
+const owner = await openOwner(dir)
+const activity = await openActivity(join(dir, 'activity.jsonl'), { now: Date.now, log })
 const send = (message: object) => process.send?.(message)
 let agent: ReturnType<typeof createAgent> | undefined
 const bus = createBus({
@@ -124,6 +129,8 @@ agent = createAgent({
   rpId: rpIdOf(config),
   host: hostname(),
   devices,
+  owner,
+  activity,
   terminals: noTerminals,
   clipboard: createClipboard(run),
   power: createPower({ run, wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)) }),
@@ -153,6 +160,7 @@ type Request = {
   enabled?: boolean
   reply?: string
   items?: HistoryItem[]
+  device?: string
 }
 
 async function handle(request: Request): Promise<unknown> {
@@ -180,6 +188,12 @@ async function handle(request: Request): Promise<unknown> {
     case 'status.set':
       statusReply = request.reply ?? ''
       return null
+    case 'devices':
+      return agent?.devices()
+    case 'owner':
+      return agent?.setOwner(request.device ?? '')
+    case 'activity':
+      return agent?.activity()
     case 'links':
       return links
     case 'power':

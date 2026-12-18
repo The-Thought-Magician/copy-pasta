@@ -133,6 +133,11 @@ Phone to agent:
 | `features.get`             | `re`                                                                   |
 | `status.get`               | `re`                                                                   |
 | `link.open`                | `re`, `url` (an `http` or `https` link, see below)                     |
+| `dev.get`                  | `re`                                                                   |
+| `dev.disconnect`           | `re`, `id` (a device id)                                               |
+| `dev.remove`               | `re`, `id`                                                             |
+| `term.who`                 | `re`                                                                   |
+| `activity.get`             | `re`, and `device` (a device id) to see only that device               |
 
 Agent to phone:
 
@@ -151,6 +156,9 @@ Agent to phone:
 | `sys.info`      | `re`, `os` (`wsl`, `linux` or `darwin`), `power` (actions), `shells`             |
 | `features.info` | `re`, `features` (up to 64 names)                                                |
 | `status.info`   | `re`, `uptime` (seconds), `battery` (`{ percent, charging }` or `null`)          |
+| `dev.list`      | `re`, `self` (the asking device), `devices` (up to 64, see below)                |
+| `term.owners`   | `re`, `owners` (list of `{ id, by }`, `by` a device name or `null`)              |
+| `activity.list` | `re`, `entries` (up to 200, newest first, see below)                             |
 
 Either way:
 
@@ -250,6 +258,10 @@ Features today:
 | `status`    | `status.get`               | `status.info`, or `error` with code `failed`                             |
 | `link`      | `link.open` with the `url` | `ok` once the default browser was started, or `error` with code `failed` |
 | `term.text` | `term.read`, `term.line`   | `term.text`, or `error` (see "Terminal text")                            |
+| `devices`        | `dev.get`                  | `dev.list` (see "Devices and activity")                         |
+| `devices.manage` | `dev.disconnect`, `dev.remove` | `ok`, or `error` with code `forbidden` or `unknown`         |
+| `term.owner`     | `term.who`                 | `term.owners`                                                   |
+| `activity`       | `activity.get`             | `activity.list`                                                 |
 
 `status.info` has the seconds since Windows (or the laptop) started, and the battery of the first battery, or `null` for a desktop.
 The phone asks when it connects and then every 60 seconds while the app is open and visible.
@@ -258,6 +270,35 @@ The phone asks when it connects and then every 60 seconds while the app is open 
 Both ends check it, and both use the serialized form (`URL.href`) from then on, so the agent never opens the text it was sent.
 A request that does not pass ends the session like any invalid message.
 The agent starts the default browser with the link as a single argument, never through a shell, and logs that a link was opened with its host only.
+
+## Devices and activity
+
+Four features, one for each thing a phone may ask for: `devices`, `devices.manage`, `term.owner` and `activity`.
+A phone sends their requests only when the name is in `features.info`, and an agent answers a request for a name it did not list with the error `unsupported`.
+The existing `state` and `term.*` messages are not changed: who opened a terminal travels in `term.owners`, which the phone asks for.
+All of them need an unlocked phone, and the answers are dropped if the phone locks first.
+The three reads (`dev.get`, `term.who`, `activity.get`) do not extend the unlock; `dev.disconnect` and `dev.remove` do.
+
+`dev.list` has `self`, the id of the phone that asked, and for each paired device `{ id, name, online, unlocked, seen, owner }`.
+`seen` is the time in milliseconds the device was last connected or disconnected, or `null`; for a device that is online it is the time of the answer.
+There is exactly one owner, as `owner: true`.
+A phone knows it is the owner when its own entry says so, and then shows Disconnect and Remove.
+
+`dev.disconnect` ends the live session of the device at once and locks it, so it must unlock again.
+`dev.remove` does what `copypasta revoke` does.
+Both answer `ok`.
+The laptop refuses them with the error `forbidden` unless the asking device is the owner, and also when the target is the asking device itself.
+An unknown id gets the error `unknown`.
+A phone that is not the owner is refused even for an id that does not exist, so it learns nothing from the answer.
+
+`term.owners` lists `{ id, by }` for every terminal: `by` is the name of the device that opened it, or `null` when the laptop has no record, when that device was removed since, or when the terminal is older than the feature.
+
+`activity.list` has `entries`, newest first, at most 200, each `{ at, id, name, action, detail }`.
+`at` is in milliseconds, `id` and `name` are those of the device, `action` is a name such as `file.received` and `detail` is a short text (up to 100 characters) or empty.
+`action` is any name of 1 to 32 characters of `a-z`, `0-9`, `.` and `-`, and the phone shows a name it does not know as it is, so a newer laptop never ends the session of an older phone.
+The names today: `paired`, `unlocked`, `locked`, `connected`, `disconnected`, `terminal.opened` (detail: the shell), `terminal.closed`, `file.sent` and `file.received` (detail: the size), `clip.read`, `clip.written`, `clip.history`, `link.opened` (detail: the host), `power` (detail: the action), `dropped` and `removed` (detail: who did it).
+`activity.get` with `device` lists only that device.
+A status read is never logged, and nothing the log holds is content: no text, file name, link beyond its host, or screen data.
 
 ## Files
 

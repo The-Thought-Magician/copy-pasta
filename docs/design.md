@@ -101,6 +101,27 @@ The message formats are in [protocol.md](protocol.md).
   Both ends accept only `http` and `https` links of at most 2048 characters without a user name or password, checked with the WHATWG URL parser, and open the serialized form.
   The program is started with the link as one argument and never through a shell: `cmd /c start` is avoided because it would read `&` as a second command.
   The log says only that a link was opened and its host, never the link.
+- Devices: the Devices screen lists every paired phone with its name, whether it is online, unlocked or locked, and when it was last seen.
+  The list comes from the device store (`devices.json`) and the live sessions in the agent.
+  The phone shows only the first 8 characters of an id.
+  The last seen time is the newest `connected` or `disconnected` entry of the activity log, so a phone with none in the kept 1000 entries shows no time.
+- Terminal owner: the laptop records the id of the phone that opened a terminal as the tmux session option `@cp_owner`, next to `@cp_shell`, so it survives a restart of the agent.
+  The phone asks for the names once the list of terminals changes, and a terminal without the option, such as one opened before this feature, shows `opened by unknown`.
+  The existing `state` and `term.*` messages are not changed.
+- Owner device: exactly one paired phone is the owner.
+  The agent keeps its choice in `owner.json` (mode 0600).
+  While that phone is paired it is the owner, and otherwise the phone paired first is, so removing the owner moves the role to the earliest of the rest.
+  `copypasta owner <id>` changes it, and `copypasta devices` marks it.
+  Only an unlocked owner can use Disconnect, which ends the live session of another phone and locks it so that it must unlock again, and Remove, which is the same as `copypasta revoke`.
+  The laptop checks this on every request and answers anyone else with the error `forbidden`; the owner cannot disconnect or remove itself from the phone.
+  This is a guard in the app and not a security boundary: a phone that has a terminal can run `copypasta revoke` on the laptop.
+- Activity log: the laptop appends one JSON line per action to `activity.jsonl` in `~/.config/copy-pasta` (mode 0600), keeps the newest 1000 and rewrites the file with them after 100 more lines.
+  Each line has the time, the phone's id and name, an action name and a short detail.
+  It records paired, unlocked, locked, connected, disconnected, terminal opened and closed, file sent and received (the size only), clipboard read and written, clipboard history read, a link opened (the host only), power actions (the action name), and a phone disconnected or removed by the owner.
+  It never records a status read, which repeats every minute, and never records contents: no typed text, clipboard text, file contents or names, links beyond the host, or screen data.
+  A power action is written before the laptop runs it.
+  The names of all actions are in one list in `packages/protocol/src/devices.ts`, which also holds the names that later features will use (screen viewed, click sent, keys sent, path opened, notification, approval), so a new feature adds one name and one line where it happens.
+  Any unlocked phone can read the newest 200 entries, and `copypasta activity` prints them with their times in UTC; the phone shows them in its own time zone.
 - Features: the phone learns what the laptop can do from a hint and a list (see "Features" in `docs/protocol.md`), so a feature the laptop lacks is hidden, not broken, and any mix of old and new phone and laptop keeps working.
 
 ## Starting at sign-in

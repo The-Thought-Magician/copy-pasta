@@ -154,7 +154,7 @@ describe('load', () => {
     ])
     expect(fake.calls[0]?.file).toBe('tmux')
     expect(fake.calls[0]?.args).toEqual(
-      tmux('list-sessions', '-F', '#{session_name}\t#{@cp_shell}'),
+      tmux('list-sessions', '-F', '#{session_name}\t#{@cp_shell}\t#{@cp_owner}'),
     )
   })
 
@@ -195,6 +195,69 @@ describe('load', () => {
     fake.results.push(ok(''))
     await terminals.load()
     expect(terminals.list()).toEqual([])
+  })
+})
+
+describe('terminal owner', () => {
+  it('records the device that opened a terminal in the tmux session', async () => {
+    const { fake, terminals } = setup()
+    await terminals.open('zsh', 100, 30, sink().value, 'dev-1')
+    expect(fake.calls[0]?.args.slice(-12)).toEqual([
+      ';',
+      'set-option',
+      '-t',
+      `=${ID}:`,
+      '@cp_shell',
+      'zsh',
+      ';',
+      'set-option',
+      '-t',
+      `=${ID}:`,
+      '@cp_owner',
+      'dev-1',
+    ])
+    expect(terminals.owners()).toEqual([{ id: ID, owner: 'dev-1' }])
+  })
+
+  it('has no owner for a terminal opened without one', async () => {
+    const { fake, terminals } = setup()
+    await terminals.open('zsh', 100, 30, sink().value)
+    expect(fake.calls[0]?.args).not.toContain('@cp_owner')
+    expect(terminals.owners()).toEqual([{ id: ID, owner: undefined }])
+  })
+
+  it('reads the owner back after a restart, and none for an older terminal or a bad value', async () => {
+    const { fake, terminals } = setup()
+    fake.results.push(
+      ok(`${ID}\tzsh\tdev-1\n${ID2}\tzsh\t\n${'C'.repeat(22)}\tzsh\ta b\n${'D'.repeat(22)}\tzsh\n`),
+    )
+    await terminals.load()
+    expect(terminals.owners()).toEqual([
+      { id: ID, owner: 'dev-1' },
+      { id: ID2, owner: undefined },
+      { id: 'C'.repeat(22), owner: undefined },
+      { id: 'D'.repeat(22), owner: undefined },
+    ])
+  })
+
+  it('forgets the owner of a terminal that is closed', async () => {
+    const { fake, terminals } = setup()
+    await terminals.open('zsh', 100, 30, sink().value, 'dev-1')
+    await terminals.kill(ID)
+    expect(terminals.owners()).toEqual([])
+    await terminals.open('zsh', 100, 30, sink().value, 'dev-1')
+    fake.results.push(ok(''))
+    await terminals.load()
+    expect(terminals.owners()).toEqual([])
+  })
+
+  it('forgets the owner of a terminal that tmux no longer lists', async () => {
+    const { fake, spawn, terminals } = setup()
+    await terminals.open('zsh', 100, 30, sink().value, 'dev-1')
+    fake.results.push({ code: 1, stdout: '', stderr: 'no server running on /tmp/x' })
+    spawn.spawned[0]?.pty.emitExit()
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    expect(terminals.owners()).toEqual([])
   })
 })
 
@@ -530,7 +593,7 @@ describe('terminal exit', () => {
     expect(terminals.list()).toEqual([])
     expect(changes()).toBe(2)
     expect(fake.calls.at(-1)?.args).toEqual(
-      tmux('list-sessions', '-F', '#{session_name}\t#{@cp_shell}'),
+      tmux('list-sessions', '-F', '#{session_name}\t#{@cp_shell}\t#{@cp_owner}'),
     )
   })
 

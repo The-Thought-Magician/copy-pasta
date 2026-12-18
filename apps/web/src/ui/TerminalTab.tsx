@@ -4,6 +4,7 @@ import type { CreateTerminal } from '../terminal/xterm.ts'
 import type { Viewport } from '../viewport.ts'
 import { ConfirmDialog } from './ConfirmDialog.tsx'
 import { type Target, TerminalView } from './TerminalView.tsx'
+import { useTermOwners } from './termOwners.ts'
 
 type Props = {
   conn: Connection
@@ -20,6 +21,7 @@ export function TerminalTab({ conn, createTerminal, viewport, clipboard, visible
   const [target, setTarget] = useState<Target | undefined>()
   const [closing, setClosing] = useState<Terminal | undefined>()
   const { system } = snapshot
+  const owners = useTermOwners(conn, snapshot)
   const shells = system?.shells ?? ALL_SHELLS
   // The wire name 'zsh' stands for the Unix shell, which on Linux and macOS may be bash.
   const names = { zsh: system && system.os !== 'wsl' ? 'shell' : 'zsh', powershell: 'PowerShell' }
@@ -64,6 +66,11 @@ export function TerminalTab({ conn, createTerminal, viewport, clipboard, visible
             const name = `${names[term.shell]} ${index + 1}`
             return (
               <li key={term.id} className="row">
+                {owners && (
+                  <p className="term-owner">
+                    {name} · opened by {owners.get(term.id) ?? 'unknown'}
+                  </p>
+                )}
                 <button
                   type="button"
                   className="btn"

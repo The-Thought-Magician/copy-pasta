@@ -183,8 +183,15 @@ export class FakeTerminals implements Terminals {
     return this.terms.map((term) => ({ ...term }))
   }
 
-  async open(shell: Shell, cols: number, rows: number, sink: TermSink) {
+  openers = new Map<string, string>()
+
+  owners(): { id: string; owner: string | undefined }[] {
+    return this.terms.map((term) => ({ id: term.id, owner: this.openers.get(term.id) }))
+  }
+
+  async open(shell: Shell, cols: number, rows: number, sink: TermSink, owner?: string) {
     this.calls.push(`open ${shell} ${cols}x${rows}`)
+    if (owner !== undefined) this.openers.set(this.nextId, owner)
     await this.gate
     if (this.failure) throw this.failure
     const attachment = new FakeAttachment()

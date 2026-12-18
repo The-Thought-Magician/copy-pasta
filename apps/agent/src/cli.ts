@@ -11,6 +11,9 @@ export const HELP = [
   '  pair               pair a new phone (the agent must be running)',
   '  devices            list paired phones',
   '  revoke <id>        forget a phone and end its session at once',
+  '  owner <id>         make a phone the owner, the one that may disconnect and remove others',
+  '  activity           show what the phones did, oldest first, times in UTC',
+  '                     --device <id>  only that phone',
   '  send <file>        send a file to the unlocked phone',
   '  send-text          send standard input as text to the unlocked phone',
   '                     --secret  mark it as a password',
@@ -53,6 +56,19 @@ export function parseArgs(argv: readonly string[]): Parsed {
       return id !== undefined && rest.length === 1
         ? { kind: 'request', request: { cmd: 'revoke', id } }
         : fail('revoke needs one device id')
+    }
+    case 'owner': {
+      const [id] = rest
+      return id !== undefined && rest.length === 1
+        ? { kind: 'request', request: { cmd: 'owner', id } }
+        : fail('owner needs one device id')
+    }
+    case 'activity': {
+      if (rest.length === 0) return { kind: 'request', request: { cmd: 'activity' } }
+      const [flag, device] = rest
+      return flag === '--device' && device !== undefined && rest.length === 2
+        ? { kind: 'request', request: { cmd: 'activity', device } }
+        : fail('activity takes only --device <id>')
     }
     case 'send': {
       const [path] = rest
