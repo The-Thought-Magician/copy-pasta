@@ -26,8 +26,8 @@ function fakePushManager(sub: { endpoint: string; p256dh: string; auth: string }
   const bytes = (text: string) =>
     Uint8Array.from(atob(text.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0))
   const w = window as unknown as Record<string, unknown>
-  w.__push = { asked: [] as string[], unsubscribed: 0 }
-  const state = w.__push as { asked: string[]; unsubscribed: number }
+  w.__push = { asked: [] as string[], unsubscribed: 0, scopes: [] as string[] }
+  const state = w.__push as { asked: string[]; unsubscribed: number; scopes: string[] }
   let current: unknown = null
   const made = () => ({
     endpoint: sub.endpoint,
@@ -39,6 +39,9 @@ function fakePushManager(sub: { endpoint: string; p256dh: string; auth: string }
     },
   })
   const registration = {
+    active: { state: 'activated', addEventListener: () => {} },
+    waiting: null,
+    installing: null,
     pushManager: {
       getSubscription: async () => current,
       subscribe: async (options: { applicationServerKey: Uint8Array }) => {
@@ -53,8 +56,12 @@ function fakePushManager(sub: { endpoint: string; p256dh: string; auth: string }
       },
     },
   }
-  Object.defineProperty(navigator.serviceWorker, 'ready', {
-    get: () => Promise.resolve(registration),
+  // Each laptop has its own scope, so its subscription is its own.
+  Object.defineProperty(navigator.serviceWorker, 'register', {
+    value: async (_url: string, options: { scope: string }) => {
+      state.scopes.push(options.scope)
+      return registration
+    },
     configurable: true,
   })
   Object.defineProperty(window, 'Notification', {
@@ -120,6 +127,10 @@ export async function notifyChecks(phone: Phone, stack: Stack): Promise<void> {
     const asked = await page.evaluate(
       () => (window as unknown as { __push: { asked: string[] } }).__push.asked,
     )
+    const scopes = await page.evaluate(
+      () => (window as unknown as { __push: { scopes: string[] } }).__push.scopes,
+    )
+    assert.ok(scopes.length > 0 && scopes.every((scope) => /^\/l\/[0-9a-f]{8}\/$/.test(scope)))
     assert.equal(asked.length, 1)
     assert.equal(Buffer.from(asked[0] ?? '', 'base64url').length, 65)
     assert.equal(statSync(join(config, 'push.json')).mode & 0o777, 0o600)

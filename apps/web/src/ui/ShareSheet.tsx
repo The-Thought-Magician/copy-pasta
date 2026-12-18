@@ -172,6 +172,14 @@ export function ShareSheet({
       <div className="dialog share-sheet" role="dialog" aria-modal="true" aria-labelledby={titleId}>
         <h2 id={titleId}>Send to laptop</h2>
         <p className="share-target">To {laptopName}</p>
+        <p className="share-source">Shared from another app</p>
+        {item.replaced && <p role="status">This replaced an earlier share that was not sent.</p>}
+        {item.left !== undefined && (
+          <p role="status">
+            {item.left === 1 ? '1 file was' : `${item.left} files were`} left out: at most 10 files
+            and 100 MB together.
+          </p>
+        )}
         {text !== '' && (
           <p className="share-preview">
             {text.length > PREVIEW ? `${text.slice(0, PREVIEW)}...` : text}

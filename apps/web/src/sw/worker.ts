@@ -1,7 +1,13 @@
 import { SHARE_PATH, type Shared, sharedFromForm } from '../share.ts'
 
 type Respondable = {
-  request: { url: string; method: string; mode: string; formData(): Promise<FormData> }
+  request: {
+    url: string
+    method: string
+    mode: string
+    headers: { get(name: string): string | null }
+    formData(): Promise<FormData>
+  }
   respondWith(response: Promise<Response>): void
 }
 
@@ -68,11 +74,18 @@ export function installWorker(scope: WorkerScope, options: WorkerOptions): void 
       url.origin === scope.location.origin &&
       url.pathname === SHARE_PATH
     ) {
+      // A share from the phone's share menu is a navigation with no web page behind it, so the browser marks it `none`
+      // (or sends no mark, in an older browser). A form on another site is `cross-site` or `same-site` and is refused,
+      // so that no page can plant a share. This reading of Fetch Metadata is not tested on every phone.
+      const site = event.request.headers.get('Sec-Fetch-Site')
+      const fromPage = site === 'cross-site' || site === 'same-site'
       // The share is kept on the phone and the app opens; a share that cannot be kept opens the app with nothing to send.
+      const read: Promise<FormData | undefined> = fromPage
+        ? Promise.resolve(undefined)
+        : event.request.formData()
       event.respondWith(
-        event.request
-          .formData()
-          .then((form) => sharedFromForm(form, options.now()))
+        read
+          .then((form) => form && sharedFromForm(form, options.now()))
           .then((item) => item && options.shares.put(item))
           .catch(() => undefined)
           .then(() => Response.redirect(`${scope.location.origin}/`, 303)),
