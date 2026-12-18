@@ -13,6 +13,7 @@ export type TermMessage = Extract<
       | 'term.kill'
       | 'term.read'
       | 'term.line'
+      | 'term.typed'
   }
 >
 
@@ -89,6 +90,9 @@ export function createTermControl({
       case 'term.detach':
         attached.get(message.id)?.detach()
         attached.delete(message.id)
+        return
+      case 'term.typed':
+        audit(ACTIONS.textTyped, `${message.length} characters`)
         return
       case 'term.kill':
         attached.get(message.id)?.detach()

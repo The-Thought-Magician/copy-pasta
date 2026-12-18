@@ -94,6 +94,12 @@ const phoneOnly = [
   z.strictObject({ t: z.literal('term.input'), id: idSchema, data: limitedText }),
   z.strictObject({ t: z.literal('term.resize'), id: idSchema, cols, rows }),
   z.strictObject({ t: z.literal('term.detach'), id: idSchema }),
+  // Tells the laptop how many characters a saved command typed into a terminal; the text itself is only in `term.input`.
+  z.strictObject({
+    t: z.literal('term.typed'),
+    id: idSchema,
+    length: z.number().int().min(1).max(MAX_TYPED),
+  }),
   z.strictObject({ t: z.literal('term.kill'), id: idSchema }),
   z.strictObject({ t: z.literal('term.read'), re, id: idSchema }),
   z.strictObject({ t: z.literal('term.line'), re, id: idSchema, row: screenRow }),

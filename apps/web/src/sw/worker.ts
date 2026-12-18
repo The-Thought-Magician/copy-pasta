@@ -1,5 +1,7 @@
+import { SHARE_PATH, type Shared, sharedFromForm } from '../share.ts'
+
 type Respondable = {
-  request: { url: string; method: string; mode: string }
+  request: { url: string; method: string; mode: string; formData(): Promise<FormData> }
   respondWith(response: Promise<Response>): void
 }
 
@@ -21,7 +23,13 @@ export type WorkerScope = {
   location: { origin: string }
 }
 
-export type WorkerOptions = { version: string; shell: string[] }
+export type WorkerOptions = {
+  version: string
+  shell: string[]
+  // Where a share from the phone's share menu waits for the app to open.
+  shares: { put(item: Shared): Promise<void> }
+  now(): number
+}
 
 const PREFIX = 'copy-pasta-'
 
@@ -55,6 +63,22 @@ export function installWorker(scope: WorkerScope, options: WorkerOptions): void 
 
   scope.addEventListener('fetch', (event: Respondable) => {
     const url = new URL(event.request.url)
+    if (
+      event.request.method === 'POST' &&
+      url.origin === scope.location.origin &&
+      url.pathname === SHARE_PATH
+    ) {
+      // The share is kept on the phone and the app opens; a share that cannot be kept opens the app with nothing to send.
+      event.respondWith(
+        event.request
+          .formData()
+          .then((form) => sharedFromForm(form, options.now()))
+          .then((item) => item && options.shares.put(item))
+          .catch(() => undefined)
+          .then(() => Response.redirect(`${scope.location.origin}/`, 303)),
+      )
+      return
+    }
     if (event.request.method !== 'GET' || url.origin !== scope.location.origin) return
     if (url.pathname.startsWith('/api/')) return
     if (event.request.mode === 'navigate') {

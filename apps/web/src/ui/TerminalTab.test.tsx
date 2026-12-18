@@ -5,8 +5,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { FakeConnection } from '../../test/fake-connection.ts'
 import { FakeViewport, fakeTerminals } from '../../test/fake-terminal.ts'
 import { RequestError } from '../net/connection.ts'
+import type { SavedCommand } from '../storage.ts'
 import { LEAVE_SCROLLBACK } from '../terminal/keys.ts'
 import { TerminalTab } from './TerminalTab.tsx'
+
+const NO_COMMANDS = { load: async () => [], save: async () => {} }
 
 const ID = randomId()
 const OTHER = randomId()
@@ -16,6 +19,8 @@ function setup(
     terms?: { id: string; shell: 'zsh' | 'powershell' }[]
     system?: SystemInfo
     termText?: boolean
+    typed?: boolean
+    saved?: SavedCommand[]
   } = {},
 ) {
   const conn = new FakeConnection()
@@ -23,21 +28,30 @@ function setup(
     ...conn.snapshot,
     terms: options.terms ?? [],
     system: options.system,
-    features: options.termText ? ['status', 'term.text'] : ['status'],
+    features: [
+      'status',
+      ...(options.termText ? ['term.text'] : []),
+      ...(options.typed ? ['term.typed'] : []),
+    ],
   }
   const terminals = fakeTerminals()
   const viewport = new FakeViewport()
   const clipboard = { readText: vi.fn(async () => 'pasted text'), writeText: vi.fn(async () => {}) }
+  const commands = {
+    load: vi.fn(async () => options.saved ?? []),
+    save: vi.fn(async (_list: SavedCommand[]) => {}),
+  }
   const view = render(
     <TerminalTab
       conn={conn}
       createTerminal={terminals.create}
       viewport={viewport}
       clipboard={clipboard}
+      commands={commands}
       visible
     />,
   )
-  return { conn, terminals, viewport, clipboard, view, user: userEvent.setup() }
+  return { conn, terminals, viewport, clipboard, commands, view, user: userEvent.setup() }
 }
 
 async function openNew(s: ReturnType<typeof setup>, shell = 'zsh') {
@@ -651,6 +665,7 @@ describe('size and connection', () => {
         createTerminal={terminals.create}
         viewport={viewport}
         clipboard={clipboard}
+        commands={NO_COMMANDS}
         visible={false}
       />,
     )
@@ -663,6 +678,7 @@ describe('size and connection', () => {
         createTerminal={terminals.create}
         viewport={viewport}
         clipboard={clipboard}
+        commands={NO_COMMANDS}
         visible
       />,
     )
@@ -933,6 +949,7 @@ describe('the text of the terminal', () => {
         createTerminal={s.terminals.create}
         viewport={s.viewport}
         clipboard={s.clipboard}
+        commands={NO_COMMANDS}
         visible={false}
       />,
     )
@@ -952,6 +969,7 @@ describe('the text of the terminal', () => {
             createTerminal={s.terminals.create}
             viewport={s.viewport}
             clipboard={s.clipboard}
+            commands={NO_COMMANDS}
             visible={false}
           />,
         ),
@@ -1095,5 +1113,110 @@ describe('tapping a line to copy it', () => {
     await s.user.click(screen.getByRole('button', { name: 'Copy' }))
     await waitFor(() => expect(s.clipboard.writeText).toHaveBeenCalledWith(LINE.slice(0, 10)))
     expect(s.conn.waiting).toHaveLength(1)
+  })
+})
+
+describe('saved commands', () => {
+  const saved: SavedCommand[] = [
+    { id: 'a', text: 'git status', enter: true },
+    { id: 'b', text: 'npm test', enter: false },
+  ]
+
+  async function openList(s: ReturnType<typeof setup>) {
+    await openNew(s)
+    await s.user.click(screen.getByRole('button', { name: 'Commands' }))
+    await screen.findByRole('dialog', { name: 'Commands' })
+  }
+
+  it('has no Commands button until a terminal is open', () => {
+    setup({ saved })
+    expect(screen.queryByRole('button', { name: 'Commands' })).toBeNull()
+  })
+
+  it('pastes a saved command into the terminal and presses Enter when asked', async () => {
+    const s = setup({ saved })
+    await openList(s)
+    await s.user.click(screen.getByRole('button', { name: 'Type git status' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(s.terminals.last.pasted).toEqual(['git status'])
+    expect(inputs(s.conn)).toEqual(['git status', '\r'])
+    expect(s.terminals.last.calls).toContain('settle')
+  })
+
+  it('types a command without Enter when that option is off', async () => {
+    const s = setup({ saved })
+    await openList(s)
+    await s.user.click(screen.getByRole('button', { name: 'Type npm test' }))
+    expect(inputs(s.conn)).toEqual(['npm test'])
+  })
+
+  it('does not let a held Ctrl change the pasted text', async () => {
+    const s = setup({ saved })
+    await openNew(s)
+    await s.user.click(screen.getByRole('button', { name: 'Ctrl' }))
+    await s.user.click(screen.getByRole('button', { name: 'Commands' }))
+    await s.user.click(await screen.findByRole('button', { name: 'Type npm test' }))
+    expect(inputs(s.conn)).toEqual(['npm test'])
+    expect(screen.getByRole('button', { name: 'Ctrl' })).toHaveAttribute('aria-pressed', 'false')
+  })
+
+  it('tells a laptop that lists term.typed how long the command was, never what it was', async () => {
+    const s = setup({ saved, typed: true })
+    await openList(s)
+    await s.user.click(screen.getByRole('button', { name: 'Type git status' }))
+    expect(s.conn.sent.at(-1)).toEqual({ t: 'term.typed', id: ID, length: 10 })
+  })
+
+  it('does not send term.typed to a laptop that does not list it', async () => {
+    const s = setup({ saved })
+    await openList(s)
+    await s.user.click(screen.getByRole('button', { name: 'Type git status' }))
+    expect(s.conn.sent.some((m) => m.t === 'term.typed')).toBe(false)
+  })
+
+  it('does nothing when the session ended before the tap', async () => {
+    const s = setup({ saved })
+    await openList(s)
+    act(() => s.conn.emit({ t: 'term.exit', id: ID }))
+    await s.user.click(screen.getByRole('button', { name: 'Type git status' }))
+    expect(inputs(s.conn)).toEqual([])
+  })
+
+  it('saves added, edited and removed commands to the store', async () => {
+    const s = setup({ saved })
+    await openList(s)
+    await s.user.click(screen.getByRole('button', { name: 'Add a command' }))
+    await s.user.type(screen.getByLabelText('Command'), 'htop')
+    await s.user.click(screen.getByRole('button', { name: 'Save' }))
+    expect(s.commands.save.mock.lastCall?.[0].map((c) => c.text)).toEqual([
+      'git status',
+      'npm test',
+      'htop',
+    ])
+  })
+
+  it('says when the commands cannot be read or saved', async () => {
+    const s = setup({ saved })
+    s.commands.load.mockRejectedValueOnce(new Error('denied'))
+    await openNew(s)
+    await s.user.click(screen.getByRole('button', { name: 'Commands' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not read')
+    s.commands.save.mockRejectedValueOnce(new Error('full'))
+    await s.user.click(screen.getByRole('button', { name: 'Add a command' }))
+    await s.user.type(screen.getByLabelText('Command'), 'x')
+    await s.user.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not save')
+    await s.user.click(screen.getByRole('button', { name: 'Add a command' }))
+    await s.user.type(screen.getByLabelText('Command'), 'y')
+    await s.user.click(screen.getByRole('button', { name: 'Save' }))
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('closes the list without typing anything', async () => {
+    const s = setup({ saved })
+    await openList(s)
+    await s.user.keyboard('{Escape}')
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(inputs(s.conn)).toEqual([])
   })
 })

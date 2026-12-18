@@ -3,7 +3,7 @@ import type { Connection, Terminal } from '../net/connection.ts'
 import type { CreateTerminal } from '../terminal/xterm.ts'
 import type { Viewport } from '../viewport.ts'
 import { ConfirmDialog } from './ConfirmDialog.tsx'
-import { type Target, TerminalView } from './TerminalView.tsx'
+import { type CommandStore, type Target, TerminalView } from './TerminalView.tsx'
 import { useTermOwners } from './termOwners.ts'
 
 type Props = {
@@ -11,12 +11,20 @@ type Props = {
   createTerminal: CreateTerminal
   viewport: Viewport
   clipboard: { readText(): Promise<string>; writeText(text: string): Promise<void> }
+  commands: CommandStore
   visible: boolean
 }
 
 const ALL_SHELLS = ['zsh', 'powershell']
 
-export function TerminalTab({ conn, createTerminal, viewport, clipboard, visible }: Props) {
+export function TerminalTab({
+  conn,
+  createTerminal,
+  viewport,
+  clipboard,
+  commands,
+  visible,
+}: Props) {
   const snapshot = useSyncExternalStore(conn.subscribe, conn.getSnapshot)
   const [target, setTarget] = useState<Target | undefined>()
   const [closing, setClosing] = useState<Terminal | undefined>()
@@ -33,6 +41,7 @@ export function TerminalTab({ conn, createTerminal, viewport, clipboard, visible
         createTerminal={createTerminal}
         viewport={viewport}
         clipboard={clipboard}
+        commands={commands}
         target={target}
         visible={visible}
         onLeave={() => setTarget(undefined)}
