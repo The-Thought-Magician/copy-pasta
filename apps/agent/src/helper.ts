@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { checkShot, type Desktop, DesktopError, plan, type Shot } from './desktop.ts'
+import { checkShot, type Desktop, DesktopError, framed, plan, type Shot } from './desktop.ts'
 import type { Run } from './run.ts'
 
 // The Windows helper service (apps/agent/helper). The agent reaches it through the client mode of its exe,
@@ -108,17 +108,45 @@ export function createHelper(run: Run): Helper {
   }
 }
 
+// The picture is not there for a phone that cannot see the desktop: the lock screen, or a secure desktop.
+const unseen = (error: unknown): boolean =>
+  error instanceof DesktopError && (error.code === 'desktop_locked' || error.code === 'no_desktop')
+
 // With the helper, the screen and the input go through it, so they reach the lock screen, UAC prompts and
-// elevated windows. Without it, or when its service is not running, the plain PowerShell desktop is used.
+// elevated windows. Without it, or when its service is not running, the plain desktop is used.
+// A single monitor, the monitor list and the live view come from the plain desktop first, which is the faster
+// one; they turn to the helper's whole-desktop picture only when the plain desktop sees nothing.
 export function createHelperDesktop(helper: Helper, fallback: Desktop): Desktop {
+  const { monitors, watch } = fallback
   return {
-    async capture() {
-      return (await helper.capture()) ?? fallback.capture()
+    async capture(monitor) {
+      if (monitor === undefined) return (await helper.capture()) ?? fallback.capture()
+      try {
+        return await fallback.capture(monitor)
+      } catch (error) {
+        const shot = unseen(error) ? await helper.capture() : undefined
+        if (!shot) throw error
+        return shot
+      }
     },
     async act(action, geometry) {
       const ops = plan(action, geometry)
       if (!(await helper.input(ops))) await fallback.act(action, geometry)
     },
+    ...(monitors ? { monitors: () => monitors.call(fallback) } : {}),
+    ...(watch
+      ? {
+          async watch(look) {
+            try {
+              return await watch.call(fallback, look)
+            } catch (error) {
+              const shot = unseen(error) ? await helper.capture() : undefined
+              if (!shot) throw error
+              return framed(shot, look.since)
+            }
+          },
+        }
+      : {}),
   }
 }
 

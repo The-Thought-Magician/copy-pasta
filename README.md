@@ -42,6 +42,9 @@ Everything between them is encrypted end to end, so the server in the middle can
   Without the optional Windows helper, Windows does not allow input on the lock screen, on User Account Control prompts or on Ctrl+Alt+Del, and the phone says so.
   With the helper installed (see below), the screen and input also reach the lock screen, UAC prompts and administrator windows.
   An unlocked paired phone can now see the screen and control the mouse and keyboard, so lock the phone and revoke a lost one.
+  With more than one monitor, buttons `1`, `2` and `All` pick what the tab shows; the phone remembers the choice for each laptop, and taps land on the monitor you picked.
+  The Live button, on by default while the tab is open, shows the screen as it changes: a frame is sent only when something changed, about 2 or 3 a second through the relay and up to 10 a second on a direct link, and rougher when the phone falls behind. Refresh still takes one picture.
+  The laptop starts one small worker program on the first screen or input request, so a picture takes a fraction of a second instead of one to two seconds, and ends it after five idle minutes. It is built once from source with the compiler that comes with Windows, into `%LOCALAPPDATA%\copy-pasta`.
   Linux and macOS list it only when the tools it needs are installed, and mark it experimental, never run on a real desktop: X11 with `xdotool` and ImageMagick, Wayland on wlroots compositors with `grim` and `ydotool`, and macOS with its own tools after you allow Screen Recording and Accessibility once.
   GNOME and KDE on Wayland block both for a plain program, so the phone hides the tab there, and `copypasta status` says why.
   See `docs/setup.md`.

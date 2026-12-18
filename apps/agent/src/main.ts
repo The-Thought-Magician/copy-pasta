@@ -167,6 +167,7 @@ async function serve(): Promise<void> {
   })
   log('agent.stopping')
   agent.stop()
+  system.laptop.close?.()
   stopSweeping()
   stopDdns()
   await bus.stop()

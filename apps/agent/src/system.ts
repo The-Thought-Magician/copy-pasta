@@ -1,7 +1,8 @@
-import type { SystemInfo } from '@copy-pasta/protocol'
+import { FEATURE_LIVE, FEATURE_MONITORS, type SystemInfo } from '@copy-pasta/protocol'
 import { type Clipboard, createClipboard } from './clipboard.ts'
 import { createWindowsDesktop, type Desktop } from './desktop.ts'
 import { createDownloadsFinder } from './downloads.ts'
+import { createFastDesktop } from './fastdesktop.ts'
 import { createHelper, createHelperDesktop, createHelperState } from './helper.ts'
 import { createUnixLinks, createWindowsLinks, type Links } from './links.ts'
 import { createWindowsPaths, type Paths } from './paths.ts'
@@ -9,17 +10,27 @@ import { createPower, type Power } from './power.ts'
 import type { Run } from './run.ts'
 import { createUnixStatus, createWindowsStatus, type Status } from './status.ts'
 import { defaultCommands, type Shell, type ShellCommand } from './terminals.ts'
+import { realTimers } from './timers.ts'
 import { createUnixClipboard } from './unixclip.ts'
 import { createUnixDesktop } from './unixdesktop.ts'
 import { createUnixDownloads } from './unixdownloads.ts'
 import { createUnixPower } from './unixpower.ts'
+import { createWorker, spawnWorker } from './worker.ts'
+import { createInstaller, nodeFiles } from './workerexe.ts'
 
 export type Os = SystemInfo['os']
 type Commands = Partial<Record<Shell, ShellCommand>>
 
 const FEATURES = ['status', 'link']
 // Windows lists the desktop features always. Linux and macOS list them only when their tools are there.
-const WINDOWS_FEATURES = [...FEATURES, 'screen', 'input', 'open.path']
+const WINDOWS_FEATURES = [
+  ...FEATURES,
+  'screen',
+  'input',
+  'open.path',
+  FEATURE_MONITORS,
+  FEATURE_LIVE,
+]
 
 export const WSL_SYSTEM: SystemInfo = {
   os: 'wsl',
@@ -59,6 +70,8 @@ export type Laptop = {
   // The Windows helper: looks again at what it can do, and unlocks the screen. `features` follows the last refresh.
   refresh?: () => Promise<void>
   unlock?: () => Promise<void>
+  // Ends what the laptop keeps running, such as the Windows worker. Called when the agent stops.
+  close?: () => void
   // Why a feature is off, for `copypasta status`.
   notes?: () => string[]
 }
@@ -90,6 +103,12 @@ export function buildSystem(
   if (os === 'wsl') {
     const helper = createHelper(run)
     const state = createHelperState(helper)
+    // One worker for the screen and the input, started on the first request and ended after five idle minutes.
+    const worker = createWorker({
+      install: createInstaller({ run, files: nodeFiles }),
+      spawn: spawnWorker,
+      timers: realTimers,
+    })
     return {
       info: WSL_SYSTEM,
       clipboard: createClipboard(run),
@@ -102,7 +121,8 @@ export function buildSystem(
         },
         status: createWindowsStatus(run),
         links: createWindowsLinks(run),
-        desktop: createHelperDesktop(helper, createWindowsDesktop(run)),
+        desktop: createHelperDesktop(helper, createFastDesktop(worker, createWindowsDesktop(run))),
+        close: () => worker.close(),
         paths: createWindowsPaths({ run, home }),
         refresh: state.refresh,
         unlock: state.unlock,

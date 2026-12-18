@@ -22,6 +22,7 @@ import {
 import { parseLink } from './link.ts'
 import { pushAgentMessages, pushPhoneMessages } from './push.ts'
 import { b64uSchema, historyIdSchema, idSchema, parseOrThrow, tokenSchema } from './schemas.ts'
+import { screenLiveAgentMessages, screenLivePhoneMessages, screenPart } from './screenlive.ts'
 import { assertionSchema } from './webauthn.ts'
 
 const re = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/)
@@ -74,14 +75,6 @@ const modifiers = z
   .max(MODIFIERS.length)
   .refine((list) => new Set(list).size === list.length)
 const pathText = z.string().max(MAX_PATH).refine(isPath)
-const screenPart = z.string().refine((text) => {
-  try {
-    const size = fromBase64Url(text).length
-    return size >= 1 && size <= SCREEN_PART
-  } catch {
-    return false
-  }
-})
 const fileSize = z.number().int().min(0).max(MAX_FILE_SIZE)
 
 const phoneOnly = [
@@ -138,6 +131,7 @@ const phoneOnly = [
   z.strictObject({ t: z.literal('open.path'), re, path: pathText }),
   z.strictObject({ t: z.literal('open.place'), re, place: z.enum(PLACES) }),
   z.strictObject({ t: z.literal('desk.unlock'), re }),
+  ...screenLivePhoneMessages,
   ...pushPhoneMessages,
 ] as const
 
@@ -218,6 +212,7 @@ const agentOnly = [
     desktopWidth: z.number().int().min(1),
     desktopHeight: z.number().int().min(1),
   }),
+  ...screenLiveAgentMessages,
 ] as const
 
 const eitherWay = [

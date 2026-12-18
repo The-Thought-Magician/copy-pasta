@@ -3,8 +3,11 @@ import { FakeRun } from '../test/fakes.ts'
 import { POWERSHELL } from './clipboard.ts'
 import {
   type Action,
+  type Area,
+  checkShot,
   createWindowsDesktop,
   DesktopError,
+  framed,
   type Geometry,
   inputScript,
   parseCapture,
@@ -329,5 +332,96 @@ describe('input', () => {
     expect(await first).toBe('failed first')
     await second
     expect(order).toEqual(['start capture', 'end capture', 'start input', 'end input'])
+  })
+})
+
+describe('pointing in a picture of one monitor', () => {
+  // Two monitors side by side: the left one 1920 by 1080, the main one 2560 by 1440 to its right.
+  // The virtual desktop is 4480 by 1440, starting at -1920.
+  const desktop = { left: -1920, top: 0, desktopWidth: 4480, desktopHeight: 1440 }
+  const main: Geometry = {
+    ...desktop,
+    width: 1280,
+    height: 720,
+    area: { left: 0, top: 0, width: 2560, height: 1440 },
+  }
+  const side: Geometry = {
+    ...desktop,
+    width: 1600,
+    height: 900,
+    area: { left: -1920, top: 0, width: 1920, height: 1080 },
+  }
+  // The value that SendInput wants for a pixel of the desktop, with half a pixel to land in the middle.
+  const abs = (pixel: number, size: number) => Math.round((pixel * 65536) / size)
+
+  it('lands on the monitor, scaled from the picture to its pixels', () => {
+    // Picture pixel (0, 0) of the main monitor is its pixel (1, 1) at the middle of the first two pixels.
+    expect(plan(mouse('move', 0, 0), main)).toEqual([0, abs(1920 + 1, 4480), abs(1, 1440)])
+    // The last picture pixel of the main monitor is near its bottom right corner.
+    expect(plan(mouse('move', 1279, 719), main)).toEqual([
+      0,
+      abs(1920 + 2559, 4480),
+      abs(1439, 1440),
+    ])
+  })
+
+  it('lands on a monitor to the left of the main one, where the desktop starts at a negative number', () => {
+    expect(plan(mouse('move', 0, 0), side)).toEqual([0, abs(0.6, 4480), abs(0.6, 1440)])
+    expect(plan(mouse('move', 800, 450), side)).toEqual([
+      0,
+      abs(960 + 0.6, 4480),
+      abs(540 + 0.6, 1440),
+    ])
+  })
+
+  it('keeps the click, the drag and the scroll on the monitor', () => {
+    expect(plan(mouse('click', 0, 0), side).slice(0, 3)).toEqual([
+      0,
+      abs(0.6, 4480),
+      abs(0.6, 1440),
+    ])
+    const ops = plan({ t: 'input.drag', re: 'r', x: 0, y: 0, toX: 1599, toY: 899 }, side)
+    expect(ops.slice(0, 3)).toEqual([0, abs(0.6, 4480), abs(0.6, 1440)])
+    expect(ops.slice(-9, -6)).toEqual([0, abs(1920 - 0.6, 4480), abs(1080 - 0.6, 1440)])
+    expect(plan({ t: 'input.scroll', re: 'r', x: 800, y: 450, steps: 2 }, side).slice(-3)).toEqual([
+      2, 240, 0,
+    ])
+  })
+
+  it('still refuses a point outside the picture of the monitor', () => {
+    expect(() => plan(mouse('click', 1280, 0), main)).toThrow(
+      expect.objectContaining({ code: 'out_of_range' }),
+    )
+  })
+
+  it('does not change the numbers for a picture of the whole desktop', () => {
+    expect(plan(mouse('move', 799, 449), geometry)).toEqual([0, 32748, 32732])
+  })
+
+  it('accepts a picture of an area inside the desktop and refuses one outside', () => {
+    const jpeg = Buffer.from([0xff, 0xd8, 0xff, 1])
+    expect(checkShot(main, jpeg).area).toEqual(main.area)
+    const bad = (area: Area) => () => checkShot({ ...main, area }, jpeg)
+    expect(bad({ left: -1921, top: 0, width: 100, height: 100 })).toThrow()
+    expect(bad({ left: 0, top: -1, width: 100, height: 100 })).toThrow()
+    expect(bad({ left: 2000, top: 0, width: 2561, height: 100 })).toThrow()
+    expect(bad({ left: 0, top: 0, width: 100, height: 1441 })).toThrow()
+    expect(bad({ left: 0, top: 0, width: 0, height: 100 })).toThrow()
+    expect(bad({ left: 0, top: 0, width: 100, height: 0 })).toThrow()
+  })
+})
+
+describe('framed', () => {
+  const shot = { jpeg: JPEG, ...geometry }
+
+  it('says nothing changed when the bytes hash to the last hash', () => {
+    const first = framed(shot, undefined)
+    expect(first).toMatchObject({ jpeg: JPEG, width: 1600 })
+    const hash = 'hash' in first ? first.hash : ''
+    expect(hash).toMatch(/^[0-9a-f]{16}$/)
+    expect(framed(shot, hash)).toEqual({ same: true, hash })
+    expect(framed({ ...shot, jpeg: Buffer.from([0xff, 0xd8, 0xff, 9]) }, hash)).toHaveProperty(
+      'jpeg',
+    )
   })
 })

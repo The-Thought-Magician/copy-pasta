@@ -178,6 +178,95 @@ describe('the desktop through the helper', () => {
   })
 })
 
+describe('the helper desktop with monitors and live frames', () => {
+  const shot = { jpeg: JPEG, ...geometry }
+  function setup(options: { plain?: 'locked' | 'ok' | 'other'; full?: boolean } = {}) {
+    const fake = new FakeRun()
+    const seen: unknown[] = []
+    const fail = (code: ConstructorParameters<typeof DesktopError>[0]) =>
+      Promise.reject(new DesktopError(code))
+    const plain: Desktop = {
+      capture: async (monitor) => {
+        seen.push(['capture', monitor])
+        if (options.plain === 'locked') return fail('desktop_locked')
+        if (options.plain === 'other') return fail('failed')
+        return shot
+      },
+      act: async () => undefined,
+      monitors: async () => [
+        { id: 1, left: 0, top: 0, width: 1920, height: 1080, primary: true, dpi: 96 },
+      ],
+      watch: async (look) => {
+        seen.push(['watch', look.monitor])
+        if (options.plain === 'locked') return fail('no_desktop')
+        if (options.plain === 'other') return fail('failed')
+        return { same: true, hash: 'h' }
+      },
+    }
+    const bare: Desktop = { capture: async () => shot, act: async () => undefined }
+    return {
+      fake,
+      seen,
+      desktop: createHelperDesktop(createHelper(fake.run), options.full === false ? bare : plain),
+      bare,
+    }
+  }
+  const look = { quality: 70, maxWidth: 1600 }
+
+  it('takes one monitor from the plain desktop and asks the helper nothing', async () => {
+    const { fake, seen, desktop } = setup()
+    expect(await desktop.capture(2)).toEqual(shot)
+    expect(seen).toEqual([['capture', 2]])
+    expect(fake.calls).toEqual([])
+  })
+
+  it('shows the helper whole desktop when the plain desktop sees only a lock screen', async () => {
+    const { fake, desktop } = setup({ plain: 'locked' })
+    fake.results.push(reply(picture))
+    expect((await desktop.capture(2)).jpeg).toEqual(JPEG)
+  })
+
+  it('keeps the error when the helper is not there either, or the error is another one', async () => {
+    const locked = setup({ plain: 'locked' })
+    locked.fake.results.push(new Error('spawn ENOENT'))
+    expect(await codeOf(locked.desktop.capture(2))).toBe('desktop_locked')
+    const other = setup({ plain: 'other' })
+    expect(await codeOf(other.desktop.capture(2))).toBe('failed')
+    expect(other.fake.calls).toEqual([])
+  })
+
+  it('lists the monitors and watches through the plain desktop', async () => {
+    const { desktop, seen } = setup()
+    expect(await desktop.monitors?.()).toHaveLength(1)
+    expect(await desktop.watch?.({ ...look, monitor: 1 })).toEqual({ same: true, hash: 'h' })
+    expect(seen).toEqual([['watch', 1]])
+  })
+
+  it('watches the helper picture, by its hash, when the plain desktop sees nothing', async () => {
+    const { fake, desktop } = setup({ plain: 'locked' })
+    fake.results.push(reply(picture), reply(picture))
+    const first = await desktop.watch?.(look)
+    expect(first).toMatchObject({ width: 1600 })
+    const hash = (first as { hash: string }).hash
+    expect(await desktop.watch?.({ ...look, since: hash })).toEqual({ same: true, hash })
+  })
+
+  it('keeps another error of the plain desktop, and one it cannot show with the helper', async () => {
+    expect(await codeOf(setup({ plain: 'other' }).desktop.watch?.(look) as Promise<unknown>)).toBe(
+      'failed',
+    )
+    const locked = setup({ plain: 'locked' })
+    locked.fake.results.push(new Error('spawn ENOENT'))
+    expect(await codeOf(locked.desktop.watch?.(look) as Promise<unknown>)).toBe('no_desktop')
+  })
+
+  it('has neither when the plain desktop has neither', () => {
+    const { desktop } = setup({ full: false })
+    expect(desktop.monitors).toBeUndefined()
+    expect(desktop.watch).toBeUndefined()
+  })
+})
+
 describe('the helper state', () => {
   it('lists unlock only when the helper answers and a PIN is stored', async () => {
     const fake = new FakeRun()

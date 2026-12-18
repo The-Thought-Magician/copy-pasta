@@ -3,6 +3,7 @@ import {
   createDirectLink,
   type DirectSignal,
   type IceServer,
+  type PathName,
   type Paths,
   type PhoneMessage,
 } from '@copy-pasta/protocol'
@@ -20,6 +21,8 @@ export type DirectControlDeps = {
   // Absent when the laptop cannot do WebRTC, so that the feature is not listed.
   direct: { host: DirectHost; servers(): Promise<IceServer[]> } | undefined
   paths: Paths
+  // The path the session talks over changed: relay, direct or turn.
+  onPath(path: PathName): void
   post(message: AgentMessage): Promise<void>
   log: Logger
 }
@@ -44,7 +47,10 @@ export function createDirectControl(deps: DirectControlDeps): DirectControl {
   const link = createDirectLink({
     paths,
     signal: (message: DirectSignal) => void post(message),
-    onPath: (path) => log('direct.path', { path }),
+    onPath: (path) => {
+      deps.onPath(path)
+      log('direct.path', { path })
+    },
   })
 
   // Fetching the servers can take a few seconds, and the session must go on answering meanwhile, so an offer runs on its own.

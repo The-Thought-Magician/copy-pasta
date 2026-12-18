@@ -17,6 +17,7 @@ import {
   fetchIceServers,
   fromBase64Url,
   type Identity,
+  type PathName,
   type PhoneMessage,
   ProtocolError,
   parseHello,
@@ -35,6 +36,7 @@ import { createDeviceControl, deviceFeatures, type Roster } from './devicectl.ts
 import { createDirectControl } from './direct.ts'
 import { fitsMessage } from './fits.ts'
 import type { Inbox } from './inbox.ts'
+import { linkSpeed } from './live.ts'
 import { errorCode, type Logger } from './log.ts'
 import type { openSource } from './outbox.ts'
 import { type Pairing, TOKEN_TTL_MS } from './pairing.ts'
@@ -68,6 +70,9 @@ const GUARDED = new Set([
   'status.info',
   'screen.part',
   'screen.image',
+  'mon.list',
+  'live.part',
+  'live.image',
   'dev.list',
   'term.owners',
   'activity.list',
@@ -87,6 +92,11 @@ const PASSIVE = new Set([
   'features.get',
   'status.get',
   'screen.get',
+  'mon.get',
+  'mon.shot',
+  'live.start',
+  'live.stop',
+  'live.ack',
   'dev.get',
   'term.who',
   'activity.get',
@@ -167,6 +177,8 @@ export function createSession(ctx: SessionCtx, conn: Uint8Array, target: Target)
   let cleanup: () => void = () => undefined
   const cancelTimer = timers.after(HANDSHAKE_MS, () => end('handshake timeout'))
   // Frames come over the relay and, once the phone has set up a direct path, over that too.
+  // How the phone is reached now; the live view paces itself by it.
+  let path: PathName = 'relay'
   const paths = createPaths({
     relay: (data) => ctx.publish(conn, { event: 'data', data }),
     deliver: (frame) => enqueue(frame),
@@ -345,6 +357,9 @@ export function createSession(ctx: SessionCtx, conn: Uint8Array, target: Target)
           ),
       },
       paths,
+      onPath: (next) => {
+        path = next
+      },
       post,
       log,
     })
@@ -367,6 +382,8 @@ export function createSession(ctx: SessionCtx, conn: Uint8Array, target: Target)
       log,
       who,
       audit: (action, detail) => void audit(action, detail),
+      timers,
+      speed: () => linkSpeed(path),
     })
 
     function unsupported(re: string): Promise<void> {
@@ -543,6 +560,11 @@ export function createSession(ctx: SessionCtx, conn: Uint8Array, target: Target)
           return post({ t: 'ok', re: message.re })
         }
         case 'screen.get':
+        case 'mon.get':
+        case 'mon.shot':
+        case 'live.start':
+        case 'live.stop':
+        case 'live.ack':
         case 'input.mouse':
         case 'input.drag':
         case 'input.scroll':

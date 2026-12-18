@@ -36,6 +36,22 @@ async function read(conn: FakeConnection) {
   return { done, made }
 }
 
+describe('readScreen for one monitor', () => {
+  it('asks for that monitor with its own request, and reads the same parts', async () => {
+    const conn = new FakeConnection()
+    const done = readScreen(
+      conn,
+      () => 5,
+      () => 'blob:picture',
+      2,
+    )
+    expect(conn.last.message).toEqual({ t: 'mon.shot', re: 'r1', monitor: 2 })
+    conn.emit(part(0, [1, 2, 3]))
+    conn.last.resolve(image(1, 3))
+    expect(await done).toEqual({ url: 'blob:picture', width: 1600, height: 900, at: 5 })
+  })
+})
+
 describe('readScreen', () => {
   it('asks for the screen and puts the parts together in order', async () => {
     const conn = new FakeConnection()

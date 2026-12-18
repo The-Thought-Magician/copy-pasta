@@ -130,13 +130,38 @@ export class FakeLaptop {
   actions: unknown[] = []
   actionGeometry: unknown[] = []
   actionFailure: Error | undefined
+  // Which monitor each picture was asked for, and what the monitor list and the live view give.
+  shotMonitors: (number | undefined)[] = []
+  shotArea: { left: number; top: number; width: number; height: number } | undefined
+  monitorList = [
+    { id: 1, left: 0, top: 0, width: 1920, height: 1080, primary: true, dpi: 96 },
+    { id: 2, left: -1920, top: 0, width: 1920, height: 1080, primary: false, dpi: 144 },
+  ]
+  monitorFailure: Error | undefined
+  looks: unknown[] = []
+  // Each look gives the next of these, then 'same'. A name is the hash of a frame with that many bytes.
+  frames: (number | Error | 'same')[] = []
   desktop = {
-    capture: async () => {
+    capture: async (monitor?: number) => {
       this.shots += 1
+      this.shotMonitors.push(monitor)
       if (this.shotFailure) throw this.shotFailure
       const jpeg = Buffer.alloc(this.shotBytes, 7)
       jpeg.set([0xff, 0xd8, 0xff], 0)
-      return { jpeg, ...this.shotValue }
+      return { jpeg, ...this.shotValue, ...(this.shotArea ? { area: this.shotArea } : {}) }
+    },
+    monitors: async () => {
+      if (this.monitorFailure) throw this.monitorFailure
+      return this.monitorList
+    },
+    watch: async (look: unknown) => {
+      this.looks.push(look)
+      const next = this.frames.shift() ?? 'same'
+      if (next instanceof Error) throw next
+      if (next === 'same') return { same: true as const, hash: 'same' }
+      const jpeg = Buffer.alloc(next, 7)
+      jpeg.set([0xff, 0xd8, 0xff], 0)
+      return { jpeg, hash: `h${next}`, ...this.shotValue, width: 800, height: 450 }
     },
     act: async (action: { t: string }, geometry: unknown) => {
       const pointer = ['input.mouse', 'input.drag', 'input.scroll'].includes(action.t)
