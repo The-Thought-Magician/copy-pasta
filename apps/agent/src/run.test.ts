@@ -15,6 +15,12 @@ describe('run', () => {
     expect((await run(node, ['-e', script])).stdout).toHaveLength(5000)
   })
 
+  it('keeps every byte of binary output', async () => {
+    const script = 'process.stdout.write(Buffer.from([0xff, 0xd8, 0xff, 0x00, 0x80, 0xe9]))'
+    const result = await run(node, ['-e', script], { binary: true })
+    expect([...Buffer.from(result.stdout, 'latin1')]).toEqual([0xff, 0xd8, 0xff, 0, 0x80, 0xe9])
+  })
+
   it('returns the output and exit code', async () => {
     const result = await run(node, [
       '-e',

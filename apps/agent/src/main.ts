@@ -21,6 +21,7 @@ import { errorCode, makeLogger } from './log.ts'
 import { openSource } from './outbox.ts'
 import { openOwner } from './owner.ts'
 import { readHidden } from './prompt.ts'
+import { openPushStore } from './pushstore.ts'
 import { readLine } from './readline.ts'
 import { createRtcHost, type RtcLib } from './rtc.ts'
 import { run } from './run.ts'
@@ -29,6 +30,7 @@ import { buildSystem, detectOs } from './system.ts'
 import { createTerminals, type SpawnPty } from './terminals.ts'
 import { realTimers } from './timers.ts'
 import { webauthn } from './webauthn.ts'
+import { fetchPost, loadVapid } from './webpush.ts'
 
 const dir = join(homedir(), '.config', 'copy-pasta')
 const socketPath = join(dir, 'control.sock')
@@ -78,6 +80,8 @@ async function serve(): Promise<void> {
   const identity = await loadIdentity(dir)
   const devices = await openDevices(dir)
   const owner = await openOwner(dir)
+  const vapid = await loadVapid(dir)
+  const pushStore = await openPushStore(dir)
   const activity = await openActivity(join(dir, 'activity.jsonl'), { now: Date.now, log })
   let agent: Agent | undefined
   const bus = createBus({
@@ -115,6 +119,7 @@ async function serve(): Promise<void> {
     devices,
     owner,
     activity,
+    webpush: { vapid, store: pushStore, post: fetchPost },
     terminals,
     clipboard: system.clipboard,
     power: system.power,
@@ -154,6 +159,8 @@ const code = await runCli(process.argv.slice(2), {
   err: (text) => console.error(text),
   cwd: process.cwd(),
   readStdin,
+  tmux: process.env.TMUX,
+  stdinIsTty: process.stdin.isTTY === true,
   call: (request, io) => callControl(socketPath, request, io),
   ask: (info) =>
     askYesNo(info, {

@@ -2,6 +2,7 @@ import {
   ACTIONS,
   type AgentHandshake,
   type AgentMessage,
+  type Assertion,
   answerHello,
   type Channel,
   createPaths,
@@ -38,6 +39,7 @@ import { errorCode, type Logger } from './log.ts'
 import type { openSource } from './outbox.ts'
 import { type Pairing, TOKEN_TTL_MS } from './pairing.ts'
 import type { Power } from './power.ts'
+import { createPushControl, type PushHub, pushFeatures } from './pushctl.ts'
 import type { DirectHost } from './rtc.ts'
 import type { Device, DeviceStore } from './store.ts'
 import type { Laptop } from './system.ts'
@@ -72,6 +74,8 @@ const GUARDED = new Set([
   'file.chunk',
   'direct.answer',
   'direct.ice',
+  'ask.list',
+  'ask.new',
 ])
 const PASSIVE = new Set([
   'file.ack',
@@ -89,6 +93,8 @@ const PASSIVE = new Set([
   'direct.ice',
   'direct.ready',
   'direct.back',
+  'push.get',
+  'ask.get',
 ])
 
 export type Live = {
@@ -121,6 +127,8 @@ export type SessionCtx = {
   activity?: Activity | undefined
   // WebRTC for the direct path. Absent when the laptop cannot do it, so that the feature is not listed.
   direct?: { host: DirectHost; fetch: Fetch } | undefined
+  // Absent when the laptop has no push key, so that notifications and approvals are not listed.
+  push?: PushHub | undefined
   // Whether this device may unlock the laptop from the Screen tab.
   mayUnlock(deviceId: string): boolean
   inbox: Inbox
@@ -275,6 +283,44 @@ export function createSession(ctx: SessionCtx, conn: Uint8Array, target: Target)
       self: { id: current.id, name: current.name },
       post,
     })
+    // A passkey check outside the unlock, as for an Approve. Failures count with the unlock failures.
+    async function verifyFresh(assertion: Assertion, challenge: string): Promise<boolean> {
+      const counter = await ctx.verifier.authenticate({
+        response: assertion,
+        challenge,
+        origin: ctx.config.origin,
+        rpId: ctx.rpId,
+        credential: {
+          id: current.credentialId,
+          publicKey: fromBase64Url(current.credentialPublicKey),
+          counter: current.counter,
+        },
+      })
+      if (closed || !ctx.devices.get(current.id)) return false
+      if (counter === undefined) {
+        return false
+      }
+      await ctx.devices.setCounter(current.id, counter)
+      current = { ...current, counter }
+      return true
+    }
+
+    // Called after the phone got the error, as the unlock does.
+    function passkeyFailed(): void {
+      failures += 1
+      log('unlock.failed', who)
+      if (failures >= MAX_UNLOCK_FAILURES) end('too many failed unlocks')
+    }
+
+    const pushControl = createPushControl({
+      hub: ctx.push,
+      self: current,
+      audit: (action, detail) => void audit(action, detail),
+      now: timers.now,
+      verify: verifyFresh,
+      failed: passkeyFailed,
+      post,
+    })
     const transfers = createTransfers({
       inbox: ctx.inbox,
       openSource: ctx.openSource,
@@ -309,6 +355,7 @@ export function createSession(ctx: SessionCtx, conn: Uint8Array, target: Target)
       TERM_TEXT_FEATURE,
       ...deviceFeatures(ctx),
       ...(ctx.direct ? [FEATURE_DIRECT] : []),
+      ...pushFeatures(ctx),
     ]
     const desktopControl = createDesktopControl({
       laptop: () => ctx.laptop,
@@ -532,6 +579,15 @@ export function createSession(ctx: SessionCtx, conn: Uint8Array, target: Target)
         case 'term.who':
         case 'activity.get':
           return deviceControl.handle(message)
+        case 'push.get':
+        case 'push.set':
+        case 'push.modes':
+        case 'push.off':
+        case 'ask.get':
+        case 'ask.answer':
+        case 'ask.begin':
+        case 'ask.approve':
+          return pushControl.handle(message)
         case 'term.open':
         case 'term.attach':
         case 'term.input':
@@ -582,6 +638,7 @@ export function createSession(ctx: SessionCtx, conn: Uint8Array, target: Target)
       announce,
       windowEnded() {
         desktopControl.forget()
+        pushControl.forget()
         void audit(ACTIONS.locked)
         directControl.lock()
         control.detachAll()
@@ -608,6 +665,7 @@ export function createSession(ctx: SessionCtx, conn: Uint8Array, target: Target)
       cleanup() {
         directControl.dispose()
         desktopControl.forget()
+        pushControl.forget()
         control.detachAll()
         holdTransfers()
       },

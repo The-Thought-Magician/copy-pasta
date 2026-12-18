@@ -1,3 +1,4 @@
+import { generateKeyPairSync } from 'node:crypto'
 import { join } from 'node:path'
 import {
   type AgentMessage,
@@ -28,10 +29,12 @@ import { createInbox, type Inbox } from '../src/inbox.ts'
 import { makeLogger } from '../src/log.ts'
 import { openSource } from '../src/outbox.ts'
 import { openOwner } from '../src/owner.ts'
+import { memoryPushStore } from '../src/pushstore.ts'
 import type { SessionCtx } from '../src/session.ts'
 import type { LaptopStatus } from '../src/status.ts'
 import { type Device, type DeviceStore, openDevices } from '../src/store.ts'
 import { type Verifier, webauthn } from '../src/webauthn.ts'
+import type { PushRequest } from '../src/webpush.ts'
 import { FakeTerminals, FakeTimers } from './fakes.ts'
 import { type CeremonyOptions, makePasskey, type Passkey } from './passkey.ts'
 import { scratchDir } from './scratch.ts'
@@ -95,6 +98,8 @@ export class FakeLaptop {
   opened: string[] = []
   statusValue: LaptopStatus = { uptime: 172_800, battery: { percent: 34, charging: true } }
   statusFailure: Error | undefined
+  noteList: string[] = []
+  notes = () => this.noteList
   linkFailure: Error | undefined
   status = {
     read: async () => {
@@ -189,6 +194,8 @@ export async function makeRig(
     memoryOwner?: boolean
     // WebRTC for the direct path; without it the laptop does not list the feature.
     direct?: SessionCtx['direct']
+    // Gives the laptop a push key and a fake push service, so that notifications and approvals are listed.
+    push?: boolean
   } = {},
 ) {
   const dir = await scratchDir()
@@ -209,6 +216,13 @@ export async function makeRig(
   const inbox = (options.wrapInbox ?? ((plain: Inbox) => plain))(
     createInbox({ downloads: async () => downloads, timers, log }),
   )
+  const pushed: PushRequest[] = []
+  const push = { status: 201 }
+  const pushStore = memoryPushStore()
+  const vapid = {
+    publicKey: toBase64Url(new Uint8Array(65).fill(4)),
+    privateKey: generateKeyPairSync('ec', { namedCurve: 'prime256v1' }).privateKey,
+  }
   const published: { conn: string; message: ToConn }[] = []
   const listeners: (() => void)[] = []
   let failPublish = false
@@ -220,6 +234,18 @@ export async function makeRig(
     devices,
     ...(options.memoryOwner ? {} : { owner }),
     ...(activity ? { activity } : {}),
+    ...(options.push
+      ? {
+          webpush: {
+            vapid,
+            store: pushStore,
+            post: async (request: PushRequest) => {
+              pushed.push(request)
+              return push.status
+            },
+          },
+        }
+      : {}),
     terminals,
     clipboard,
     power,
@@ -277,6 +303,10 @@ export async function makeRig(
     activity,
     owner,
     published,
+    pushed,
+    push,
+    pushStore,
+    vapid,
     nextPublished,
     failPublish(value: boolean) {
       failPublish = value

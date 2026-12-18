@@ -35,12 +35,22 @@ Everything between them is encrypted end to end, so the server in the middle can
   Without the optional Windows helper, Windows does not allow input on the lock screen, on User Account Control prompts or on Ctrl+Alt+Del, and the phone says so.
   With the helper installed (see below), the screen and input also reach the lock screen, UAC prompts and administrator windows.
   An unlocked paired phone can now see the screen and control the mouse and keyboard, so lock the phone and revoke a lost one.
-  Linux and macOS do not list this, so the phone hides the tab there.
+  Linux and macOS list it only when the tools it needs are installed, and mark it experimental, never run on a real desktop: X11 with `xdotool` and ImageMagick, Wayland on wlroots compositors with `grim` and `ydotool`, and macOS with its own tools after you allow Screen Recording and Accessibility once.
+  GNOME and KDE on Wayland block both for a plain program, so the phone hides the tab there, and `copypasta status` says why.
+  See `docs/setup.md`.
 - **Windows helper (optional, Windows only):** a small service that runs as SYSTEM, installed once with one UAC prompt by `copypasta helper install`.
   It lets an unlocked phone see and click UAC prompts, the lock screen and administrator windows, and adds an Unlock laptop button that types a PIN that you stored with `copypasta helper set-pin`.
   It also keeps the laptop awake on mains power.
   **Read this before you install it:** any program that runs as your Windows user can then ask the helper to click "Yes" on a UAC prompt or to unlock the screen, so UAC no longer protects you from programs you run, and an unlocked paired phone can do anything an administrator can. See `SECURITY.md` and `docs/setup.md`.
   An Admin PowerShell terminal is not part of it yet.
+- **Notifications:** the phone gets a notification when Claude Code on the laptop needs you or finishes a reply, and when a long command that you marked ends, even with the app closed.
+  You turn them on under Settings, per phone, and each kind can be on, quiet or off.
+  The text is fixed, such as `Claude Code needs you on LAPTOP-NAME`, and never holds terminal or Claude text.
+  Tapping it opens the app on that terminal.
+- **Approve or Deny:** when Claude Code asks for permission, the notification has Approve and Deny.
+  Tapping one opens the app, which asks for the passkey if it is locked and shows the whole request read from the laptop.
+  Approve always asks for a fresh passkey check, even when the app is already unlocked; Deny does not.
+  Nothing is approved by the notification alone.
 - **Open a folder or file (Windows):** type a path, or tap Documents, Downloads, Desktop or the WSL home folder, and the laptop opens it in File Explorer or its default app.
 - **Direct path:** after unlock the phone tries to open a direct WebRTC data channel to the laptop, for speed.
   It tries a direct link first, then your own TURN server if you set one up, and the relay always stays as the fallback.
@@ -90,6 +100,9 @@ Be careful with `--dangerously-skip-permissions`, above all in the home folder.
 | `copypasta send-text`              | sends standard input as text             |
 | `copypasta send-text --secret`     | the same, marked as a password           |
 | `copypasta status`                 | shows phones, unlock state and terminals |
+| `copypasta notify <kind>`          | pushes `needs`, `done` or `command`      |
+| `copypasta ask`                    | a Claude Code hook that asks the phone   |
+| `copypasta hooks print`            | prints the Claude Code hooks to add      |
 | `copypasta helper <action>`        | manages the optional Windows helper      |
 
 The owner rule only guards the app: a phone with a terminal can run `copypasta revoke` on the laptop too, so it is not a security boundary against a phone that has a shell.

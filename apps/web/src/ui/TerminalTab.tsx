@@ -1,4 +1,4 @@
-import { useState, useSyncExternalStore } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 import type { Connection, Terminal } from '../net/connection.ts'
 import type { CreateTerminal } from '../terminal/xterm.ts'
 import type { Viewport } from '../viewport.ts'
@@ -12,17 +12,34 @@ type Props = {
   viewport: Viewport
   clipboard: { readText(): Promise<string>; writeText(text: string): Promise<void> }
   visible: boolean
+  // A terminal to open, from a tap on a notification. Told back when it has been handled.
+  openId?: string | undefined
+  onOpened?: (() => void) | undefined
 }
 
 const ALL_SHELLS = ['zsh', 'powershell']
 
-export function TerminalTab({ conn, createTerminal, viewport, clipboard, visible }: Props) {
+export function TerminalTab({
+  conn,
+  createTerminal,
+  viewport,
+  clipboard,
+  visible,
+  openId,
+  onOpened,
+}: Props) {
   const snapshot = useSyncExternalStore(conn.subscribe, conn.getSnapshot)
   const [target, setTarget] = useState<Target | undefined>()
   const [closing, setClosing] = useState<Terminal | undefined>()
   const { system } = snapshot
   const owners = useTermOwners(conn, snapshot)
   const shells = system?.shells ?? ALL_SHELLS
+
+  useEffect(() => {
+    if (!openId || snapshot.status !== 'connected') return
+    if (snapshot.terms.some((term) => term.id === openId)) setTarget({ kind: 'attach', id: openId })
+    onOpened?.()
+  }, [openId, snapshot.status, snapshot.terms, onOpened])
   // The wire name 'zsh' stands for the Unix shell, which on Linux and macOS may be bash.
   const names = { zsh: system && system.os !== 'wsl' ? 'shell' : 'zsh', powershell: 'PowerShell' }
 

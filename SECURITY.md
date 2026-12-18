@@ -34,6 +34,29 @@ What others can see:
   The relay does not know whether a phone is unlocked, so a locked phone can also get a login. It still cannot read anything, because it has no session key.
   The relay never stores it. Anyone who holds `TURN_SECRET` can use your TURN server, so keep it as secret as `RELAY_SECRET`.
 
+## Notifications and approvals
+
+The laptop sends a push straight to the push service of the phone (Google, Mozilla or Apple), signed with its own VAPID key.
+The key is made on the laptop, kept in `~/.config/copy-pasta/vapid.json` with mode 0600, and never goes into the repository or onto Vercel.
+The subscriptions are in `~/.config/copy-pasta/push.json`, also 0600.
+A subscription is a bearer address: whoever holds it and the key can push to that phone, so both stay on the laptop, and a stolen laptop file is a reason to run `copypasta revoke` and turn notifications off.
+
+What passes through the push service is the endpoint, the size and time of each push, the laptop's VAPID public key, and a body encrypted for the phone's key (RFC 8291) that holds only: the kind (needs, done, command), the laptop name, the terminal name such as `zsh 2`, the terminal id (a random 22-character id), a flag that says whether the phone chose a quiet one, and for a permission question the tool name such as `Bash` and a question id.
+It never holds terminal text, Claude text, a command or a file path.
+Even though the body is encrypted, the project treats it as readable by the push service and keeps it to those fixed words.
+The service worker of the app builds the visible text from fixed strings.
+
+Approve and Deny on a notification only open the app; they approve nothing.
+A locked phone must pass the passkey unlock first, and the whole request is shown only then, read from the laptop.
+Approve needs a fresh passkey check every time, even in an unlocked session: the laptop makes a single-use nonce for that question, valid for 60 seconds, the phone signs a challenge made from the question id and the nonce with user verification, and the laptop verifies it the way it verifies an unlock.
+A plain Approve over the session is refused, so a tap in the 15-minute unlocked window cannot approve a command the owner did not see and confirm.
+Deny needs only an unlocked session, because it is safe.
+An older laptop, which does not list `approve.verify`, still takes the plain answer from the app.
+Any paired phone can answer with its own passkey.
+The activity log records `approval` with `approved` or `denied` and the terminal, never the request.
+If nobody answers, `copypasta ask` prints nothing and Claude Code asks on the laptop.
+A program that can reach the control socket (`~/.config/copy-pasta/control.sock`, mode 0600, your user only) can send a push or open a question; that is already true of everything else the socket does.
+
 ## The Windows helper (optional)
 
 `copypasta helper install` puts a small service on Windows that runs as LocalSystem.
@@ -44,8 +67,17 @@ Install it only if you accept the following.
   Its named pipe is open to SYSTEM and to the user who installed it, and a program running as that user is that user.
   UAC therefore no longer protects you from programs you run.
 - A paired, unlocked phone can see and control the secure desktop and administrator windows, so it can do anything an administrator can.
-- The unlock PIN is stored encrypted with DPAPI in the machine scope, in a file that only SYSTEM can read, in a folder that only SYSTEM and administrators can enter.
-  An administrator can still take the file and decrypt it, so anyone who is an administrator on this computer can recover the PIN.
+- The unlock PIN is stored encrypted with DPAPI in the machine scope, with a random extra secret kept in a second file, `pin.ent`.
+  Both files can be read only by SYSTEM, in a folder that only SYSTEM and administrators can enter, so a copy of `pin.dat` alone does not give the PIN.
+  An administrator can still take ownership of the files and decrypt the PIN, so anyone who is an administrator on this computer can recover it.
+- The data folder `C:\ProgramData\copy-pasta` could have been made first by a standard user, who would then own it.
+  The install and set-pin scripts and the service therefore remove a link in its place, refuse a folder that SYSTEM or the administrators do not own, and then lock its permissions.
+  They never read or write through a link, they write the PIN files as new files with their permissions set at creation, and uninstall removes links without following them.
+- The helper's pipe is created with the "first instance" flag, so the service fails to start if the name is already taken, and an instance is always waiting, so nobody can take the name in between.
+  The user who installed it may read and write the pipe but may not create instances of it.
+  The client connects with the "identification" level and checks that the process on the other end runs the installed helper exe (which only administrators can write) before it sends anything.
+  If it cannot confirm that, it reports the helper as missing and the app uses its normal PowerShell path.
+  A standard user normally cannot open the token of a SYSTEM process, so that check rests on the exe path; if the token can be read it must be SYSTEM's.
 - Limiting the unlock to the owner device is a guard in the app, not a boundary.
   A device that has a terminal can run the helper's client from it, and so can any program of yours.
 - The PIN is never sent to the phone, the relay or WSL, never put on a command line, and never logged.

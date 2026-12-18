@@ -88,6 +88,13 @@ async function connected(options: { unlocked?: boolean } = {}): Promise<World> {
 }
 
 describe('handshake and state', () => {
+  it('asserts a challenge with the passkey of this device', async () => {
+    const w = await connected()
+    const challenge = new Uint8Array([1, 2, 3])
+    expect(await w.conn.assert(challenge)).toEqual(assertion)
+    expect(w.passkeys.assert).toHaveBeenCalledWith(challenge, expect.any(String))
+  })
+
   it('starts as connecting and shows locked when the laptop wants an unlock', async () => {
     const w = await setup()
     expect(w.status()).toBe('connecting')

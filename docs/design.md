@@ -21,22 +21,22 @@ Any other system stops with a clear message.
 `apps/agent/src/system.ts` then picks the clipboard, power, downloads folder and shells for it, and every other part is the same everywhere.
 WSLg sets `WAYLAND_DISPLAY` too, so the kernel check decides before the display is looked at.
 
-| Part               | Windows with WSL                           | Linux                                                       | macOS                                                 |
-| ------------------ | ------------------------------------------ | ----------------------------------------------------------- | ----------------------------------------------------- |
-| Clipboard          | PowerShell and Windows Forms               | `wl-copy` and `wl-paste` on Wayland, `xclip` on X11         | `pbcopy` and `pbpaste` in a UTF-8 locale              |
-| Password text      | kept out of history and the cloud          | `wl-copy --sensitive` only if the installed one has it      | written like any text                                 |
-| Clipboard history  | Windows Runtime                            | none                                                        | none                                                  |
-| Downloads folder   | the Windows known folder                   | `xdg-user-dir DOWNLOAD`, else `~/Downloads`                 | `~/Downloads`                                         |
-| Shell              | `zsh` and PowerShell                       | `$SHELL` if zsh or bash, else `/bin/bash`, `/bin/zsh`       | `$SHELL` if zsh or bash, else `/bin/zsh`, `/bin/bash` |
-| Shut down, restart | `shutdown.exe`                             | `systemctl poweroff`, `systemctl reboot`                    | `osascript` telling System Events                     |
-| Sleep, hibernate   | PowerShell, `shutdown.exe /h`              | `systemctl suspend`, `systemctl hibernate`                  | `pmset sleepnow`, no hibernate                        |
-| Lock               | `rundll32.exe user32.dll,LockWorkStation`  | `loginctl lock-session` on the user's own graphical session | `pmset displaysleepnow`                               |
-| Battery            | `Win32_Battery` through PowerShell         | `/sys/class/power_supply/BAT*`                              | `pmset -g batt`                                       |
-| Uptime             | `LastBootUpTime` of Windows, not of WSL    | `/proc/uptime`                                              | `sysctl -n kern.boottime`                             |
-| Open a link        | `rundll32.exe url.dll,FileProtocolHandler` | `xdg-open`                                                  | `open`                                                |
-| Screen and input   | PowerShell, `user32` (`SendInput`)         | not offered                                                 | not offered                                           |
-| Open a path        | `explorer.exe`, `rundll32.exe`, `wslpath`  | not offered                                                 | not offered                                           |
-| Starts at sign-in  | systemd user unit and a scheduled task     | systemd user unit after `graphical-session.target`          | launchd LaunchAgent                                   |
+| Part               | Windows with WSL                           | Linux                                                              | macOS                                                 |
+| ------------------ | ------------------------------------------ | ------------------------------------------------------------------ | ----------------------------------------------------- |
+| Clipboard          | PowerShell and Windows Forms               | `wl-copy` and `wl-paste` on Wayland, `xclip` on X11                | `pbcopy` and `pbpaste` in a UTF-8 locale              |
+| Password text      | kept out of history and the cloud          | `wl-copy --sensitive` only if the installed one has it             | written like any text                                 |
+| Clipboard history  | Windows Runtime                            | none                                                               | none                                                  |
+| Downloads folder   | the Windows known folder                   | `xdg-user-dir DOWNLOAD`, else `~/Downloads`                        | `~/Downloads`                                         |
+| Shell              | `zsh` and PowerShell                       | `$SHELL` if zsh or bash, else `/bin/bash`, `/bin/zsh`              | `$SHELL` if zsh or bash, else `/bin/zsh`, `/bin/bash` |
+| Shut down, restart | `shutdown.exe`                             | `systemctl poweroff`, `systemctl reboot`                           | `osascript` telling System Events                     |
+| Sleep, hibernate   | PowerShell, `shutdown.exe /h`              | `systemctl suspend`, `systemctl hibernate`                         | `pmset sleepnow`, no hibernate                        |
+| Lock               | `rundll32.exe user32.dll,LockWorkStation`  | `loginctl lock-session` on the user's own graphical session        | `pmset displaysleepnow`                               |
+| Battery            | `Win32_Battery` through PowerShell         | `/sys/class/power_supply/BAT*`                                     | `pmset -g batt`                                       |
+| Uptime             | `LastBootUpTime` of Windows, not of WSL    | `/proc/uptime`                                                     | `sysctl -n kern.boottime`                             |
+| Open a link        | `rundll32.exe url.dll,FileProtocolHandler` | `xdg-open`                                                         | `open`                                                |
+| Screen and input   | PowerShell, `user32` (`SendInput`)         | X11: `import` and `xdotool`; wlroots Wayland: `grim` and `ydotool` | `screencapture`, `sips` and `osascript` (JXA)         |
+| Open a path        | `explorer.exe`, `rundll32.exe`, `wslpath`  | `xdg-open`; places from `xdg-user-dir`                             | `open`; places under `~`                              |
+| Starts at sign-in  | systemd user unit and a scheduled task     | systemd user unit after `graphical-session.target`                 | launchd LaunchAgent                                   |
 
 Every command runs through one helper with a program and an argument list, never a shell string.
 Clipboard text goes only through standard input, and is never logged.
@@ -124,7 +124,7 @@ The message formats are in [protocol.md](protocol.md).
   A power action is written before the laptop runs it.
   The names of all actions are in one list in `packages/protocol/src/devices.ts`, so a new feature adds one name and one line where it happens.
   The screen, input and open-path features write `screen.viewed`, `click.sent` (detail: the kind, such as `right` or `scroll`), `keys.sent`, `text.typed` (detail: the number of characters only) and `path.opened` (detail: the place name for a place, nothing for a path), and only after the action worked.
-  `notification` and `approval` are reserved for features not built yet.
+  `notification` (detail: `on` or `off` when a phone changes its setting; a push is not logged, because every reply of Claude Code would fill the log) and `approval` (detail: `approved` or `denied` and the terminal name, never the request) are written by the notifications and approvals feature.
   Any unlocked phone can read the newest 200 entries, and `copypasta activity` prints them with their times in UTC; the phone shows them in its own time zone.
 - Screen: on Windows, a tab shows the whole virtual desktop, all monitors, as a JPEG. The laptop captures it with a PowerShell script on standard input (`System.Drawing` `CopyFromScreen`, after `SetProcessDPIAware`), scales it to at most 1600 pixels wide, and encodes it at quality 70, then 55 and 40 if it is over 700 KB, so that it fits what the program helper keeps of the output (1 MiB).
   The script first checks that a person could see the desktop (`OpenInputDesktop` and the name of that desktop). On the lock screen or a Windows security prompt, or with no interactive desktop, it says so in plain words and sends no picture.
@@ -137,18 +137,24 @@ The message formats are in [protocol.md](protocol.md).
   The C# for `SendInput` is compiled by PowerShell with `Add-Type`. The script receives only numbers from the request, so no received text can become a command.
   Windows does not let injected input reach the secure desktop (lock screen, UAC, Ctrl+Alt+Del), and it ignores input aimed at a window that runs as administrator while the program does not. The agent reports the first case in plain words and does not try to get around either.
   Scripts run one at a time, because two would fight over the pointer.
+- Screen, input and open path on Linux and macOS (experimental, tested with fakes only, never on a real desktop): the same three features and the same limits, listed in `features.info` only when the tools are on the agent's `PATH`. The agent checks once at start and again on `features.get`; `copypasta status` prints the reason when a feature is off.
+  X11 (`DISPLAY` set, `WAYLAND_DISPLAY` not): `xdotool getdisplaygeometry` gives the size, and `import -window root -resize WxH! -quality Q jpeg:-` gives a JPEG of at most 1600 pixels and 700 KB, at quality 70, 55 and 40. The program helper reads that output byte for byte (`binary`), so no file is written. Input is one `xdotool` call per action (`mousemove`, `click`, `mousedown`, `mouseup`, `sleep`, `type -- <text>`, `key -- <names>`).
+  Wayland on a wlroots compositor: `grim -s 1 -t jpeg -q Q -` for the picture (a second, scaled one when the desktop is wider than 1600 points; the size is read from the JPEG header) and `ydotool` for input, only when its daemon socket exists (`YDOTOOL_SOCKET`, `$XDG_RUNTIME_DIR/.ydotool_socket` or `/tmp/.ydotool_socket`). Without `ydotool` the screen is view only. On GNOME and KDE neither works without a portal, and this build does not use portals, so nothing is listed there.
+  macOS: `screencapture -x -m -t jpg` into a private temporary folder that is removed at once, `sips` to scale and compress it, and `osascript -l JavaScript` with fixed scripts for the pointer (CoreGraphics events), text and keys (System Events). Every number and text goes to the script as an argument with one leading character that the script cuts off, so it cannot pass for an option and never becomes script text.
+  A locked screen is reported as `desktop_locked` when it can be told: `loginctl show-session` `LockedHint` on Linux, `CGSSessionScreenIsLocked` on macOS. Otherwise the picture is sent as it is.
+  Like on Windows, the picture is never logged, and the activity log gets the same entries. Each tool runs through `run` with an argument list, one job at a time.
 - Open a path: a field and four quick buttons (Documents, Downloads, Desktop and the WSL home folder). A drive path or a Linux path is checked to exist, converted with `wslpath`, and given as one argument to `explorer.exe` for a folder or `rundll32.exe url.dll,FileProtocolHandler` for a file, never through `cmd /c start`.
   A file is opened by its default program, which runs it if it is a program. A paired phone can already start any program from a terminal, so this adds no access. Network paths (`\\host`) are refused.
   The log says only that a path was opened.
 - Windows helper (optional): a small service that runs as LocalSystem, built on the laptop from `apps/agent/helper/CopyPastaHelper.cs` with the .NET Framework compiler that comes with Windows (`csc.exe`); nothing prebuilt ships.
   `copypasta helper install` starts one administrator PowerShell window with `Start-Process -Verb RunAs`, so there is one UAC prompt. The script goes in as `-EncodedCommand`, and the source is staged in the user's temp folder but checked against a SHA-256 that the unelevated side computed, so a program of the user cannot swap it between the prompt and the administrator.
   The window compiles to `C:\Program Files\copy-pasta\`, runs the exe's `--self-test`, creates an auto-start service, and saves the old AC sleep and hibernate timeouts to `power.json` (kept if it already exists) before it sets both to 0 with `powercfg /change`. Battery settings are not touched. `uninstall` restores them from that file.
-  The agent reaches the service through the named pipe `\\.\pipe\copypasta-helper` (ACL: SYSTEM and the installing user's SID only), by running the exe in client mode from WSL: JSON on standard input, JSON on standard output.
+  The agent reaches the service through the named pipe `\\.\pipe\copypasta-helper` (ACL: SYSTEM, and the installing user's SID with read and write but not the right to create instances; the first instance is made with the first-instance flag and one instance always waits; the client checks that the server runs the installed exe before it sends), by running the exe in client mode from WSL: JSON on standard input, JSON on standard output.
   The service checks every request against a fixed list (operations, numbers within bounds, key codes from the fixed list, text length), as the agent does, and it never runs a shell command made from a request.
   For each job it starts the same exe as a short-lived worker in the active console session (`WTSGetActiveConsoleSessionId`) with a duplicate of its own SYSTEM token whose session id is set, on `winsta0\default`. The worker then attaches itself to the current input desktop (`OpenInputDesktop`, `SetThreadDesktop`), so it follows Default, the lock screen and the UAC prompt on the Winlogon desktop, and it captures or sends input there. The request and the answer pass through files in `C:\ProgramData\copy-pasta\jobs`, a folder that only SYSTEM and administrators can enter, and are deleted when the job ends. One job runs at a time.
   Screen and input go through the helper when it answers, so they also work on the secure desktop and on elevated windows, which a process of the user cannot reach because of UIPI and desktop isolation. If the helper is missing or its service is stopped, the PowerShell scripts above run as before.
   Unlock: the worker types only when the input desktop is Winlogon, LogonUI.exe runs and consent.exe does not (a UAC prompt is never typed into). It nudges the mouse, presses Space and Backspace to dismiss the curtain, types the PIN with `SendInput` (digits as key presses, other characters as Unicode units) and Enter, and then waits up to 7 seconds for the input desktop to be Default. The PIN is decrypted inside the worker, held only in that process, cleared after use, and never written, logged or sent.
-  `copypasta helper set-pin` opens an administrator window that asks for the PIN hidden and encrypts it with DPAPI in the machine scope, with a fixed extra secret, into `C:\ProgramData\copy-pasta\pin.dat`. The folder allows only SYSTEM and administrators and the file only SYSTEM. The PIN never passes through WSL, the agent, the phone or a command line. `clear-pin` deletes the file.
+  `copypasta helper set-pin` opens an administrator window that asks for the PIN hidden and encrypts it with DPAPI in the machine scope, with a random extra secret from the same window, into `pin.dat` and `pin.ent` in `C:\ProgramData\copy-pasta`. Both are new files, with their SYSTEM-only ACL set at creation. The folder allows only SYSTEM and administrators, is refused if anyone else owns it, and no code reads or writes it through a link. The PIN never passes through WSL, the agent, the phone or a command line. `clear-pin` deletes the file.
   Who may unlock: the agent allows `desk.unlock` only for the owner device (see "Owner device"), and the activity log records `laptop.unlocked` with the device that asked and nothing about the PIN. The app refuses others with `forbidden`. This is a guard in the app, not a boundary against a device that has a terminal, because a terminal can run the helper's client itself.
   An elevated "Admin PowerShell" terminal was not built: the shell names are fixed in `sys.info`, `state` and `term.open`, which are strict, so a third shell would end the session of every phone already installed, and an interactive elevated console started by a service in the user's session needs a pseudo-console that tmux on WSL cannot attach to. It is left for a later change with its own compatibility plan.
 - Direct path: after unlock the phone offers a WebRTC data channel to the laptop. It carries the same sealed frames as the relay, so the session keys and counters are the same and DTLS is only an extra layer.
@@ -161,6 +167,32 @@ The message formats are in [protocol.md](protocol.md).
   The phone starts it after unlock and shows `Direct`, `TURN` or `Relay`; `isFastPath()` tells the rest of the app.
   The code is in `packages/protocol/src/paths.ts` and `direct-link.ts` (shared by both ends), `apps/agent/src/direct.ts` and `rtc.ts`, `apps/web/src/net/direct.ts` and `rtc.ts`, and `apps/web/src/relay/ice.ts`.
   Details are in `docs/protocol.md`, "Direct path".
+- Notifications (feature `notify`): the laptop sends Web Push messages itself, straight to the push service of each phone (Google, Mozilla or Apple), so the relay and Redis are not involved and Vercel never holds a push key.
+  The laptop makes one VAPID key pair (P-256) on first start and keeps it in `~/.config/copy-pasta/vapid.json` (mode 0600).
+  The phone asks for the public key with `push.get` after unlock, subscribes in its browser with it, and sends the subscription over the encrypted session; the laptop keeps it per device in `push.json` (mode 0600), with the choice for each kind: sound, quiet or off.
+  A subscription is dropped when the device is removed, when the phone turns notifications off, or when the push service answers 404 or 410.
+  Delivery, encryption (RFC 8291, `aes128gcm`) and the VAPID signature (RFC 8292) are written with `node:crypto` in `apps/agent/src/webpush.ts`, about 100 lines, and not with the `web-push` package: it would add a runtime dependency tree to a program that holds the keys, and the RFCs are short.
+  The output was checked against the `http_ece` decrypter, and the unit tests decrypt it with a receiver written from the RFC.
+  The push body is encrypted for the phone, so the push service sees the endpoint, the sizes, the times and the laptop's VAPID key, not the text.
+  The text is still kept to fixed words: a kind, the laptop name, the terminal name such as `zsh 2`, and for a permission question the tool name.
+  The service worker turns it into `Claude Code needs you on LAPTOP-NAME`, `Claude Code finished on LAPTOP-NAME` or `A command finished on LAPTOP-NAME`.
+  Terminal and Claude text, commands and file paths never enter a push.
+- Triggers: `copypasta notify <needs|done|command> [--terminal <terminal id or $TMUX_PANE>]` asks the running agent over the control socket, and the agent pushes to every phone that has that kind on.
+  A tmux pane (`%3`) is looked up on the copy-pasta tmux socket only when `$TMUX` names that socket, so a pane of the user's own tmux names no terminal.
+  Claude Code hooks call it: `Notification` for `permission_prompt` and `idle_prompt` send `needs`, and `Stop` sends `done`.
+  `copypasta hooks print` prints these hooks for `~/.claude/settings.json`; nothing writes that file.
+  A long command is marked by `long-command; copypasta notify command`.
+- Approvals (feature `approve`): the `PermissionRequest` hook of Claude Code runs `copypasta ask`, which sends the tool name and the request to the agent and waits.
+  The agent pushes a `needs` notification with Approve and Deny and shows the question to every unlocked phone that has the app open (`ask.get`, then `ask.new` and `ask.gone`).
+  Approve and Deny in the notification only open the app on `/?ask=<id>&answer=allow` (or `deny`).
+  A locked phone asks for the passkey first and the app shows the whole request.
+  Deny is `ask.answer` over the unlocked session.
+  Approve needs a fresh passkey check every time, even when unlocked: the app asks `ask.begin`, the laptop makes a single-use nonce for that question, the passkey signs a challenge made from the question id and the nonce, and the laptop verifies it as it does an unlock (user verification required, counter moved on) before it approves.
+  A plain `ask.answer` with `allow` is refused (`passkey_required`).
+  The whole request (for a command, the command) is read from the laptop after unlock and is never in the push.
+  Any paired phone may answer with its own passkey; the owner rule is only for removing devices and unlock.
+  `copypasta ask` prints the allow or deny decision as the hook JSON; when nobody answers within `--wait` seconds (default 120), or anything fails, it prints nothing and exits 0, so Claude Code asks on the laptop as it always did.
+  The log records `approval` with `approved` or `denied` and the terminal, and never the tool input.
 - Features: the phone learns what the laptop can do from a hint and a list (see "Features" in `docs/protocol.md`), so a feature the laptop lacks is hidden, not broken, and any mix of old and new phone and laptop keeps working.
 
 ## Starting at sign-in
@@ -179,4 +211,5 @@ Vitest fails the build below 100% lines, branches, functions and statements of o
 Tests use fake power commands, and fake programs in a temporary folder where real process behaviour matters, such as the clipboard holder.
 `pnpm test:e2e` runs the real app, relay, Redis and agent together in headless Chrome, with a virtual passkey.
 Its first run uses real WSL and PowerShell terminals; its second uses a fake Windows for the clipboard, files, power, the screen, input and opening paths, and moves the phone to a direct data channel to the agent on localhost, then closes the channel and checks that the session carries on over the relay. The fake screen is a drawn picture, and no input is ever sent to a real desktop.
+The Linux and macOS screen, input and open-path code has unit tests with a fake `run` only: they check the exact argument lists, the scaling and size steps, and the paths for a missing tool.
 It needs Chrome, `redis-server`, tmux and 3 GB of free memory, and is not part of `pnpm test`.

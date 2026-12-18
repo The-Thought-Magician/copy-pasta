@@ -51,6 +51,8 @@ export type Connection = {
   getSnapshot(): Snapshot
   onMessage(listener: (message: AgentMessage | FileChunk) => void): () => void
   unlock(): Promise<void>
+  // A fresh passkey check of this device for a challenge the laptop made, as an Approve needs.
+  assert(challenge: Uint8Array): Promise<Assertion>
   lock(): void
   send(message: PhoneMessage | FileChunk): boolean
   request(build: (re: string) => Extract<PhoneMessage, { re: string }>): Promise<AgentMessage>
@@ -438,6 +440,7 @@ export function createConnection(deps: ConnectionDeps): Connection {
         update({ unlocking: false, problem: { kind, message: kind } })
       }
     },
+    assert: (challenge) => deps.passkeys.assert(challenge, credentials.credentialId),
     lock() {
       send({ t: 'lock' })
     },

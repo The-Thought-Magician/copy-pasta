@@ -190,6 +190,7 @@ const noTerminals: Terminals = {
   attach: () => Promise.reject(new Error('no terminals in this run')),
   read: () => Promise.reject(new Error('no terminals in this run')),
   line: () => Promise.reject(new Error('no terminals in this run')),
+  paneSession: () => Promise.resolve(undefined),
   kill: () => Promise.reject(new Error('no terminals in this run')),
 }
 

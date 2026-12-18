@@ -114,6 +114,20 @@ export {
 } from './pairing.ts'
 export type { Paths, PathsDeps } from './paths.ts'
 export { createPaths } from './paths.ts'
+export type { Ask, PushKind, PushModes, PushSubscription } from './push.ts'
+export {
+  approveChallenge,
+  DEFAULT_MODES,
+  FEATURE_APPROVE,
+  FEATURE_APPROVE_VERIFY,
+  FEATURE_NOTIFY,
+  MAX_ASKS,
+  MAX_DETAIL_TEXT,
+  PUSH_KINDS,
+  PUSH_MODES,
+  pushModes,
+  pushSubscription,
+} from './push.ts'
 export { historyIdSchema } from './schemas.ts'
 export type { TokenClaims } from './token.ts'
 export { signToken, verifyToken } from './token.ts'
