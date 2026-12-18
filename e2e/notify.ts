@@ -235,7 +235,7 @@ export async function notifyChecks(phone: Phone, stack: Stack): Promise<void> {
       [320, 568],
     ] as const) {
       await page.setViewportSize({ width, height })
-      for (const name of ['Approve', 'Deny']) {
+      for (const name of ['Approve', 'Deny', 'Later']) {
         const box = await card.getByRole('button', { name }).boundingBox()
         assert.ok(
           box &&

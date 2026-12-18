@@ -1111,9 +1111,50 @@ textarea:not(.xterm-helper-textarea) {
 .approve-body {
   display: flex;
   flex-direction: column;
+  flex: 1 1 auto;
   gap: 12px;
-  max-height: 70dvh;
+  min-height: 0;
+}
+
+/* The request scrolls; the buttons below it stay in view. */
+.sheet:has(.approve-body) {
+  max-height: calc(100dvh - env(safe-area-inset-top) - 8px);
+  overflow: hidden;
+}
+
+.approve-scroll {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.approve-scroll > * {
+  flex: none;
+}
+
+@media (max-height: 700px) {
+  .approve-first {
+    font-size: 1.05rem;
+  }
+
+  .approve-actions {
+    flex-direction: row;
+  }
+
+  .approve-actions .btn {
+    flex: 1 1 0;
+    min-width: 0;
+    font-size: 0.875rem;
+  }
+
+  .approve-apart {
+    margin-top: 0;
+    padding-top: 8px;
+  }
 }
 
 .approve-meta {
