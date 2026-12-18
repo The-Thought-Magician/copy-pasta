@@ -164,3 +164,31 @@ export const fetchPost: PushPost = async (request) => {
     return 0
   }
 }
+
+const PRIVATE_V4 = [
+  /^0\./,
+  /^10\./,
+  /^127\./,
+  /^169\.254\./,
+  /^172\.(1[6-9]|2\d|3[01])\./,
+  /^192\.168\./,
+  /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./,
+]
+
+// The laptop posts to this address, so it must be a public push service: https, a public name, nothing on the
+// laptop or its network. With `allowLocal` (a test build) http on the loopback address is accepted as well.
+export function pushEndpointAllowed(endpoint: string, allowLocal: boolean): boolean {
+  let url: URL
+  try {
+    url = new URL(endpoint)
+  } catch {
+    return false
+  }
+  if (url.username !== '' || url.password !== '') return false
+  const host = url.hostname
+  if (allowLocal && url.protocol === 'http:') return host === 'localhost' || host === '127.0.0.1'
+  if (url.protocol !== 'https:') return false
+  if (host.startsWith('[') || !host.includes('.')) return false
+  if (/^\d+\.\d+\.\d+\.\d+$/.test(host)) return !PRIVATE_V4.some((re) => re.test(host))
+  return !/\.(local|localhost|internal|lan|home|corp|intranet)$/.test(host)
+}

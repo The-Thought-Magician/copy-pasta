@@ -192,28 +192,52 @@ export async function notifyChecks(phone: Phone, stack: Stack): Promise<void> {
 
     // Approve and Deny.
     const heard = (n: number) => until('a push', 15_000, () => received() > n)
-    const ask = async (extra: string[] = []) => {
+    const ask = async (extra: string[] = [], command = 'echo secret-command-text') => {
       const before = received()
       const proc = launch('node', [MAIN, 'ask', '--terminal', pane, ...extra], { env: env(pane) })
-      proc.child.stdin?.end(
-        JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'echo secret-command-text' } }),
-      )
+      proc.child.stdin?.end(JSON.stringify({ tool_name: 'Bash', tool_input: { command } }))
       await heard(before)
       return proc
     }
-    let proc = await ask(['--wait', '60'])
+    const long = `echo secret-command-text\n${'a long line of the request that wraps around the card\n'.repeat(40)}`
+    let proc = await ask(['--wait', '60'], long)
     let payload = lastPayload()
     assert.equal(payload.k, 'needs')
     assert.equal(payload.tool, 'Bash')
     assert.equal(payload.label, label)
     assert.match(String(payload.ask), /^[\w-]{22}$/)
     assert.doesNotMatch(JSON.stringify(payload), /secret-command-text/)
-    const card = page.locator('.ask-card')
+    const card = page.getByRole('dialog')
     await card.waitFor({ timeout: 15_000 })
     assert.match(await card.innerText(), new RegExp(`Claude Code wants to use Bash in ${label}`))
     assert.match(await card.innerText(), /echo secret-command-text/)
     assert.match(await card.innerText(), /Approve asks for your passkey/)
-    await shot(phone, 'ask-prompt', '.ask')
+    assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('role')), 'dialog')
+    for (const [width, height] of [
+      [390, 844],
+      [320, 844],
+      [320, 568],
+    ] as const) {
+      await page.setViewportSize({ width, height })
+      for (const name of ['Approve', 'Deny']) {
+        const box = await card.getByRole('button', { name }).boundingBox()
+        assert.ok(
+          box &&
+            box.x >= 0 &&
+            box.y >= 0 &&
+            box.x + box.width <= width &&
+            box.y + box.height <= height,
+          `${name} is not inside the ${width}x${height} viewport`,
+        )
+      }
+      const detail = await card.locator('.ask-detail').boundingBox()
+      assert.ok(
+        detail && detail.height <= height * 0.5 + 1,
+        'the request is taller than half the screen',
+      )
+    }
+    await page.setViewportSize({ width: 390, height: 844 })
+    await shot(phone, 'ask-prompt')
     await card.getByRole('button', { name: 'Approve' }).click()
     assert.equal(await proc.exited, 0)
     let decision = JSON.parse(proc.output()) as {
@@ -236,6 +260,7 @@ export async function notifyChecks(phone: Phone, stack: Stack): Promise<void> {
     // The tap on Approve in the notification: the app opens, unlocks with the passkey, then asks for a fresh one for this Approve.
     proc = await ask(['--wait', '60'])
     payload = lastPayload()
+    await card.getByRole('button', { name: 'Later' }).click()
     await page.getByRole('button', { name: 'Lock', exact: true }).click()
     await heading(page, 'Locked')
     await page.goto(`${new URL(page.url()).origin}/?ask=${payload.ask}&answer=allow`)
@@ -245,11 +270,20 @@ export async function notifyChecks(phone: Phone, stack: Stack): Promise<void> {
     assert.equal(page.url().includes('ask='), false, 'the request stays in the address')
     await page.getByRole('button', { name: 'Unlock' }).click()
     await connected(page, hostname())
+    await card.waitFor({ timeout: 15_000 })
+    assert.equal(
+      await page.evaluate(() => document.activeElement?.textContent),
+      'Approve',
+      'Approve is not focused',
+    )
+    await new Promise((resolve) => setTimeout(resolve, 1500))
+    assert.equal(proc.child.exitCode, null, 'the app approved before the owner tapped')
+    await card.getByRole('button', { name: 'Approve' }).click()
     assert.equal(await proc.exited, 0)
     decision = JSON.parse(proc.output())
     assert.equal(decision.hookSpecificOutput.decision.behavior, 'allow')
     step(
-      'a tap on Approve opens the locked app; nothing is answered until the passkey unlocks it, and the Approve has its own passkey check',
+      'a tap on Approve opens the locked app; after the unlock the dialog waits with Approve focused, and the passkey check starts only when Approve is tapped',
     )
 
     // Nobody answers: no decision, so Claude Code asks on the laptop.

@@ -171,6 +171,17 @@ describe('approving needs a fresh passkey', () => {
     expect(await job.answer).toBe('deny')
   })
 
+  it('refuses a push address that is not a public https one', async () => {
+    const rig = await makeRig({ push: true, pushStrict: true })
+    const phone = await rig.addDevice('My Pixel')
+    await phone.ready()
+    const sub = { ...fakePhone().sub, endpoint: 'http://127.0.0.1:9/x' }
+    expect(await ask(phone, { t: 'push.set', re: 'a', sub, modes: DEFAULT_MODES })).toMatchObject({
+      t: 'error',
+      code: 'bad_endpoint',
+    })
+  })
+
   it('lists the passkey step among the features', async () => {
     const { phone } = await setup()
     expect(await ask(phone, { t: 'features.get', re: 'f' })).toMatchObject({

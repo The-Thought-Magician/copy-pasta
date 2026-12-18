@@ -49,10 +49,13 @@ The service worker of the app builds the visible text from fixed strings.
 Approve and Deny on a notification only open the app; they approve nothing.
 A locked phone must pass the passkey unlock first, and the whole request is shown only then, read from the laptop.
 Approve needs a fresh passkey check every time, even in an unlocked session: the laptop makes a single-use nonce for that question, valid for 60 seconds, the phone signs a challenge made from the question id and the nonce with user verification, and the laptop verifies it the way it verifies an unlock.
+The notification only opens a dialog on the request, with the tapped button focused; the passkey prompt starts only when Approve is tapped in the dialog, after the command can be read.
 A plain Approve over the session is refused, so a tap in the 15-minute unlocked window cannot approve a command the owner did not see and confirm.
 Deny needs only an unlocked session, because it is safe.
 An older laptop, which does not list `approve.verify`, still takes the plain answer from the app.
 Any paired phone can answer with its own passkey.
+The laptop posts only to a public `https` push address and refuses a subscription to a name without a dot, `.local` or `.internal`, or to a private, loopback or link-local address, so a paired phone cannot make the laptop call something on its own network.
+Only a build run with `COPYPASTA_TEST_PUSH=1`, used by the tests, also accepts `http` on the loopback.
 The activity log records `approval` with `approved` or `denied` and the terminal, never the request.
 If nobody answers, `copypasta ask` prints nothing and Claude Code asks on the laptop.
 A program that can reach the control socket (`~/.config/copy-pasta/control.sock`, mode 0600, your user only) can send a push or open a question; that is already true of everything else the socket does.

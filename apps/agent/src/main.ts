@@ -131,7 +131,12 @@ async function serve(): Promise<void> {
     devices,
     owner,
     activity,
-    webpush: { vapid, store: pushStore, post: fetchPost },
+    webpush: {
+      vapid,
+      store: pushStore,
+      post: fetchPost,
+      allowLocal: process.env.COPYPASTA_TEST_PUSH === '1',
+    },
     terminals,
     clipboard: system.clipboard,
     power: system.power,

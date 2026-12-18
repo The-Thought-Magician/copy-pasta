@@ -90,6 +90,9 @@ export function createPushControl(deps: PushControlDeps) {
             ...notifier.info(self.id),
           })
         case 'push.set':
+          if (!notifier.accepts(message.sub.endpoint)) {
+            return refuse(re, 'bad_endpoint', 'that push address is not accepted')
+          }
           await notifier.subscribe(self.id, message.sub, message.modes)
           deps.audit(ACTIONS.notification, 'on')
           return post({ t: 'ok', re })

@@ -44,7 +44,7 @@ export type AgentDeps = {
   owner?: OwnerStore
   activity?: Activity
   // The laptop's push key, the subscriptions and the way to reach a push service. Without them there are no notifications.
-  webpush?: { vapid: Vapid; store: PushStore; post: PushPost }
+  webpush?: { vapid: Vapid; store: PushStore; post: PushPost; allowLocal?: boolean }
   terminals: Terminals
   clipboard: Clipboard
   power: Power

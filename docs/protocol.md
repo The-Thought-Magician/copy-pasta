@@ -430,7 +430,7 @@ Agent to phone:
 | `ask.gone`      | `id`                                                                                                  |
 
 `modes` is `{ needs, done, command }`, each `loud`, `quiet` or `off`.
-`sub.endpoint` is an `https` address of at most 2048 characters without a user name or password; `http` is accepted only for `localhost` and `127.0.0.1`, for tests.
+`sub.endpoint` is an `https` address of at most 2048 characters without a user name or password; the laptop refuses a name without a dot, `.local`, `.internal` and similar names, and private, loopback and link-local addresses, with the error `bad_endpoint`. A build run with `COPYPASTA_TEST_PUSH=1` also accepts `http` on `localhost` and `127.0.0.1`, for tests.
 `push.set` replaces the subscription and the choices of the asking device and answers `ok`.
 `push.modes` changes only the choices and answers the error `not_on` when the device has no subscription.
 `push.off` removes the subscription and answers `ok`.
@@ -467,7 +467,7 @@ It reads nothing else into a notification, and shows a plain message for a body 
 Tapping the notification, or Approve or Deny on it, opens `/?term=<id>`, `/?ask=<id>` or `/?ask=<id>&answer=allow|deny`, or tells a running app the same through `postMessage`.
 The address starts with `laptop=<tag>` when the push had one, as in `/?laptop=<tag>&term=<id>`.
 The app opens the laptop with that tag before it unlocks or shows anything, and stays on the current laptop when no paired laptop has the tag.
-Approve and Deny only open the app: Deny is `ask.answer`, and Approve starts the passkey check above, once the app is unlocked and shows the request.
+Approve and Deny only open the app and focus that button in the dialog on the request; nothing is sent, and no passkey prompt starts, until the owner taps there: Deny is `ask.answer`, and Approve starts the passkey check above, once the app is unlocked and shows the request.
 
 ## Saved commands
 

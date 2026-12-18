@@ -64,7 +64,8 @@ export async function shot(phone: Phone, name: string, scrollTo?: string): Promi
   // The screen tab is also kept at the narrowest width, where the keys and buttons wrap the most.
   // The screens of the devices feature are kept at the narrowest width too.
   const widths =
-    /^(screen|devices|share|laptop|saved|path-badge)/.test(name) || name === 'terminals-two'
+    /^(screen|devices|share|laptop|saved|path-badge|ask-prompt)/.test(name) ||
+    name === 'terminals-two'
       ? [390, 320]
       : [390]
   for (const width of widths) {

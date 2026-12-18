@@ -13,7 +13,11 @@ const A = 'AAAAAAAAAAAAAAAAAAAAAA'
 const B = 'BBBBBBBBBBBBBBBBBBBBBB'
 
 async function setup(
-  options: { os?: 'zsh' | 'shell'; status?: number | ((url: string) => number) } = {},
+  options: {
+    os?: 'zsh' | 'shell'
+    status?: number | ((url: string) => number)
+    allowLocal?: boolean
+  } = {},
 ) {
   const store = memoryPushStore()
   const terminals = new FakeTerminals()
@@ -44,6 +48,7 @@ async function setup(
     agentKey: AGENT_KEY,
     unixShell: options.os ?? 'zsh',
     subject: 'https://paste.example.com',
+    ...(options.allowLocal ? { allowLocal: true } : {}),
     now: () => 1_700_000_000_000,
     log: makeLogger((line) => lines.push(line)),
   })
@@ -74,6 +79,46 @@ describe('subscriptions', () => {
 })
 
 describe('locate', () => {
+  it('accepts only public https addresses, and loopback http only in a test build', async () => {
+    const strict = (await setup()).notifier
+    const test = (await setup({ allowLocal: true })).notifier
+    expect(strict.accepts('https://push.example.com/1')).toBe(true)
+    for (const bad of [
+      'http://push.example.com/1',
+      'http://127.0.0.1:9/x',
+      'http://localhost:9/x',
+      'https://localhost/x',
+      'https://127.0.0.1/x',
+      'https://10.0.0.5/x',
+      'https://192.168.1.2/x',
+      'https://172.20.0.1/x',
+      'https://169.254.169.254/x',
+      'https://100.64.0.1/x',
+      'https://[::1]/x',
+      'https://printer/x',
+      'https://nas.local/x',
+      'https://a.internal/x',
+      'https://user:pw@push.example.com/x',
+      'not a url',
+    ]) {
+      expect(strict.accepts(bad), bad).toBe(false)
+    }
+    expect(strict.accepts('https://8.8.8.8/x')).toBe(true)
+    expect(test.accepts('http://127.0.0.1:9/x')).toBe(true)
+    expect(test.accepts('http://localhost:9/x')).toBe(true)
+    expect(test.accepts('http://10.0.0.5/x')).toBe(false)
+  })
+
+  it('does not post to a stored address that is no longer accepted', async () => {
+    const { notifier, store, posted } = await setup()
+    await store.set('dev-1', {
+      sub: { ...phone().sub, endpoint: 'https://192.168.1.2/x' },
+      modes: modes({}),
+    })
+    expect(await notifier.notify('done', { term: null, label: null })).toBe(0)
+    expect(posted).toEqual([])
+  })
+
   it('names a terminal as the phone does', async () => {
     const { notifier, terminals } = await setup()
     terminals.panes.set('%3', B)
