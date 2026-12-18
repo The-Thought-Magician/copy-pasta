@@ -126,6 +126,7 @@ const phoneOnly = [
   z.strictObject({ t: z.literal('input.keys'), re, key: keyName, mods: modifiers }),
   z.strictObject({ t: z.literal('open.path'), re, path: pathText }),
   z.strictObject({ t: z.literal('open.place'), re, place: z.enum(PLACES) }),
+  z.strictObject({ t: z.literal('desk.unlock'), re }),
 ] as const
 
 const agentOnly = [

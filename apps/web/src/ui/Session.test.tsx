@@ -106,6 +106,15 @@ describe('the Screen tab', () => {
     expect(screen.queryByLabelText('Path to open')).toBeNull()
   })
 
+  it('shows the Unlock laptop button only when the laptop lists unlock', async () => {
+    const { conn, user } = setup()
+    act(() => conn.set({ features: ['screen'] }))
+    await user.click(screen.getByRole('tab', { name: 'Screen' }))
+    expect(screen.queryByRole('button', { name: 'Unlock laptop' })).toBeNull()
+    act(() => conn.set({ features: ['screen', 'unlock'] }))
+    expect(screen.getByRole('button', { name: 'Unlock laptop' })).toBeInTheDocument()
+  })
+
   it('drops the picture when another tab is chosen and when the phone locks', async () => {
     const { conn, user } = setup()
     act(() => conn.set({ features: ['screen'] }))

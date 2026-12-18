@@ -119,8 +119,15 @@ export function createAgent(deps: AgentDeps): Agent {
     newId: deps.newId,
   })
 
+  // The owner-device feature will replace this: until then the earliest-paired device may unlock the laptop.
+  function mayUnlock(deviceId: string): boolean {
+    const [first] = [...devices.list()].sort((a, b) => a.addedAt - b.addedAt)
+    return first?.id === deviceId
+  }
+
   const ctx: SessionCtx = {
     ...deps,
+    mayUnlock,
     system: deps.system ?? WSL_SYSTEM,
     windows,
     pairing,

@@ -1,0 +1,208 @@
+import { describe, expect, it } from 'vitest'
+import { FakeRun } from '../test/fakes.ts'
+import { type Action, type Desktop, DesktopError, type Geometry, plan } from './desktop.ts'
+import { createHelper, createHelperDesktop, createHelperState, HELPER_EXE } from './helper.ts'
+
+const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3])
+const picture = {
+  ok: true,
+  desktop: 'Winlogon',
+  left: 0,
+  top: 0,
+  desktopWidth: 1920,
+  desktopHeight: 1080,
+  width: 1600,
+  height: 900,
+  jpeg: JPEG.toString('base64'),
+}
+const reply = (body: unknown) => ({ code: 0, stdout: `${JSON.stringify(body)}\n`, stderr: '' })
+const geometry: Geometry = {
+  width: 1600,
+  height: 900,
+  left: 0,
+  top: 0,
+  desktopWidth: 1920,
+  desktopHeight: 1080,
+}
+const click: Action = { t: 'input.mouse', re: 'r', action: 'click', x: 10, y: 20 }
+
+async function codeOf(promise: Promise<unknown>): Promise<string | undefined> {
+  try {
+    await promise
+  } catch (error) {
+    return error instanceof DesktopError ? error.code : 'other'
+  }
+  return undefined
+}
+
+describe('the helper client', () => {
+  it('runs its exe from WSL in client mode with the request as JSON on stdin', async () => {
+    const fake = new FakeRun()
+    fake.results.push(reply({ ok: true }))
+    await createHelper(fake.run).input([0, 1, 2])
+    const [call] = fake.calls
+    expect(call?.file).toBe(HELPER_EXE)
+    expect(HELPER_EXE).toBe('/mnt/c/Program Files/copy-pasta/copypasta-helper.exe')
+    expect(call?.args).toEqual(['client'])
+    expect(JSON.parse(call?.options.input ?? '')).toEqual({ op: 'input', ops: [0, 1, 2] })
+    expect(call?.options.cwd).toBe('/mnt/c')
+  })
+
+  it.each([
+    ['the exe is missing', new Error('spawn ENOENT')],
+    ['the exe fails', { code: 1, stdout: '', stderr: '' }],
+    ['the service is not running', reply({ ok: false, code: 'unavailable' })],
+    ['nobody is at the console', reply({ ok: false, code: 'no_session' })],
+  ])('treats a helper as absent when %s', async (_name, result) => {
+    for (const ask of [
+      (helper: ReturnType<typeof createHelper>) => helper.status(),
+      (helper: ReturnType<typeof createHelper>) => helper.capture(),
+      (helper: ReturnType<typeof createHelper>) => helper.unlock(),
+    ]) {
+      const fake = new FakeRun()
+      fake.results.push(result)
+      expect(await ask(createHelper(fake.run))).toBeUndefined()
+    }
+    const fake = new FakeRun()
+    fake.results.push(result)
+    expect(await createHelper(fake.run).input([0, 1, 2])).toBe(false)
+  })
+
+  it('reads the status', async () => {
+    const fake = new FakeRun()
+    fake.results.push(reply({ ok: true, pin: true }), reply({ ok: true, pin: false }))
+    const helper = createHelper(fake.run)
+    expect(await helper.status()).toEqual({ pin: true })
+    expect(await helper.status()).toEqual({ pin: false })
+  })
+
+  it('treats an unreadable or refused status as no helper', async () => {
+    const fake = new FakeRun()
+    fake.results.push(
+      { code: 0, stdout: 'nonsense', stderr: '' },
+      reply({ ok: false, code: 'failed' }),
+    )
+    const helper = createHelper(fake.run)
+    expect(await helper.status()).toBeUndefined()
+    expect(await helper.status()).toBeUndefined()
+  })
+
+  it('returns a checked picture', async () => {
+    const fake = new FakeRun()
+    fake.results.push(reply(picture))
+    expect(await createHelper(fake.run).capture()).toEqual({ jpeg: JPEG, ...geometry })
+    expect(JSON.parse(fake.calls[0]?.options.input ?? '')).toEqual({ op: 'capture' })
+  })
+
+  it.each([
+    ['text that is not JSON', { code: 0, stdout: 'oops', stderr: '' }],
+    ['a reply of the wrong shape', reply({ ok: true })],
+    ['a picture that is not a JPEG', reply({ ...picture, jpeg: 'AAAA' })],
+    ['a picture with a bad size', reply({ ...picture, width: 0 })],
+    ['a failure the agent does not know', reply({ ok: false, code: 'bad_request' })],
+  ])('fails on %s', async (_name, result) => {
+    const fake = new FakeRun()
+    fake.results.push(result)
+    expect(await codeOf(createHelper(fake.run).capture())).toBe('failed')
+  })
+
+  it('names the failures it knows in the agent words', async () => {
+    const codes: [string, string][] = [
+      ['no_desktop', 'no_desktop'],
+      ['blocked', 'input_blocked'],
+      ['uac_prompt', 'uac_prompt'],
+      ['no_pin', 'no_pin'],
+    ]
+    for (const [code, expected] of codes) {
+      const fake = new FakeRun()
+      fake.results.push(reply({ ok: false, code }), reply({ ok: false, code }))
+      const helper = createHelper(fake.run)
+      expect(await codeOf(helper.capture())).toBe(expected)
+      expect(await codeOf(helper.input([0, 1, 2]))).toBe(expected)
+    }
+  })
+
+  it('reports whether the unlock worked', async () => {
+    const fake = new FakeRun()
+    fake.results.push(reply({ ok: true, unlocked: true }), reply({ ok: true, unlocked: false }))
+    const helper = createHelper(fake.run)
+    expect(await helper.unlock()).toBe(true)
+    expect(await helper.unlock()).toBe(false)
+    expect(JSON.parse(fake.calls[0]?.options.input ?? '')).toEqual({ op: 'unlock' })
+    expect(fake.calls[0]?.options.timeoutMs).toBeLessThan(15_000)
+    fake.results.push(reply({ ok: false, code: 'uac_prompt' }))
+    expect(await codeOf(helper.unlock())).toBe('uac_prompt')
+  })
+})
+
+describe('the desktop through the helper', () => {
+  function setup() {
+    const fake = new FakeRun()
+    const used: string[] = []
+    const fallback: Desktop = {
+      capture: async () => {
+        used.push('capture')
+        return { jpeg: JPEG, ...geometry }
+      },
+      act: async () => {
+        used.push('act')
+      },
+    }
+    return { fake, used, desktop: createHelperDesktop(createHelper(fake.run), fallback) }
+  }
+
+  it('takes the picture and sends the input through the helper when it answers', async () => {
+    const { fake, used, desktop } = setup()
+    fake.results.push(reply(picture), reply({ ok: true }))
+    expect((await desktop.capture()).jpeg).toEqual(JPEG)
+    await desktop.act(click, geometry)
+    expect(used).toEqual([])
+    expect(JSON.parse(fake.calls[1]?.options.input ?? '')).toEqual({
+      op: 'input',
+      ops: plan(click, geometry),
+    })
+  })
+
+  it('falls back to the plain desktop when the helper is not there', async () => {
+    const { fake, used, desktop } = setup()
+    fake.results.push(new Error('spawn ENOENT'), new Error('spawn ENOENT'))
+    await desktop.capture()
+    await desktop.act(click, geometry)
+    expect(used).toEqual(['capture', 'act'])
+  })
+
+  it('still refuses a point outside the picture before it asks the helper', async () => {
+    const { fake, desktop } = setup()
+    expect(await codeOf(desktop.act({ ...click, x: 5000 }, geometry))).toBe('out_of_range')
+    expect(fake.calls).toEqual([])
+  })
+})
+
+describe('the helper state', () => {
+  it('lists unlock only when the helper answers and a PIN is stored', async () => {
+    const fake = new FakeRun()
+    const state = createHelperState(createHelper(fake.run))
+    expect(state.features()).toEqual([])
+    fake.results.push(reply({ ok: true, pin: true }))
+    await state.refresh()
+    expect(state.features()).toEqual(['unlock'])
+    fake.results.push(reply({ ok: true, pin: false }))
+    await state.refresh()
+    expect(state.features()).toEqual([])
+    fake.results.push(reply({ ok: true, pin: true }), new Error('gone'))
+    await state.refresh()
+    await state.refresh()
+    expect(state.features()).toEqual([])
+  })
+
+  it('unlocks, or says why not', async () => {
+    const fake = new FakeRun()
+    const state = createHelperState(createHelper(fake.run))
+    fake.results.push(reply({ ok: true, unlocked: true }))
+    await state.unlock()
+    fake.results.push(reply({ ok: true, unlocked: false }))
+    expect(await codeOf(state.unlock())).toBe('unlock_failed')
+    fake.results.push(new Error('gone'))
+    expect(await codeOf(state.unlock())).toBe('no_helper')
+  })
+})

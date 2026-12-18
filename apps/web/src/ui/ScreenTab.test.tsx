@@ -31,7 +31,12 @@ beforeEach(() => {
 })
 afterEach(() => vi.restoreAllMocks())
 
-type Options = { visible?: boolean; canInput?: boolean; canOpen?: boolean }
+type Options = {
+  visible?: boolean
+  canInput?: boolean
+  canOpen?: boolean
+  canUnlock?: boolean
+}
 
 function setup(options: Options = {}) {
   const conn = new FakeConnection()
@@ -42,6 +47,7 @@ function setup(options: Options = {}) {
     visible: true,
     canInput: true,
     canOpen: true,
+    canUnlock: false,
     ...options,
   }
   const view = render(<ScreenTab {...props} />)
@@ -574,5 +580,36 @@ describe('what the laptop did not list', () => {
     await ready({ canOpen: false })
     expect(screen.getByLabelText('Text to type')).toBeInTheDocument()
     expect(screen.queryByLabelText('Path to open')).toBeNull()
+  })
+})
+
+describe('unlocking the laptop', () => {
+  it('shows no button unless the laptop listed unlock', async () => {
+    await ready()
+    expect(screen.queryByRole('button', { name: 'Unlock laptop' })).not.toBeInTheDocument()
+  })
+
+  it('asks the laptop to unlock, sends no PIN, and says so when it worked', async () => {
+    const { conn, user, scheduler } = await ready({ canUnlock: true })
+    await user.click(screen.getByRole('button', { name: 'Unlock laptop' }))
+    expect(conn.last.message).toEqual({ t: 'desk.unlock', re: 'r2' })
+    expect(screen.getByRole('button', { name: 'Unlocking' })).toBeDisabled()
+    await answerOk(conn)
+    expect(screen.getByRole('status')).toHaveTextContent('The laptop is unlocked.')
+    expect(screen.getByRole('button', { name: 'Unlock laptop' })).toBeEnabled()
+    scheduler.fireMs(400)
+    expect(conn.last.message.t).toBe('screen.get')
+  })
+
+  it('shows what the laptop said when it refuses', async () => {
+    const { conn, user } = await ready({ canUnlock: true })
+    await user.click(screen.getByRole('button', { name: 'Unlock laptop' }))
+    await act(async () =>
+      conn.last.reject(
+        new RequestError('forbidden', 'Only the owner device can unlock the laptop.'),
+      ),
+    )
+    expect(screen.getByRole('alert')).toHaveTextContent('Only the owner device')
+    expect(screen.getByRole('button', { name: 'Unlock laptop' })).toBeEnabled()
   })
 })

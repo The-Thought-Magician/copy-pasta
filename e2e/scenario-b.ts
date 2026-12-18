@@ -199,6 +199,7 @@ export async function scenarioB(chrome: Chrome): Promise<void> {
       state: string
       explorer: string[]
       files: string[]
+      unlocks: number
     }
     const desk = () => ask<Desk>('desk')
     const img = page.getByRole('img', { name: 'The laptop screen' })
@@ -314,6 +315,14 @@ export async function scenarioB(chrome: Chrome): Promise<void> {
     assert.equal((await desk()).files.length, 1)
     assert.deepEqual(await ask<string[]>('links'), [target], 'a path was opened as a link')
     step('Open: a known folder in Explorer, a file by its default app, a missing path refused')
+
+    await page.getByRole('button', { name: 'Unlock laptop' }).click()
+    await page
+      .getByRole('status')
+      .filter({ hasText: 'The laptop is unlocked.' })
+      .waitFor({ timeout: 10_000 })
+    assert.equal((await desk()).unlocks, 1)
+    step('Unlock laptop asks the helper once, and the phone sends no PIN')
 
     await ask('desk.state', { reply: 'locked' })
     await page.getByRole('button', { name: 'Refresh' }).click()

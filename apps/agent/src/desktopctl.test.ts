@@ -308,3 +308,71 @@ describe('what the laptop did not list', () => {
     expect(rig.laptop.places).toEqual([])
   })
 })
+
+describe('unlock', () => {
+  const WITH = [...ALL, 'unlock']
+
+  it('unlocks the laptop for the owner device and answers ok', async () => {
+    const { rig, phone } = await setup(WITH)
+    await phone.sendMessage({ t: 'desk.unlock', re: 'u' })
+    expect(await answerTo(phone, 'u')).toEqual({ t: 'ok', re: 'u' })
+    expect(rig.laptop.unlocks).toBe(1)
+    expect(rig.lines).toContain('unlock.done device="My Pixel"')
+  })
+
+  it('looks at the helper again before it decides', async () => {
+    const { rig, phone } = await setup(ALL)
+    rig.laptop.refreshAdds = ['unlock']
+    await phone.sendMessage({ t: 'desk.unlock', re: 'u' })
+    expect(await answerTo(phone, 'u')).toEqual({ t: 'ok', re: 'u' })
+    expect(rig.laptop.refreshes).toBe(1)
+  })
+
+  it('refuses a device that is not the owner with forbidden, and does not unlock', async () => {
+    const { rig, phone } = await setup(WITH)
+    rig.timers.advance(1000)
+    const other = await rig.addDevice('Second phone')
+    await other.ready()
+    expect(await other.next()).toEqual(FEATURES_HINT)
+    await other.sendMessage({ t: 'desk.unlock', re: 'u' })
+    expect(await answerTo(other, 'u')).toMatchObject({ t: 'error', code: 'forbidden' })
+    expect(rig.laptop.unlocks).toBe(0)
+    await phone.sendMessage({ t: 'desk.unlock', re: 'o' })
+    expect(await answerTo(phone, 'o')).toEqual({ t: 'ok', re: 'o' })
+  })
+
+  it('answers unsupported when unlock is not listed', async () => {
+    const { rig, phone } = await setup(ALL)
+    await phone.sendMessage({ t: 'desk.unlock', re: 'u' })
+    expect(await answerTo(phone, 'u')).toMatchObject({ t: 'error', code: 'unsupported' })
+    expect(rig.laptop.unlocks).toBe(0)
+  })
+
+  it('answers unsupported when the laptop has no unlock at all', async () => {
+    const { rig, phone } = await setup(WITH)
+    Object.assign(rig.laptop, { unlock: undefined })
+    await phone.sendMessage({ t: 'desk.unlock', re: 'u' })
+    expect(await answerTo(phone, 'u')).toMatchObject({ t: 'error', code: 'unsupported' })
+  })
+
+  it('says in plain words why it did not unlock, and logs no more than the kind', async () => {
+    const { rig, phone } = await setup(WITH)
+    rig.laptop.unlockFailure = new DesktopError('unlock_failed')
+    await phone.sendMessage({ t: 'desk.unlock', re: 'u' })
+    expect(await answerTo(phone, 'u')).toMatchObject({ code: 'unlock_failed' })
+    rig.laptop.unlockFailure = Object.assign(new Error('pin 1234'), { code: 'EBROKEN' })
+    await phone.sendMessage({ t: 'desk.unlock', re: 'v' })
+    expect(await answerTo(phone, 'v')).toMatchObject({ code: 'failed' })
+    expect(rig.lines).toContain('unlock.failed code=EBROKEN')
+    expect(rig.lines.join('\n')).not.toContain('1234')
+  })
+
+  it('is refused while the phone is locked', async () => {
+    const rig = await makeRig({ features: WITH })
+    const phone = await rig.addDevice()
+    await phone.handshake()
+    await phone.sendMessage({ t: 'desk.unlock', re: 'u' })
+    expect(await phone.next()).toMatchObject({ t: 'error', code: 'locked' })
+    expect(rig.laptop.unlocks).toBe(0)
+  })
+})
