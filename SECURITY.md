@@ -44,3 +44,48 @@ Install it only if you accept the following.
   The phone sends only "unlock", and the helper types the PIN on the lock screen itself, and only when it sees the lock screen, never over a UAC prompt.
 - The service checks every request against a fixed list, but it trusts every caller that can open the pipe.
 - `copypasta helper uninstall` removes the service, its files and the PIN, and puts the sleep and hibernate settings back as they were.
+
+## The home TURN server (optional)
+
+`copypasta turn install` puts a TURN server on the laptop as a Windows service and, with the router forwards you add by hand, makes it reachable from the Internet.
+It exists to help the direct phone-to-laptop link, so installing it opens part of your home network to the Internet.
+Install it only if you accept the following.
+
+- What is exposed: 3478 UDP and TCP, 443 TCP (TURN over TLS) and the relay ports (UDP, 49160-49199 by default) on the laptop's Windows address, and the name that points at your home address.
+  Anyone who finds them can send packets and open connections.
+  A request without a valid login gets a refusal and no relay.
+  The Windows firewall rules allow those ports to this one program, on Private and Public networks.
+  Nothing in WSL is exposed, and WSL's networking is unchanged.
+- Logins: the relay makes a login that lasts 10 minutes for a paired phone or laptop, from `TURN_SECRET` (user name `<expiry>:<id>`, password the HMAC-SHA1 of the user name, as coturn's "TURN REST API").
+  The server refuses an expired login, one without an id, and one that lies more than 48 hours ahead.
+  Whoever holds `TURN_SECRET` can make logins, so it is kept like `RELAY_SECRET`: a 0600 file in `~/.config/copy-pasta`, a Vercel environment variable, and a file in `C:\ProgramData\copy-pasta-turn` that only SYSTEM, administrators and the service can read.
+  It is never put on a command line: the installer hands it to the administrator window through a file in your Windows temp folder, checked against a hash, and deletes that file afterwards.
+- The server cannot be used to reach your home network.
+  A relay sends only to public IPv4 addresses.
+  It refuses `0.0.0.0/8`, `10.0.0.0/8`, `100.64.0.0/10`, `127.0.0.0/8`, `169.254.0.0/16`, `172.16.0.0/12`, `192.168.0.0/16`, `fc00::/7`, `fe80::/10` and `::1`, and also `192.0.0.0/24`, `198.18.0.0/15`, multicast, the reserved and broadcast range, NAT64, 6to4 and Teredo addresses, and every IPv6 address, because relaying is IPv4 only.
+  An IPv4 address written in IPv6 form is checked as the IPv4 address.
+  The refusal is made when a client asks for permission to a peer, and again on every packet in and out of the relay socket, so a bug in one place does not open the other.
+- The laptop's own peer needs no exception.
+  The laptop, in WSL behind Windows, is a TURN client: it logs in to the server and gets a relayed address, and clients are never filtered.
+  The phone's packets go to that relayed address, which is the server's own public address on a relay port.
+  The one exception is therefore that address, and only on a port in the relay range, so that one relay can send to another; any other port of your public address, which the router may forward to some other service, is refused.
+  Both the laptop's login through the public name and a relay sending to another relay need the router to send traffic from inside to its own public address back inside ("hairpin" or "NAT loopback").
+  Without it the laptop cannot log in, the server helps nobody, and phones use the direct path or the relay; `copypasta turn test` shows it.
+- Quotas: a login may hold 8 allocations, and relay at most 2 MiB a second; the whole server relays at most 6 MiB a second.
+  A packet over the limit is dropped, as on any full link.
+  There are as many relays as relay ports (40 by default), and at most 256 open TCP connections per listener.
+  These are the program's defaults, and its command line, which only administrators can change, can set others.
+- The service runs as LocalService with its own service id and a stripped privilege list, not as SYSTEM.
+  Only that service id, SYSTEM and administrators may use `C:\ProgramData\copy-pasta-turn`, which is made with the same owner and link checks as the helper's data folder.
+  The program in `C:\Program Files\copy-pasta-turn` is written only by an administrator, after a self-test, from a file checked against a hash.
+  An administrator on the laptop can read the secret.
+- Logs hold counts and ports only: allocations, logins refused, quota refusals, refused peers, dropped packets and bytes relayed, never an address of a phone, a peer or your home.
+  The file is `turn.log` in the data folder, rotated at 1 MiB with three old files kept.
+  The underlying TURN library's own logs, which contain addresses, are switched off.
+- The server forwards UDP payloads and does not read them.
+- The certificate name is public in certificate transparency logs, and Let's Encrypt connects to port 443 of your home address to check it.
+- Dynamic DNS: `ddns-password` is a 0600 file.
+  Namecheap's update address carries the password in the query string, over HTTPS, as Namecheap requires; the agent never logs the password or the address.
+  The address service you use (`api.ipify.org` by default) sees your home address, as any web site does.
+- It fails quietly: when it cannot start a port or a certificate, it logs that and carries on with the rest, and when the laptop is away or off, nothing answers and phones use the direct path or the relay.
+- `copypasta turn uninstall` removes the service, the firewall rules, the program and its data, and the local files.

@@ -43,6 +43,8 @@ Everything between them is encrypted end to end, so the server in the middle can
   It also keeps the laptop awake on mains power.
   **Read this before you install it:** any program that runs as your Windows user can then ask the helper to click "Yes" on a UAC prompt or to unlock the screen, so UAC no longer protects you from programs you run, and an unlocked paired phone can do anything an administrator can. See `SECURITY.md` and `docs/setup.md`.
   An Admin PowerShell terminal is not part of it yet.
+- **Your own TURN server at home (optional, Windows only):** a small program on the laptop, `copypasta turn install`, that helps the direct link between phone and laptop get through strict networks while the laptop is at home.
+  It needs router ports forwarded by hand and a Namecheap dynamic DNS name, and it fails quietly when it cannot be reached. See `SECURITY.md` and `docs/setup.md`.
 - **Open a folder or file (Windows):** type a path, or tap Documents, Downloads, Desktop or the WSL home folder, and the laptop opens it in File Explorer or its default app.
 - **Power:** shut down, restart, sleep, hibernate and lock, each confirmed first. It cannot turn the laptop on.
   The phone shows only what the laptop can do: macOS has no hibernate.
@@ -88,6 +90,7 @@ Be careful with `--dangerously-skip-permissions`, above all in the home folder.
 | `copypasta send-text --secret`     | the same, marked as a password           |
 | `copypasta status`                 | shows phones, unlock state and terminals |
 | `copypasta helper <action>`        | manages the optional Windows helper      |
+| `copypasta turn <action>`          | manages the optional home TURN server    |
 
 The owner rule only guards the app: a phone with a terminal can run `copypasta revoke` on the laptop too, so it is not a security boundary against a phone that has a shell.
 If a paired phone is lost, run `copypasta revoke <id>`: an unlocked phone has full control of the laptop, including its screen, mouse and keyboard.
@@ -106,6 +109,7 @@ pnpm coverage   # unit tests; fails below 100%
 pnpm typecheck
 pnpm lint
 pnpm test:e2e   # real app, relay, Redis and laptop program in headless Chrome
+pnpm turn:test  # the home TURN server (Go): gofmt, vet, tests; skipped without Go
 ```
 
 The design and trust model are in [docs/design.md](docs/design.md), and the message formats in [docs/protocol.md](docs/protocol.md).
