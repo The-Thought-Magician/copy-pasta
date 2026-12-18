@@ -30,8 +30,12 @@ Even though the body is encrypted, the project treats it as readable by the push
 The service worker of the app builds the visible text from fixed strings.
 
 Approve and Deny on a notification only open the app; they approve nothing.
-The app sends the answer over the encrypted session, so a locked phone must pass the passkey unlock first, and the whole request is shown only then, read from the laptop.
-Any unlocked paired phone can answer, as any unlocked phone already has full control of the laptop.
+A locked phone must pass the passkey unlock first, and the whole request is shown only then, read from the laptop.
+Approve needs a fresh passkey check every time, even in an unlocked session: the laptop makes a single-use nonce for that question, valid for 60 seconds, the phone signs a challenge made from the question id and the nonce with user verification, and the laptop verifies it the way it verifies an unlock.
+A plain Approve over the session is refused, so a tap in the 15-minute unlocked window cannot approve a command the owner did not see and confirm.
+Deny needs only an unlocked session, because it is safe.
+An older laptop, which does not list `approve.verify`, still takes the plain answer from the app.
+Any paired phone can answer with its own passkey.
 The activity log records `approval` with `approved` or `denied` and the terminal, never the request.
 If nobody answers, `copypasta ask` prints nothing and Claude Code asks on the laptop.
 A program that can reach the control socket (`~/.config/copy-pasta/control.sock`, mode 0600, your user only) can send a push or open a question; that is already true of everything else the socket does.

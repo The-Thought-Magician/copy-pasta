@@ -175,9 +175,12 @@ The message formats are in [protocol.md](protocol.md).
 - Approvals (feature `approve`): the `PermissionRequest` hook of Claude Code runs `copypasta ask`, which sends the tool name and the request to the agent and waits.
   The agent pushes a `needs` notification with Approve and Deny and shows the question to every unlocked phone that has the app open (`ask.get`, then `ask.new` and `ask.gone`).
   Approve and Deny in the notification only open the app on `/?ask=<id>&answer=allow` (or `deny`).
-  The app sends `ask.answer` only over an unlocked session, so a locked phone asks for the passkey first, and then the answer is sent by the app itself.
+  A locked phone asks for the passkey first and the app shows the whole request.
+  Deny is `ask.answer` over the unlocked session.
+  Approve needs a fresh passkey check every time, even when unlocked: the app asks `ask.begin`, the laptop makes a single-use nonce for that question, the passkey signs a challenge made from the question id and the nonce, and the laptop verifies it as it does an unlock (user verification required, counter moved on) before it approves.
+  A plain `ask.answer` with `allow` is refused (`passkey_required`).
   The whole request (for a command, the command) is read from the laptop after unlock and is never in the push.
-  Any paired phone may answer; the owner rule is only for removing devices and unlock.
+  Any paired phone may answer with its own passkey; the owner rule is only for removing devices and unlock.
   `copypasta ask` prints the allow or deny decision as the hook JSON; when nobody answers within `--wait` seconds (default 120), or anything fails, it prints nothing and exits 0, so Claude Code asks on the laptop as it always did.
   The log records `approval` with `approved` or `denied` and the terminal, and never the tool input.
 - Features: the phone learns what the laptop can do from a hint and a list (see "Features" in `docs/protocol.md`), so a feature the laptop lacks is hidden, not broken, and any mix of old and new phone and laptop keeps working.

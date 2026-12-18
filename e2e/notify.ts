@@ -208,6 +208,7 @@ export async function notifyChecks(phone: Phone, stack: Stack): Promise<void> {
     await card.waitFor({ timeout: 15_000 })
     assert.match(await card.innerText(), new RegExp(`Claude Code wants to use Bash in ${label}`))
     assert.match(await card.innerText(), /echo secret-command-text/)
+    assert.match(await card.innerText(), /Approve asks for your passkey/)
     await shot(phone, 'ask-prompt', '.ask')
     await card.getByRole('button', { name: 'Approve' }).click()
     assert.equal(await proc.exited, 0)
@@ -217,7 +218,7 @@ export async function notifyChecks(phone: Phone, stack: Stack): Promise<void> {
     assert.equal(decision.hookSpecificOutput.decision.behavior, 'allow')
     await page.getByRole('status').filter({ hasText: 'Approved.' }).waitFor({ timeout: 10_000 })
     await page.getByRole('button', { name: 'Close', exact: true }).click()
-    step('approve: the hook prints the allow decision after the phone answers over the session')
+    step('approve: the hook prints the allow decision after a fresh passkey check on the phone')
 
     proc = await ask(['--wait', '60'])
     await card.waitFor({ timeout: 15_000 })
@@ -228,7 +229,7 @@ export async function notifyChecks(phone: Phone, stack: Stack): Promise<void> {
     await page.getByRole('button', { name: 'Close', exact: true }).click()
     step('deny: the hook prints the deny decision')
 
-    // The tap on Approve in the notification: the app opens, asks for the passkey, then sends the answer.
+    // The tap on Approve in the notification: the app opens, unlocks with the passkey, then asks for a fresh one for this Approve.
     proc = await ask(['--wait', '60'])
     payload = lastPayload()
     await page.getByRole('button', { name: 'Lock', exact: true }).click()
@@ -243,7 +244,9 @@ export async function notifyChecks(phone: Phone, stack: Stack): Promise<void> {
     assert.equal(await proc.exited, 0)
     decision = JSON.parse(proc.output())
     assert.equal(decision.hookSpecificOutput.decision.behavior, 'allow')
-    step('a tap on Approve opens the locked app; nothing is answered until the passkey unlocks it')
+    step(
+      'a tap on Approve opens the locked app; nothing is answered until the passkey unlocks it, and the Approve has its own passkey check',
+    )
 
     // Nobody answers: no decision, so Claude Code asks on the laptop.
     proc = await ask(['--wait', '1'])

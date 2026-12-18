@@ -309,7 +309,7 @@ It prints this:
 - The `PermissionRequest` hook is the Approve and Deny buttons.
   It runs `copypasta ask`, which pushes the tool name, such as "Bash", and waits for an answer up to `--wait` seconds (120 here, and `timeout` is 30 seconds more).
   It prints the decision that Claude Code expects, or nothing when nobody answered, and then Claude Code asks on the laptop as usual.
-  The tap on Approve or Deny opens the app, which asks for the passkey if it is locked and shows the whole request, read from the laptop; only then is the answer sent.
+  The tap on Approve or Deny opens the app, which asks for the passkey if it is locked and shows the whole request, read from the laptop; Deny is then sent; Approve asks for a fresh passkey check, even when the app is already unlocked, before anything is approved.
   Leave this hook out if you do not want it: the other two work alone.
 - While the hook waits, the question may not be on the laptop's screen yet.
   If you often sit at the laptop, lower `--wait` and `timeout` in the hook.

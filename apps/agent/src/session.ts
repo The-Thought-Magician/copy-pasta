@@ -2,6 +2,7 @@ import {
   ACTIONS,
   type AgentHandshake,
   type AgentMessage,
+  type Assertion,
   answerHello,
   type Channel,
   decodeFrame,
@@ -263,10 +264,42 @@ export function createSession(ctx: SessionCtx, conn: Uint8Array, target: Target)
       self: { id: current.id, name: current.name },
       post,
     })
+    // A passkey check outside the unlock, as for an Approve. Failures count with the unlock failures.
+    async function verifyFresh(assertion: Assertion, challenge: string): Promise<boolean> {
+      const counter = await ctx.verifier.authenticate({
+        response: assertion,
+        challenge,
+        origin: ctx.config.origin,
+        rpId: ctx.rpId,
+        credential: {
+          id: current.credentialId,
+          publicKey: fromBase64Url(current.credentialPublicKey),
+          counter: current.counter,
+        },
+      })
+      if (closed || !ctx.devices.get(current.id)) return false
+      if (counter === undefined) {
+        return false
+      }
+      await ctx.devices.setCounter(current.id, counter)
+      current = { ...current, counter }
+      return true
+    }
+
+    // Called after the phone got the error, as the unlock does.
+    function passkeyFailed(): void {
+      failures += 1
+      log('unlock.failed', who)
+      if (failures >= MAX_UNLOCK_FAILURES) end('too many failed unlocks')
+    }
+
     const pushControl = createPushControl({
       hub: ctx.push,
       self: current,
       audit: (action, detail) => void audit(action, detail),
+      now: timers.now,
+      verify: verifyFresh,
+      failed: passkeyFailed,
       post,
     })
     const transfers = createTransfers({
@@ -507,6 +540,8 @@ export function createSession(ctx: SessionCtx, conn: Uint8Array, target: Target)
         case 'push.off':
         case 'ask.get':
         case 'ask.answer':
+        case 'ask.begin':
+        case 'ask.approve':
           return pushControl.handle(message)
         case 'term.open':
         case 'term.attach':

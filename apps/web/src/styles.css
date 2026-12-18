@@ -668,7 +668,7 @@ textarea:not(.xterm-helper-textarea) {
 
 .ask-detail {
   margin: 0;
-  max-height: 8em;
+  max-height: 40vh;
   overflow: auto;
   padding: 8px;
   background: var(--surface);
@@ -677,6 +677,11 @@ textarea:not(.xterm-helper-textarea) {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   font-size: 0.8125rem;
+}
+
+.ask-hint {
+  margin: 0;
+  font-size: 0.875rem;
 }
 
 .ask-notice {

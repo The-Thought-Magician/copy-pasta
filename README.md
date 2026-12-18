@@ -48,7 +48,8 @@ Everything between them is encrypted end to end, so the server in the middle can
   The text is fixed, such as `Claude Code needs you on LAPTOP-NAME`, and never holds terminal or Claude text.
   Tapping it opens the app on that terminal.
 - **Approve or Deny:** when Claude Code asks for permission, the notification has Approve and Deny.
-  Tapping one opens the app, which asks for the passkey if it is locked, shows the whole request read from the laptop, and sends the answer over the encrypted session.
+  Tapping one opens the app, which asks for the passkey if it is locked and shows the whole request read from the laptop.
+  Approve always asks for a fresh passkey check, even when the app is already unlocked; Deny does not.
   Nothing is approved by the notification alone.
 - **Open a folder or file (Windows):** type a path, or tap Documents, Downloads, Desktop or the WSL home folder, and the laptop opens it in File Explorer or its default app.
 - **Power:** shut down, restart, sleep, hibernate and lock, each confirmed first. It cannot turn the laptop on.

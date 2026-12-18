@@ -1,11 +1,22 @@
 import { z } from 'zod'
+import { fromBase64Url, lengthPrefixed, sha256, utf8 } from './bytes.ts'
 import { b64uSchema, idSchema } from './schemas.ts'
+import { assertionSchema } from './webauthn.ts'
 
 // Messages of the features `notify` and `approve`. See docs/protocol.md, "Notifications and approvals".
 const re = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/)
 
 export const FEATURE_NOTIFY = 'notify'
 export const FEATURE_APPROVE = 'approve'
+// The laptop takes an Approve only with a passkey assertion made for that question (`ask.begin`, `ask.approve`).
+export const FEATURE_APPROVE_VERIFY = 'approve.verify'
+
+// What the passkey signs for an Approve: bound to the question and to a single-use nonce from the laptop.
+export function approveChallenge(askId: string, nonce: string): Promise<Uint8Array<ArrayBuffer>> {
+  return sha256(
+    lengthPrefixed(utf8('copypasta approve v1'), fromBase64Url(askId), fromBase64Url(nonce)),
+  )
+}
 
 export const MAX_DETAIL_TEXT = 2000
 export const MAX_ASKS = 8
@@ -64,6 +75,8 @@ export const pushPhoneMessages = [
   z.strictObject({ t: z.literal('push.off'), re }),
   z.strictObject({ t: z.literal('ask.get'), re }),
   z.strictObject({ t: z.literal('ask.answer'), re, id: idSchema, allow: z.boolean() }),
+  z.strictObject({ t: z.literal('ask.begin'), re, id: idSchema }),
+  z.strictObject({ t: z.literal('ask.approve'), re, id: idSchema, assertion: assertionSchema }),
 ] as const
 
 export const pushAgentMessages = [
@@ -76,6 +89,7 @@ export const pushAgentMessages = [
     modes: pushModes,
   }),
   z.strictObject({ t: z.literal('ask.list'), re, asks: z.array(askSchema).max(MAX_ASKS) }),
+  z.strictObject({ t: z.literal('ask.challenge'), re, id: idSchema, nonce: b64uSchema(32) }),
   z.strictObject({ t: z.literal('ask.new'), ask: askSchema }),
   z.strictObject({ t: z.literal('ask.gone'), id: idSchema }),
 ] as const

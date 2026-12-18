@@ -10,6 +10,8 @@ describe('public API', () => {
         'AgentMessage',
         'CHUNK_SIZE',
         'DEFAULT_MODES',
+        'FEATURE_APPROVE_VERIFY',
+        'approveChallenge',
         'FEATURE_APPROVE',
         'FEATURE_NOTIFY',
         'MAX_ASKS',

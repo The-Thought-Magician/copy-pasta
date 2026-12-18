@@ -1,4 +1,4 @@
-import { DEFAULT_MODES } from '@copy-pasta/protocol'
+import { approveChallenge, DEFAULT_MODES, toBase64Url } from '@copy-pasta/protocol'
 import { describe, expect, it } from 'vitest'
 import { makeRig, type Phone } from '../test/rig.ts'
 import { decrypt, phone as fakePhone } from '../test/webpush.ts'
@@ -37,9 +37,145 @@ describe('features', () => {
     for (const message of [
       { t: 'push.get', re: 'a' },
       { t: 'ask.get', re: 'b' },
+      { t: 'ask.begin', re: 'c', id: ID },
     ] as const) {
       expect(await ask(off.phone, message)).toMatchObject({ t: 'error', code: 'unsupported' })
     }
+  })
+})
+
+describe('approving needs a fresh passkey', () => {
+  async function waiting() {
+    const rig = await setup()
+    await ask(rig.phone, { t: 'ask.get', re: 'a' })
+    const job = await rig.rig.agent.ask({ tool: 'Bash', detail: 'x', waitMs: 30 * MIN })
+    await rig.phone.next()
+    return { ...rig, job }
+  }
+
+  it('refuses a plain allow even on an unlocked phone', async () => {
+    const { phone, job } = await waiting()
+    expect(
+      await ask(phone, { t: 'ask.answer', re: 'a', id: job.ask.id, allow: true }),
+    ).toMatchObject({
+      t: 'error',
+      code: 'passkey_required',
+    })
+    job.cancel()
+  })
+
+  it('takes the assertion once, and moves the counter on', async () => {
+    const { rig, phone, job } = await waiting()
+    await approve(phone, job.ask.id, 'c', 2)
+    expect(await phone.next()).toEqual({ t: 'ask.gone', id: job.ask.id })
+    expect(await phone.next()).toEqual({ t: 'ok', re: 'c' })
+    expect(await job.answer).toBe('allow')
+    expect(rig.devices.get(phone.device.id)?.counter).toBe(2)
+  })
+
+  it('refuses an assertion without a challenge, or one used before', async () => {
+    const { phone, job } = await waiting()
+    const assertion = await phone.passkey.assert('AAAA', { counter: 2 })
+    expect(
+      await ask(phone, { t: 'ask.approve', re: 'a', id: job.ask.id, assertion }),
+    ).toMatchObject({ t: 'error', code: 'challenge' })
+    const began = await ask(phone, { t: 'ask.begin', re: 'b', id: job.ask.id })
+    if (began.t !== 'ask.challenge') throw new Error('no challenge')
+    const good = await phone.passkey.assert(
+      toBase64Url(await approveChallenge(job.ask.id, began.nonce)),
+      { counter: 2 },
+    )
+    await phone.sendMessage({ t: 'ask.approve', re: 'c', id: job.ask.id, assertion: good })
+    await phone.next()
+    await phone.next()
+    expect(
+      await ask(phone, { t: 'ask.approve', re: 'd', id: job.ask.id, assertion: good }),
+    ).toMatchObject({ t: 'error', code: 'challenge' })
+  })
+
+  it('refuses a challenge made for another question or another nonce, and uses the challenge up', async () => {
+    const { phone, job } = await waiting()
+    await approve(phone, job.ask.id, 'a', 2, { challengeFor: ID })
+    expect(await phone.next()).toMatchObject({ t: 'error', code: 'passkey_failed' })
+    await approve(phone, job.ask.id, 'b', 3, { nonce: toBase64Url(new Uint8Array(32)) })
+    expect(await phone.next()).toMatchObject({ t: 'error', code: 'passkey_failed' })
+    job.cancel()
+  })
+
+  it('refuses a challenge that is too old', async () => {
+    const { rig, phone, job } = await waiting()
+    const began = await ask(phone, { t: 'ask.begin', re: 'b', id: job.ask.id })
+    if (began.t !== 'ask.challenge') throw new Error('no challenge')
+    rig.timers.advance(2 * MIN)
+    const assertion = await phone.passkey.assert(
+      toBase64Url(await approveChallenge(job.ask.id, began.nonce)),
+      { counter: 2 },
+    )
+    expect(
+      await ask(phone, { t: 'ask.approve', re: 'c', id: job.ask.id, assertion }),
+    ).toMatchObject({ t: 'error', code: 'challenge' })
+    job.cancel()
+  })
+
+  it('refuses an assertion without user verification, and ends the session after too many failures', async () => {
+    const { rig, phone, job } = await waiting()
+    for (let n = 0; n < 4; n += 1) {
+      await approve(phone, job.ask.id, `a${n}`, 2 + n, { userVerified: false })
+      expect(await phone.next()).toMatchObject({ t: 'error', code: 'passkey_failed' })
+    }
+    await approve(phone, job.ask.id, 'z', 9, { userVerified: false })
+    expect(await phone.next()).toMatchObject({ t: 'error', code: 'passkey_failed' })
+    expect(await phone.nextRaw()).toEqual({ event: 'close' })
+    expect(rig.lines).toContain('session.end reason="too many failed unlocks" device="My Pixel"')
+    job.cancel()
+  })
+
+  it('does not approve when the device is revoked while the assertion is checked', async () => {
+    let gate: Promise<void> | undefined
+    let reached: () => void = () => undefined
+    const arrived = new Promise<void>((resolve) => (reached = resolve))
+    let release: () => void = () => undefined
+    const rig = await makeRig({
+      push: true,
+      wrapVerifier: (real) => ({
+        ...real,
+        authenticate: async (input) => {
+          if (gate) {
+            reached()
+            await gate
+          }
+          return real.authenticate(input)
+        },
+      }),
+    })
+    const phone = await rig.addDevice('My Pixel')
+    await phone.ready()
+    await ask(phone, { t: 'ask.get', re: 'a' })
+    const job = await rig.agent.ask({ tool: 'Bash', detail: 'x', waitMs: 30 * MIN })
+    await phone.next()
+    gate = new Promise<void>((resolve) => (release = resolve))
+    await approve(phone, job.ask.id, 'c', 2)
+    await arrived
+    await rig.agent.revoke(phone.device.id)
+    release()
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(await Promise.race([job.answer, Promise.resolve('waiting')])).toBe('waiting')
+    job.cancel()
+  })
+
+  it('denies with no passkey', async () => {
+    const { phone, job } = await waiting()
+    await phone.sendMessage({ t: 'ask.answer', re: 'd', id: job.ask.id, allow: false })
+    expect(await phone.next()).toEqual({ t: 'ask.gone', id: job.ask.id })
+    expect(await phone.next()).toEqual({ t: 'ok', re: 'd' })
+    expect(await job.answer).toBe('deny')
+  })
+
+  it('lists the passkey step among the features', async () => {
+    const { phone } = await setup()
+    expect(await ask(phone, { t: 'features.get', re: 'f' })).toMatchObject({
+      features: expect.arrayContaining(['approve.verify']),
+    })
   })
 })
 
@@ -56,6 +192,7 @@ describe('locked phone', () => {
       { t: 'push.off', re: 'd' },
       { t: 'ask.get', re: 'e' },
       { t: 'ask.answer', re: 'f', id: ID, allow: true },
+      { t: 'ask.begin', re: 'g', id: ID },
     ] as const) {
       expect(await ask(phone, message)).toMatchObject({ t: 'error', code: 'locked' })
     }
@@ -161,6 +298,30 @@ describe('notifications', () => {
   })
 })
 
+// Begins an Approve and answers the laptop's challenge with a fresh passkey assertion.
+async function approve(
+  phone: Phone,
+  id: string,
+  re: string,
+  counter: number,
+  options: { nonce?: string; challengeFor?: string; userVerified?: boolean } = {},
+) {
+  const began = await ask(phone, { t: 'ask.begin', re: `${re}b`, id })
+  if (began.t !== 'ask.challenge') throw new Error('no challenge')
+  const challenge = toBase64Url(
+    await approveChallenge(options.challengeFor ?? id, options.nonce ?? began.nonce),
+  )
+  await phone.sendMessage({
+    t: 'ask.approve',
+    re,
+    id,
+    assertion: await phone.passkey.assert(challenge, {
+      counter,
+      ...(options.userVerified === undefined ? {} : { userVerified: options.userVerified }),
+    }),
+  })
+}
+
 describe('approvals', () => {
   it('lists waiting questions, tells a watching phone about new ones, and takes an answer', async () => {
     const { rig, phone } = await setup()
@@ -189,9 +350,7 @@ describe('approvals', () => {
     })
     const list = await ask(phone, { t: 'ask.get', re: 'b' })
     expect(list).toMatchObject({ t: 'ask.list', asks: [{ id: job.ask.id }] })
-    await phone.sendMessage({ t: 'ask.answer', re: 'c', id: job.ask.id, allow: true })
-    expect(await phone.next()).toEqual({ t: 'ask.gone', id: job.ask.id })
-    expect(await phone.next()).toEqual({ t: 'ok', re: 'c' })
+    await approve(phone, job.ask.id, 'c', 2)
     expect(await job.answer).toBe('allow')
     expect(rig.activity?.list().map((entry) => `${entry.action} ${entry.detail}`)).toContain(
       'approval approved zsh 1',
@@ -215,7 +374,11 @@ describe('approvals', () => {
 
   it('refuses an answer for a question that is gone', async () => {
     const { phone } = await setup()
-    expect(await ask(phone, { t: 'ask.answer', re: 'a', id: ID, allow: true })).toMatchObject({
+    expect(await ask(phone, { t: 'ask.answer', re: 'a', id: ID, allow: false })).toMatchObject({
+      t: 'error',
+      code: 'gone',
+    })
+    expect(await ask(phone, { t: 'ask.begin', re: 'b', id: ID })).toMatchObject({
       t: 'error',
       code: 'gone',
     })

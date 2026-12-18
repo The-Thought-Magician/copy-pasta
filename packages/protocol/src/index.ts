@@ -103,8 +103,10 @@ export {
 } from './pairing.ts'
 export type { Ask, PushKind, PushModes, PushSubscription } from './push.ts'
 export {
+  approveChallenge,
   DEFAULT_MODES,
   FEATURE_APPROVE,
+  FEATURE_APPROVE_VERIFY,
   FEATURE_NOTIFY,
   MAX_ASKS,
   MAX_DETAIL_TEXT,

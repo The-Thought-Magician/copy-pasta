@@ -291,7 +291,7 @@ Features today:
 | `open.path`      | `open.path`, `open.place`                                               | `ok`, or `error`                                                              |
 | `unlock`         | `desk.unlock`                                                           | `ok` once the Default desktop is back, or `error` (see "Windows helper")      |
 | `notify`         | `push.get`, `push.set`, `push.modes`, `push.off`                        | `push.info` or `ok` (see "Notifications and approvals")                       |
-| `approve`        | `ask.get`, `ask.answer`                                                 | `ask.list`, `ask.new`, `ask.gone` or `ok` (see "Notifications and approvals") |
+| `approve`        | `ask.get`, `ask.answer`, `ask.begin`, `ask.approve`                     | `ask.list`, `ask.new`, `ask.gone` or `ok` (see "Notifications and approvals") |
 | `devices`        | `dev.get`                                                               | `dev.list` (see "Devices and activity")                                       |
 | `devices.manage` | `dev.disconnect`, `dev.remove`                                          | `ok`, or `error` with code `forbidden` or `unknown`                           |
 | `term.owner`     | `term.who`                                                              | `term.owners`                                                                 |
@@ -340,30 +340,33 @@ A status read is never logged, and nothing the log holds is content: no text, fi
 
 ## Notifications and approvals
 
-Two features, `notify` and `approve`, listed in `features.info` only by a laptop that has a push key.
+Three features, `notify`, `approve` and `approve.verify`, listed in `features.info` only by a laptop that has a push key.
 A phone sends their requests only when the name is listed, and a laptop answers a request for a name it did not list with the error `unsupported`.
 Everything here needs an unlocked phone: before that the laptop answers `locked`.
 `push.get` and `ask.get` do not extend the unlock; the others do.
 
 Phone to agent:
 
-| `t`          | Fields                                                                                 |
-| ------------ | -------------------------------------------------------------------------------------- |
-| `push.get`   | `re`                                                                                   |
-| `push.set`   | `re`, `sub` (`endpoint`, `p256dh`, `auth` of the browser's push subscription), `modes` |
-| `push.modes` | `re`, `modes`                                                                          |
-| `push.off`   | `re`                                                                                   |
-| `ask.get`    | `re`                                                                                   |
-| `ask.answer` | `re`, `id` (a question id), `allow`                                                    |
+| `t`           | Fields                                                                                 |
+| ------------- | -------------------------------------------------------------------------------------- |
+| `push.get`    | `re`                                                                                   |
+| `push.set`    | `re`, `sub` (`endpoint`, `p256dh`, `auth` of the browser's push subscription), `modes` |
+| `push.modes`  | `re`, `modes`                                                                          |
+| `push.off`    | `re`                                                                                   |
+| `ask.get`     | `re`                                                                                   |
+| `ask.answer`  | `re`, `id` (a question id), `allow`                                                    |
+| `ask.begin`   | `re`, `id`                                                                             |
+| `ask.approve` | `re`, `id`, `assertion` (a WebAuthn assertion, as in `unlock`)                         |
 
 Agent to phone:
 
-| `t`         | Fields                                                                                                |
-| ----------- | ----------------------------------------------------------------------------------------------------- |
-| `push.info` | `re`, `key` (the laptop's VAPID public key, 65 bytes), `on` (this device has a subscription), `modes` |
-| `ask.list`  | `re`, `asks` (up to 8)                                                                                |
-| `ask.new`   | `ask`                                                                                                 |
-| `ask.gone`  | `id`                                                                                                  |
+| `t`             | Fields                                                                                                |
+| --------------- | ----------------------------------------------------------------------------------------------------- |
+| `push.info`     | `re`, `key` (the laptop's VAPID public key, 65 bytes), `on` (this device has a subscription), `modes` |
+| `ask.list`      | `re`, `asks` (up to 8)                                                                                |
+| `ask.challenge` | `re`, `id`, `nonce` (32 random bytes, base64url)                                                      |
+| `ask.new`       | `ask`                                                                                                 |
+| `ask.gone`      | `id`                                                                                                  |
 
 `modes` is `{ needs, done, command }`, each `loud`, `quiet` or `off`.
 `sub.endpoint` is an `https` address of at most 2048 characters without a user name or password; `http` is accepted only for `localhost` and `127.0.0.1`, for tests.
@@ -376,15 +379,30 @@ An `ask` is `{ id, tool, term, label, at, detail }`: `tool` is the tool name (at
 `ask.get` answers `ask.list` and starts the laptop's `ask.new` (a question came) and `ask.gone` (it was answered, cancelled or timed out) for that session.
 The phone sends `ask.get` again after every unlock, because a lock ends it.
 `ask.list` and `ask.new` carry laptop content, are in the GUARDED set and are dropped if the phone locks first; `ask.gone` carries only an id.
-`ask.answer` answers `ok` to the first answer, which also ends the waiting `copypasta ask`, and the error `gone` to any later one.
-Any unlocked paired phone may answer.
+`ask.answer` with `allow: false` (Deny) answers `ok` to the first answer, which also ends the waiting `copypasta ask`, and the error `gone` to any later one.
+`ask.answer` with `allow: true` is refused with the error `passkey_required`.
+
+An Approve is `ask.begin`, then `ask.approve`, and needs a fresh passkey check every time, also in an unlocked session.
+`ask.begin` answers `ask.challenge` with a random nonce for that question (the error `gone` if the question is not waiting).
+The phone asks its passkey, with user verification required, to sign the challenge `SHA-256(len("copypasta approve v1") || "copypasta approve v1" || len(id) || id || len(nonce) || nonce)`, where `id` and `nonce` are the decoded bytes, and sends it as `ask.approve`.
+The laptop checks it as it checks an unlock: the credential of that device, the origin and relying party, user presence and verification, and a counter that moves on, which it stores.
+The nonce is single use and valid for 60 seconds; a missing, used or old nonce gives the error `challenge`, and a signature that does not pass gives `passkey_failed`.
+Any attempt uses the nonce up, and a failed check counts toward the five failures that end the session, as in unlock.
+A good `ask.approve` answers `ok` as `ask.answer` does.
+The nonces end with the session.
+`ask.begin` and `ask.approve` need an unlocked phone and extend the unlock like the other requests.
+Any unlocked paired phone may answer, with its own passkey.
+
+The laptop lists `approve.verify` next to `approve` when it takes this.
+A phone that sees `approve` without `approve.verify` (an older laptop) approves with `ask.answer`, as before.
+An older phone sends `ask.answer` with `allow: true` to a newer laptop and gets `passkey_required`, so it can Deny but not Approve until it is updated; the web app updates on each load.
 
 The push itself is a Web Push message (RFC 8030, encrypted as RFC 8291 `aes128gcm`, signed as RFC 8292 VAPID), whose decrypted body is the JSON `{ k, host, term, label, tool?, ask?, quiet }`.
 `k` is `needs`, `done` or `command`, `host` the laptop name, `term` and `label` the terminal or `null`, `tool` the tool name and `ask` the question id (only for a question), and `quiet` whether the phone chose a silent one.
 The service worker builds the fixed title from `k` and `host`.
 It reads nothing else into a notification, and shows a plain message for a body it cannot read.
 Tapping the notification, or Approve or Deny on it, opens `/?term=<id>`, `/?ask=<id>` or `/?ask=<id>&answer=allow|deny`, or tells a running app the same through `postMessage`.
-Approve and Deny only open the app: the answer is `ask.answer` over the unlocked session, sent by the app after the passkey.
+Approve and Deny only open the app: Deny is `ask.answer`, and Approve starts the passkey check above, once the app is unlocked and shows the request.
 
 ## Files
 

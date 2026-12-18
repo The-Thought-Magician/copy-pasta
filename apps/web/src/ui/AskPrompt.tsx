@@ -1,12 +1,14 @@
-import type { Ask } from '@copy-pasta/protocol'
+import { type Ask, approveChallenge, FEATURE_APPROVE_VERIFY } from '@copy-pasta/protocol'
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { IntentStore } from '../intent.ts'
 import type { Connection } from '../net/connection.ts'
+import { PasskeyError } from '../net/passkey.ts'
 
 type Props = { conn: Connection; intent: IntentStore }
 
 // Permission questions that Claude Code is waiting on, read from the laptop after unlock.
-// A tap on Approve or Deny in a notification only opens this: the answer is sent here, over the unlocked session.
+// A tap on Approve in a notification only opens this and starts the passkey check; Approve always needs a fresh one.
+// An older laptop that cannot check it takes the answer over the unlocked session, as before.
 export function AskPrompt({ conn, intent }: Props) {
   const store = intent
   const wanted = useSyncExternalStore(store.subscribe, store.get)
@@ -16,6 +18,7 @@ export function AskPrompt({ conn, intent }: Props) {
   const [notice, setNotice] = useState<string | undefined>()
   const sending = useRef(new Set<string>())
   const connected = snapshot.status === 'connected'
+  const verified = snapshot.features?.includes(FEATURE_APPROVE_VERIFY) === true
 
   useEffect(() => {
     if (!connected) {
@@ -52,14 +55,29 @@ export function AskPrompt({ conn, intent }: Props) {
     }
   }, [conn, connected])
 
+  // The laptop makes a challenge for this question, the passkey signs it, and the laptop checks the signature.
+  async function approve(id: string): Promise<void> {
+    const began = await conn.request((re) => ({ t: 'ask.begin', re, id }))
+    if (began.t !== 'ask.challenge') throw new Error('no challenge')
+    const assertion = await conn.assert(await approveChallenge(id, began.nonce))
+    await conn.request((re) => ({ t: 'ask.approve', re, id, assertion }))
+  }
+
   async function answer(id: string, allow: boolean): Promise<void> {
     if (sending.current.has(id)) return
     sending.current.add(id)
     try {
-      await conn.request((re) => ({ t: 'ask.answer', re, id, allow }))
+      if (allow && verified) await approve(id)
+      else await conn.request((re) => ({ t: 'ask.answer', re, id, allow }))
       setNotice(allow ? 'Approved.' : 'Denied.')
-    } catch {
-      setNotice('That request is no longer waiting.')
+    } catch (error) {
+      setNotice(
+        error instanceof PasskeyError
+          ? error.kind === 'cancelled'
+            ? 'The passkey check was cancelled. Nothing was approved.'
+            : 'The passkey check did not work. Nothing was approved.'
+          : 'That request is no longer waiting.',
+      )
     } finally {
       sending.current.delete(id)
     }
@@ -90,6 +108,7 @@ export function AskPrompt({ conn, intent }: Props) {
             {ask.label ? ` in ${ask.label}` : ''}
           </h2>
           {ask.detail && <pre className="ask-detail">{ask.detail}</pre>}
+          {verified && <p className="ask-hint">Approve asks for your passkey.</p>}
           <div className="row">
             <button type="button" className="btn" onClick={() => void answer(ask.id, false)}>
               Deny
