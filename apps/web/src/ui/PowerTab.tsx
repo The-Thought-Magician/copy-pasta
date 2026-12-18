@@ -17,16 +17,14 @@ const ACTIONS: {
     action: 'shutdown',
     label: 'Shut down',
     title: 'Shut down the laptop?',
-    effect:
-      'The laptop turns off. It must be woken by hand, at the laptop, before you can use it again.',
+    effect: 'The laptop turns off. It must be woken by hand, at the laptop.',
     offline: true,
   },
   {
     action: 'restart',
     label: 'Restart',
     title: 'Restart the laptop?',
-    effect:
-      'The laptop goes offline for a minute or two while it restarts. It reconnects by itself.',
+    effect: 'The laptop goes offline for a minute or two, then reconnects by itself.',
     offline: true,
   },
   {
@@ -40,7 +38,7 @@ const ACTIONS: {
     action: 'hibernate',
     label: 'Hibernate',
     title: 'Hibernate the laptop?',
-    effect: 'The laptop saves its session and turns off. It must be woken by hand, at the laptop.',
+    effect: 'The laptop saves its work and turns off. It must be woken by hand, at the laptop.',
     offline: true,
   },
   {

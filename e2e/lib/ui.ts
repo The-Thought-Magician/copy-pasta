@@ -31,22 +31,89 @@ async function problems(page: Page): Promise<string[]> {
   })
 }
 
+// The frame of the app: one top bar, one scrolling area, one tab bar, nothing behind the bars.
+async function frame(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const found: string[] = []
+    const app = document.querySelector('.app')
+    if (!app) return found
+    const high = innerHeight
+    const wide = innerWidth
+    const bar = document.querySelector('.topbar')
+    const tabs = document.querySelector('.tabbar')
+    const inside = (name: string, element: Element | null) => {
+      if (!element) return found.push(`there is no ${name}`)
+      const box = element.getBoundingClientRect()
+      if (box.top < -0.5 || box.bottom > high + 0.5 || box.left < -0.5 || box.right > wide + 0.5)
+        found.push(`the ${name} is not fully on screen`)
+    }
+    inside('top bar', bar)
+    if (document.querySelector('.overlay')) {
+      // A dialog stays above the tab bar.
+      if (tabs) {
+        const box = tabs.getBoundingClientRect()
+        const top = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)
+        if (!top?.closest('.overlay')) found.push('the tab bar is above a dialog')
+      }
+      return found
+    }
+    if (document.querySelector('.devices-screen')) return found
+    if (document.documentElement.scrollHeight > high + 1 || scrollY !== 0)
+      found.push(
+        `the page scrolls (height ${document.documentElement.scrollHeight} of ${high}, at ${scrollY})`,
+      )
+    if (app.scrollHeight > app.clientHeight + 1) found.push('the app is taller than the screen')
+    const panel = document.querySelector<HTMLElement>('.panel-area:not([hidden])')
+    if (!panel || !bar) return found.concat('there is no panel')
+    if (tabs) inside('tab bar', tabs)
+    const floor = tabs ? tabs.getBoundingClientRect().top : high
+    const ceiling = bar.getBoundingClientRect().bottom
+    const panelBox = panel.getBoundingClientRect()
+    if (panelBox.top < ceiling - 1 || panelBox.bottom > floor + 1)
+      found.push('the panel reaches under a bar')
+    const skip = '.xterm, [hidden], .visually-hidden, .desk-view *, .term-text *, option'
+    const items = [...panel.querySelectorAll('*')].filter((element) => {
+      const box = element.getBoundingClientRect()
+      return box.width > 0 && box.height > 0 && !element.closest(skip)
+    })
+    panel.scrollTop = panel.scrollHeight
+    const lowest = Math.max(...items.map((element) => element.getBoundingClientRect().bottom))
+    if (lowest > floor + 1) found.push(`the end of the tab is behind the tab bar (${lowest})`)
+    panel.scrollTop = 0
+    const highest = Math.min(...items.map((element) => element.getBoundingClientRect().top))
+    if (highest < ceiling - 1) found.push(`the top of the tab is behind the top bar (${highest})`)
+    // One scroll container: the panel. Panes that show a long text or a picture on their own are the exception.
+    const own = '.xterm-viewport, .term-text, .desk-view, textarea'
+    for (const element of items) {
+      const style = getComputedStyle(element)
+      const scrolls = ['auto', 'scroll'].includes(style.overflowY)
+      if (scrolls && element.scrollHeight > element.clientHeight + 1 && !element.matches(own))
+        found.push(
+          `a scroll box inside the tab: <${element.tagName.toLowerCase()} class="${element.className}">`,
+        )
+    }
+    return found
+  })
+}
+
 async function layout(phone: Phone, name: string): Promise<void> {
   const { page } = phone
-  const checks: [number, string | undefined][] = [
-    [390, undefined],
-    [320, undefined],
+  const checks: [number, number, string | undefined][] = [
+    [390, 844, undefined],
+    [320, 844, undefined],
   ]
+  // A terminal on screen would be fitted to a shorter screen, and its lines would move.
+  if (!/^(terminal-|saved)/.test(name)) checks.push([320, 568, undefined])
   if (name.startsWith('clipboard') || name.startsWith('screen') || name.startsWith('path-badge'))
-    checks.push([320, '24px'])
-  for (const [width, size] of checks) {
-    await page.setViewportSize({ width, height: 844 })
+    checks.push([320, 844, '24px'])
+  for (const [width, height, size] of checks) {
+    await page.setViewportSize({ width, height })
     if (size)
       await page.evaluate((px) => document.documentElement.style.setProperty('font-size', px), size)
     await sleep(150)
-    const found = await problems(page)
+    const found = [...(await problems(page)), ...(await frame(page))]
     if (size) await page.evaluate(() => document.documentElement.style.removeProperty('font-size'))
-    assert.deepEqual(found, [], `${name} at ${width} px${size ? ` with ${size} text` : ''}`)
+    assert.deepEqual(found, [], `${name} at ${width}x${height}${size ? ` with ${size} text` : ''}`)
   }
   await page.setViewportSize({ width: 390, height: 844 })
   await sleep(150)
@@ -64,7 +131,7 @@ export async function shot(phone: Phone, name: string, scrollTo?: string): Promi
   // The screen tab is also kept at the narrowest width, where the keys and buttons wrap the most.
   // The screens of the devices feature are kept at the narrowest width too.
   const widths =
-    /^(screen|devices|share|laptop|saved|path-badge|ask-prompt)/.test(name) ||
+    /^(screen|devices|share|laptop|saved|path-badge|ask-prompt|more)/.test(name) ||
     name === 'terminals-two'
       ? [390, 320]
       : [390]
@@ -91,9 +158,10 @@ export async function heading(page: Page, name: string | RegExp, ms = WAIT): Pro
 
 export async function connected(page: Page, host: string, ms = WAIT): Promise<void> {
   await page
-    .getByRole('status')
-    .filter({ hasText: `Connected to ${host}` })
+    .locator('.topbar-state')
+    .filter({ hasText: /^(Direct|TURN|Relay)$/ })
     .waitFor({ timeout: ms })
+  await page.locator('.laptop-switch-name').filter({ hasText: host }).waitFor({ timeout: ms })
 }
 
 export function spaced(code: string): string {

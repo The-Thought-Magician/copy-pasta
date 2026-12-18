@@ -93,8 +93,8 @@ export async function scenarioA(chrome: Chrome): Promise<void> {
     await shot(phone, 'clipboard')
     await page.getByRole('tab', { name: 'Files' }).click()
     await shot(phone, 'files')
-    await page.getByRole('tab', { name: 'Power' }).click()
-    await shot(phone, 'power')
+    await page.getByRole('tab', { name: 'More' }).click()
+    await shot(phone, 'more')
     await page.getByRole('tab', { name: 'Terminal' }).click()
     await shot(phone, 'terminals-none')
     step('unlocked with the passkey')
@@ -110,6 +110,30 @@ export async function scenarioA(chrome: Chrome): Promise<void> {
     step('zsh prints 42 on the phone and on the laptop')
     await terminalLooksRight(page)
     step('the terminal is styled: no helper box, no measuring row, first row on top')
+
+    // The on-screen keyboard (a short viewport with the terminal focused) takes the tab bar's room for the terminal.
+    await page.locator('.xterm-helper-textarea').focus()
+    await page.setViewportSize({ width: 390, height: 400 })
+    await until('the tab bar to hide for the keyboard', 5_000, async () => {
+      return (await page.locator('.tabbar').count()) === 0
+    })
+    await until('the terminal to fit the short screen', 5_000, async () => {
+      const term = await page.locator('.term').boundingBox()
+      return term !== null && term.y + term.height <= 400
+    })
+    await page.setViewportSize({ width: 390, height: 844 })
+    await until('the tab bar to come back', 5_000, async () => {
+      return (await page.locator('.tabbar').count()) === 1
+    })
+    const termBox = await page.locator('.term').boundingBox()
+    const barBox = await page.locator('.tabbar').boundingBox()
+    assert.ok(
+      termBox && barBox && termBox.y + termBox.height <= barBox.y,
+      'the terminal reaches under the tab bar',
+    )
+    step(
+      'the keyboard hides the tab bar and the terminal fits; the bar returns with the full screen',
+    )
 
     // A line of 309 characters, longer than the screen is wide, that the shell prints as one line.
     const long = `long-${'0'.repeat(299)}7-fin`

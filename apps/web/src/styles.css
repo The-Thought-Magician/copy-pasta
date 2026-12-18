@@ -51,7 +51,9 @@ body,
   overflow: hidden;
 }
 
+/* Positioned, so that a hidden field far down the tab cannot make the page itself taller. */
 .panel-area {
+  position: relative;
   display: flex;
   flex: 1;
   flex-direction: column;
@@ -96,6 +98,19 @@ h1,
 h2 {
   margin: 0;
   font-size: 1.2rem;
+}
+
+.more-group h2 {
+  font-size: 1rem;
+}
+
+/* A heading belongs to what follows it more than to what came before. */
+.tab > h2 {
+  margin-bottom: -8px;
+}
+
+.tab > h2:not(:first-child) {
+  margin-top: 16px;
 }
 
 p {
@@ -171,13 +186,14 @@ select {
 }
 
 .topbar-state {
+  /* As wide as "Direct", so Direct, TURN and Relay do not move the name. */
   display: inline-flex;
   flex: none;
   align-items: center;
-  gap: 8px;
-  min-width: 4.75rem;
+  gap: 6px;
+  min-width: 4rem;
   color: var(--muted);
-  font-size: 0.85rem;
+  font-size: 0.8rem;
   font-weight: 600;
   white-space: nowrap;
 }
@@ -214,6 +230,7 @@ select {
 
 .topbar-lock {
   flex: none;
+  padding-inline: 12px;
 }
 
 .tabbar {
@@ -233,9 +250,10 @@ select {
   gap: 2px;
   min-width: 0;
   min-height: 56px;
-  padding: 8px 2px;
+  padding: 8px 0;
   font: inherit;
-  font-size: 0.75rem;
+  font-size: 0.68rem;
+  font-weight: 500;
   color: var(--muted);
   background: transparent;
   border: 0;
@@ -252,7 +270,6 @@ select {
 
 .tabbar-tab[aria-selected="true"] {
   color: var(--accent);
-  font-weight: 700;
   border-top-color: var(--accent);
 }
 
@@ -679,10 +696,6 @@ textarea:not(.xterm-helper-textarea) {
   min-width: 0;
 }
 
-.more-group h2 {
-  font-size: 1rem;
-}
-
 .more-actions {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
@@ -779,8 +792,8 @@ textarea:not(.xterm-helper-textarea) {
   justify-content: flex-start;
   gap: 8px;
   max-width: 100%;
-  padding-inline: 8px;
-  font-size: 1.05rem;
+  padding-inline: 4px;
+  font-size: 1rem;
   font-weight: 700;
   background: transparent;
   border-color: transparent;

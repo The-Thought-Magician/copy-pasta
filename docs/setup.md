@@ -225,7 +225,7 @@ To start it now, in PowerShell: `Start-ScheduledTask -TaskName 'copy-pasta keep 
 ### Another laptop
 
 One phone can pair with more than one laptop.
-Run `copypasta pair` on the other laptop, then on the phone open Settings and choose Add a laptop.
+Run `copypasta pair` on the other laptop, then on the phone open More and choose Add a laptop.
 The other laptop must use this same copy-pasta address and Redis: a laptop on a different deployment cannot be added.
 Switch between laptops with the name at the top of the app.
 Saved commands and the passkey are kept for each laptop.
@@ -245,12 +245,12 @@ A website cannot plant a share: a form posted from another site is refused.
 - On the phone, the Clipboard tab sends text, and `copypasta send-text` on the laptop sends text back.
 - Open a terminal tab on the phone and run `echo hi`.
 - In a terminal, the Commands button saves a command and types it for you.
-- Under Settings on the phone, Devices and activity lists the phones and what they did.
+- Under More on the phone, Devices and activity lists the phones and what they did.
   The same log is `copypasta activity`, with times in UTC, and `copypasta activity --device <id>` shows one phone.
 - `copypasta devices` marks the owner, the phone paired first.
   Only the owner can disconnect or remove other phones from the app.
   `copypasta owner <id>` makes another phone the owner.
-- Under Settings, turn notifications on, then run `copypasta notify done` on the laptop: the phone shows "Claude Code finished on LAPTOP-NAME" (see "Notifications and Claude Code hooks").
+- Under More, turn notifications on, then run `copypasta notify done` on the laptop: the phone shows "Claude Code finished on LAPTOP-NAME" (see "Notifications and Claude Code hooks").
 - On Linux and macOS the Power tab lists only what that system can do, and the Terminal tab has no PowerShell button.
 
 ## Notifications and Claude Code hooks (optional)
@@ -259,7 +259,7 @@ The laptop sends Web Push messages itself, so there is nothing to set up on Verc
 On first start the agent makes a push key and keeps it in `~/.config/copy-pasta/vapid.json`; back it up like the other files there, and note that a new key means each phone turns notifications on again.
 
 1. Update and restart the agent (see Update below), then open the app on the phone.
-2. Under Settings, choose "Turn notifications on" and allow notifications when the phone asks.
+2. Under More, choose "Turn notifications on" and allow notifications when the phone asks.
    On an iPhone the app must be on the home screen first (iOS 16.4 or later).
    With several laptops, each one has its own switch, and turning one on or off does not change the others.
    Each kind can be set to sound, quiet or off: "Claude Code needs you", "Claude Code finished" and "A command finished".
@@ -375,7 +375,7 @@ The agent needs no restart: it looks again each time a phone connects.
 After unlock the phone tries to connect straight to the laptop with WebRTC, then through your own TURN server if you have one, and falls back to the relay when neither works.
 Nothing has to be set up for the direct try: the laptop program installs `node-datachannel` with `pnpm install`, and the phone asks the relay for a public STUN server (`stun:stun.l.google.com:19302`).
 To use a different STUN server, set `ICE_STUN` on Vercel to a comma separated list such as `stun:stun.example.com:3478`, or to `none`.
-The badge in the top bar shows `Direct`, `TURN` or `Relay`.
+The dot and word in the top bar show `Direct`, `TURN` or `Relay`.
 
 ### WSL2 and the direct path
 

@@ -62,18 +62,20 @@ export async function scenarioB(chrome: Chrome): Promise<void> {
     await connected(page, hostname())
     step('paired and unlocked against the real agent modules')
 
-    const topBar = page.locator('.laptop-line')
+    await shot(phone, 'clipboard-top-bar', '.topbar')
+    await page.getByRole('tab', { name: 'More' }).click()
+    const statusLine = page.locator('.more-line')
     await until(
-      'battery and uptime in the top bar',
+      'battery and uptime under More',
       10_000,
-      async () => (await topBar.innerText().catch(() => '')) === '34% · charging · up 2 d',
+      async () => (await statusLine.innerText().catch(() => '')) === '34% · charging · up 2 d',
     )
-    assert.match(await page.getByRole('status').first().innerText(), /^Connected to /)
-    await shot(phone, 'clipboard-top-bar', '.statusbar')
-    step('top bar: battery, charging and Windows uptime from the fake PowerShell')
+    await shot(phone, 'more-status')
+    await page.getByRole('tab', { name: 'Clipboard' }).click()
+    step('More: battery, charging and Windows uptime from the fake PowerShell')
 
     // The direct path: the phone offers a WebRTC data channel to the agent on this machine, and the session moves to it.
-    const badge = page.locator('.path-badge')
+    const badge = page.locator('.topbar-state')
     const pathNow = async () => (await badge.innerText().catch(() => '')).trim()
     const wsFrames = { count: 0 }
     await phone.cdp.send('Network.enable')
@@ -93,7 +95,7 @@ export async function scenarioB(chrome: Chrome): Promise<void> {
       )
     }
     await until('the Direct badge', 30_000, async () => (await pathNow()) === 'Direct')
-    await shot(phone, 'path-badge-direct', '.statusbar')
+    await shot(phone, 'path-badge-direct', '.topbar')
     const framesBefore = wsFrames.count
     await roundTrip('over the data channel')
     assert.equal(
@@ -109,8 +111,7 @@ export async function scenarioB(chrome: Chrome): Promise<void> {
     await until('the Relay badge', 30_000, async () => (await pathNow()) === 'Relay')
     await roundTrip('back on the relay')
     assert.ok(wsFrames.count > framesBefore, 'the relay carries the session again')
-    assert.match(await page.getByRole('status').first().innerText(), /^Connected to /)
-    await shot(phone, 'path-badge-relay', '.statusbar')
+    await shot(phone, 'path-badge-relay', '.topbar')
     step('the data channel closes: the session carries on over the relay, same session')
 
     const link = page.getByLabel('Link to open')
@@ -125,7 +126,7 @@ export async function scenarioB(chrome: Chrome): Promise<void> {
     await page.getByText('Opened on the laptop.').waitFor({ timeout: 10_000 })
     assert.deepEqual(await ask<string[]>('links'), [target])
     assert.equal(await link.inputValue(), '')
-    await shot(phone, 'clipboard-open-link', '.laptop-line')
+    await shot(phone, 'clipboard-open-link', 'h2:has-text("Open on laptop")')
     step('open on laptop: a refused link is not sent, a valid one reaches rundll32 untouched')
 
     const typed = page.getByLabel('Text to send')
@@ -592,7 +593,7 @@ export async function scenarioB(chrome: Chrome): Promise<void> {
     await receive('back-b.bin', sha(back[1] ?? ''))
     step('two files at once each way')
 
-    await page.getByRole('tab', { name: 'Power' }).click()
+    await page.getByRole('tab', { name: 'More' }).click()
     const recorded = () => ask<{ file: string; args: string[]; input?: string }[]>('power')
     const buttons: [string, { file: string; args: string[] }][] = [
       ['Shut down', { file: `${SYSTEM32}/shutdown.exe`, args: ['/s', '/t', '5'] }],
@@ -727,7 +728,7 @@ export async function scenarioB(chrome: Chrome): Promise<void> {
     )
     await connected(page, hostname())
     await shot(phone, 'laptop-switcher-connected')
-    await page.getByText('Settings', { exact: true }).click()
+    await page.getByRole('tab', { name: 'More' }).click()
     await page.getByRole('button', { name: 'Forget this laptop' }).click()
     await page.getByRole('button', { name: 'Forget', exact: true }).click()
     await connected(page, hostname())
@@ -753,7 +754,7 @@ export async function scenarioB(chrome: Chrome): Promise<void> {
     step('a second phone is paired and unlocked')
 
     const openDevices = async (p: Page) => {
-      await p.getByText('Settings', { exact: true }).click()
+      await p.getByRole('tab', { name: 'More' }).click()
       await p.getByRole('button', { name: 'Devices and activity' }).click()
       await p.getByRole('region', { name: 'Devices' }).waitFor()
       await p.locator('.device').first().waitFor()
