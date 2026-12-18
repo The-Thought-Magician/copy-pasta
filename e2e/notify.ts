@@ -223,7 +223,12 @@ export async function notifyChecks(phone: Phone, stack: Stack): Promise<void> {
     assert.match(await card.innerText(), new RegExp(`Claude Code wants to use Bash in ${label}`))
     assert.match(await card.innerText(), /echo secret-command-text/)
     assert.match(await card.innerText(), /Approve asks for your passkey/)
-    assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('role')), 'dialog')
+    assert.equal(
+      await card.evaluate((node) => node.contains(document.activeElement)),
+      true,
+      'the focus is not in the sheet',
+    )
+    assert.match(await page.locator('.waiting-banner').innerText(), /Claude needs you in/)
     for (const [width, height] of [
       [390, 844],
       [320, 844],
@@ -241,13 +246,14 @@ export async function notifyChecks(phone: Phone, stack: Stack): Promise<void> {
           `${name} is not inside the ${width}x${height} viewport`,
         )
       }
-      const detail = await card.locator('.ask-detail').boundingBox()
+      const first = await card.locator('.approve-first').boundingBox()
       assert.ok(
-        detail && detail.height <= height * 0.5 + 1,
+        first && first.height <= height * 0.5 + 1,
         'the request is taller than half the screen',
       )
     }
     await page.setViewportSize({ width: 390, height: 844 })
+    await card.getByRole('button', { name: 'Show all' }).click()
     await shot(phone, 'ask-prompt')
     await card.getByRole('button', { name: 'Approve' }).click()
     assert.equal(await proc.exited, 0)

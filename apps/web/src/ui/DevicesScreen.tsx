@@ -8,6 +8,7 @@ import {
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import type { Connection } from '../net/connection.ts'
 import { ConfirmDialog } from './ConfirmDialog.tsx'
+import { EmptyState } from './EmptyState.tsx'
 import { errorText } from './errors.ts'
 
 type DeviceList = Extract<AgentMessage, { t: 'dev.list' }>
@@ -132,24 +133,24 @@ export function DevicesScreen({ conn, features, onClose }: Props) {
 
   return (
     <section className="devices-screen" aria-label="Devices">
-      <div className="row">
-        <button type="button" className="btn" onClick={onClose}>
+      <div className="nav-bar">
+        <button type="button" className="btn text" onClick={onClose}>
           Back
         </button>
-        <button type="button" className="btn" onClick={reload}>
+        <button type="button" className="btn text" onClick={reload}>
           Refresh
         </button>
       </div>
       {problem && <p role="alert">{problem}</p>}
       {showDevices && (
-        <>
-          <h2>Devices</h2>
+        <section className="group">
+          <h2 className="group-title">Devices</h2>
           {list === undefined ? (
-            <p>Loading.</p>
+            <p className="group-note">Loading.</p>
           ) : (
-            <ul className="device-list">
+            <ul className="list device-list">
               {list.devices.map((device) => (
-                <li key={device.id} className="device">
+                <li key={device.id} className="device list-pad">
                   <p className="device-name">
                     {device.name}
                     {device.id === list.self && <span className="device-tag">This device</span>}
@@ -167,7 +168,7 @@ export function DevicesScreen({ conn, features, onClose }: Props) {
                       {device.online && (
                         <button
                           type="button"
-                          className="btn"
+                          className="btn text"
                           aria-label={`Disconnect ${device.name}`}
                           onClick={() => setPending({ kind: 'disconnect', device })}
                         >
@@ -176,7 +177,7 @@ export function DevicesScreen({ conn, features, onClose }: Props) {
                       )}
                       <button
                         type="button"
-                        className="btn danger"
+                        className="btn text danger"
                         aria-label={`Remove ${device.name}`}
                         onClick={() => setPending({ kind: 'remove', device })}
                       >
@@ -188,34 +189,39 @@ export function DevicesScreen({ conn, features, onClose }: Props) {
               ))}
             </ul>
           )}
-        </>
+        </section>
       )}
       {showActivity && (
-        <>
-          <h2>Activity</h2>
-          <div className="field">
-            <label htmlFor={filterId}>Show activity of</label>
-            <select
-              id={filterId}
-              value={filter}
-              onChange={(event) => setFilter(event.target.value)}
-            >
-              <option value="">All devices</option>
-              {choices.map((choice) => (
-                <option key={choice.id} value={choice.id}>
-                  {choice.name}
-                </option>
-              ))}
-            </select>
+        <section className="group">
+          <h2 className="group-title">Activity</h2>
+          <div className="list">
+            <div className="list-pad field">
+              <label htmlFor={filterId}>Show activity of</label>
+              <select
+                id={filterId}
+                value={filter}
+                onChange={(event) => setFilter(event.target.value)}
+              >
+                <option value="">All devices</option>
+                {choices.map((choice) => (
+                  <option key={choice.id} value={choice.id}>
+                    {choice.name}
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
           {entries === undefined ? (
-            <p>Loading.</p>
+            <p className="group-note">Loading.</p>
           ) : entries.length === 0 ? (
-            <p>Nothing has been logged yet.</p>
+            <EmptyState
+              why="No activity yet."
+              next="Unlocks, copies and opens on the laptop show here."
+            />
           ) : (
-            <ol className="activity-list">
+            <ol className="list activity-list">
               {keyed(entries).map(({ entry, key }) => (
-                <li key={key} className="activity-item">
+                <li key={key} className="activity-item list-pad">
                   <span className="activity-time">{formatWhen(entry.at)}</span>
                   <span>
                     {entry.name} {describeAction(entry.action, entry.detail)}
@@ -224,7 +230,7 @@ export function DevicesScreen({ conn, features, onClose }: Props) {
               ))}
             </ol>
           )}
-        </>
+        </section>
       )}
       {pending && (
         <ConfirmDialog

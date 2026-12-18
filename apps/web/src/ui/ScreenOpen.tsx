@@ -1,5 +1,6 @@
 import { isPath, MAX_PATH, type PhoneMessage } from '@copy-pasta/protocol'
 import { useId, useState } from 'react'
+import { BottomSheet } from './BottomSheet.tsx'
 
 type Build = (re: string) => Extract<PhoneMessage, { re: string }>
 type Props = {
@@ -43,13 +44,7 @@ export function ScreenOpen({ send, refuse, onClose }: Props) {
   }
 
   return (
-    <section className="desk-open" aria-label="Open a folder or file">
-      <div className="row">
-        <h2>Open a folder or file</h2>
-        <button type="button" className="btn" onClick={onClose}>
-          Close
-        </button>
-      </div>
+    <BottomSheet title="Open a folder or file" onClose={onClose}>
       <div className="row">
         {PLACES.map(([place, label]) => (
           <button
@@ -84,6 +79,6 @@ export function ScreenOpen({ send, refuse, onClose }: Props) {
       >
         Open path
       </button>
-    </section>
+    </BottomSheet>
   )
 }

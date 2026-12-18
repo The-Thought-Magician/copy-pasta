@@ -248,7 +248,10 @@ describe('the activity list', () => {
     const conn = new FakeConnection()
     render(<DevicesScreen conn={conn} features={['activity']} onClose={() => undefined} />)
     await answer(conn, 'activity.get', { t: 'activity.list', entries: [] })
-    expect(screen.getByText('Nothing has been logged yet.')).toBeInTheDocument()
+    expect(screen.getByText('No activity yet.')).toBeInTheDocument()
+    expect(
+      screen.getByText('Unlocks, copies and opens on the laptop show here.'),
+    ).toBeInTheDocument()
   })
 
   it('filters by device and asks the laptop for just that device', async () => {

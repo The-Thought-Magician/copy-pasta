@@ -75,7 +75,7 @@ describe('picking files', () => {
 describe('the list', () => {
   it('says there is nothing yet', () => {
     setup()
-    expect(screen.getByText('No files yet.')).toBeInTheDocument()
+    expect(screen.getByText('No transfers yet.')).toBeInTheDocument()
   })
 
   it('shows progress with a label, and cancels', async () => {

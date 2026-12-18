@@ -36,8 +36,11 @@ export function StatePanel({
       return (
         <section className="panel">
           <h1>Laptop offline</h1>
-          <p>Check that the laptop is on and the copy-pasta agent is running.</p>
+          <p>The laptop is off, asleep or offline, or the copy-pasta agent is not running.</p>
           <p>This app connects by itself when the laptop is back.</p>
+          <button type="button" className="btn" onClick={onRetry}>
+            Try now
+          </button>
         </section>
       )
     case 'identity-failed':

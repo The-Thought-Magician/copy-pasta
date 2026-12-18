@@ -10,7 +10,7 @@ import { startBAgent } from './lib/link.ts'
 import { type Chrome, openPhone, type Phone } from './lib/phone.ts'
 import { stop } from './lib/procs.ts'
 import { startStack } from './lib/stack.ts'
-import { connected, diagnose, heading, seen, shot, startPairing } from './lib/ui.ts'
+import { connected, diagnose, focusClear, heading, seen, shot, startPairing } from './lib/ui.ts'
 import { sleep, step, until } from './lib/util.ts'
 
 const MB = 1024 * 1024
@@ -71,12 +71,13 @@ export async function scenarioB(chrome: Chrome): Promise<void> {
       async () => (await statusLine.innerText().catch(() => '')) === '34% · charging · up 2 d',
     )
     await shot(phone, 'more-status')
+    await focusClear(page, page.getByRole('button', { name: 'Forget this laptop' }))
     await page.getByRole('tab', { name: 'Clipboard' }).click()
     step('More: battery, charging and Windows uptime from the fake PowerShell')
 
     // The direct path: the phone offers a WebRTC data channel to the agent on this machine, and the session moves to it.
     const badge = page.locator('.topbar-state')
-    const pathNow = async () => (await badge.innerText().catch(() => '')).trim()
+    const pathNow = async () => (await badge.getAttribute('data-path').catch(() => '')) ?? ''
     const wsFrames = { count: 0 }
     await phone.cdp.send('Network.enable')
     phone.cdp.on('Network.webSocketFrameSent', () => wsFrames.count++)
@@ -604,9 +605,12 @@ export async function scenarioB(chrome: Chrome): Promise<void> {
     ]
     const dialog = page.getByRole('alertdialog')
     for (const [label, want] of buttons) {
-      const button = page.getByRole('button', { name: label, exact: true })
-      await until(`${label} enabled`, 10_000, () => button.isEnabled())
-      await button.click()
+      const row = page.getByRole('button', { name: 'Power…', exact: true })
+      await until('Power enabled', 10_000, () => row.isEnabled())
+      await row.click()
+      const sheet = page.getByRole('dialog', { name: /^Power — / })
+      if (label === 'Shut down') await shot(phone, 'more-power-sheet')
+      await sheet.getByRole('button', { name: new RegExp(`^${label}`) }).click()
       if (label === 'Shut down') await shot(phone, 'power-dialog')
       await dialog.getByRole('button', { name: label, exact: true }).click()
       const count = buttons.findIndex(([name]) => name === label) + 1
@@ -622,9 +626,16 @@ export async function scenarioB(chrome: Chrome): Promise<void> {
     }
     step('all five power buttons ran their exact commands')
 
-    await page.getByRole('button', { name: 'Shut down', exact: true }).click()
+    const powerSheet = async (label: string) => {
+      await page.getByRole('button', { name: 'Power…', exact: true }).click()
+      await page
+        .getByRole('dialog', { name: /^Power — / })
+        .getByRole('button', { name: new RegExp(`^${label}`) })
+        .click()
+    }
+    await powerSheet('Shut down')
     await dialog.getByRole('button', { name: 'Cancel' }).click()
-    await page.getByRole('button', { name: 'Restart', exact: true }).click()
+    await powerSheet('Restart')
     await page.keyboard.press('Escape')
     await sleep(2000)
     assert.equal((await recorded()).length, 5, 'a cancelled dialog sent a command')

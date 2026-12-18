@@ -67,16 +67,19 @@ describe('StatePanel', () => {
     expect(screen.queryByRole('button')).toBeNull()
   })
 
-  it('explains that the laptop is offline and what to do', () => {
+  it('explains that the laptop is offline and offers Try now', async () => {
+    const onRetry = vi.fn()
     render(
       <StatePanel
         snapshot={{ ...base, status: 'offline' }}
         onUnlock={() => {}}
-        onRetry={() => {}}
+        onRetry={onRetry}
       />,
     )
     expect(screen.getByRole('heading', { name: 'Laptop offline' })).toBeInTheDocument()
-    expect(screen.getByText(/is on and the copy-pasta agent is running/)).toBeInTheDocument()
+    expect(screen.getByText(/or the copy-pasta agent is not running/)).toBeInTheDocument()
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Try now' }))
+    expect(onRetry).toHaveBeenCalledOnce()
   })
 
   it('stops and says plainly when the laptop is not the paired one', () => {
