@@ -1,4 +1,5 @@
 import type { Snapshot } from '../net/connection.ts'
+import { describeStatus, type LaptopInfo } from './laptopStatus.ts'
 
 const LABELS = {
   connecting: 'Connecting',
@@ -8,7 +9,9 @@ const LABELS = {
   unpaired: 'Not paired',
 } as const
 
-export function StatusBar({ snapshot, onLock }: { snapshot: Snapshot; onLock(): void }) {
+type Props = { snapshot: Snapshot; laptop?: LaptopInfo | undefined; onLock(): void }
+
+export function StatusBar({ snapshot, laptop, onLock }: Props) {
   const connected = snapshot.status === 'connected'
   const text =
     snapshot.status === 'connected'
@@ -24,6 +27,7 @@ export function StatusBar({ snapshot, onLock }: { snapshot: Snapshot; onLock(): 
           Lock
         </button>
       )}
+      {connected && laptop && <p className="laptop-line">{describeStatus(laptop)}</p>}
     </header>
   )
 }

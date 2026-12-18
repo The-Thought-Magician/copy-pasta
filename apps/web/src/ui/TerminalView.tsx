@@ -76,6 +76,7 @@ export function TerminalView({
   const [textProblem, setTextProblem] = useState<string | undefined>()
   const textRound = useRef(0)
   const reading = text !== undefined
+  const hasTermText = snapshot.features?.includes('term.text') === true
 
   function setModifiers(next: Modifiers) {
     modifiers.current = next
@@ -251,7 +252,7 @@ export function TerminalView({
   // A tap on a row asks the laptop for the whole line, which may run past the screen. If it cannot say, the row as drawn is copied.
   async function copyLine(row: number) {
     const current = idRef.current
-    if (!snapshot.termText || !current) return
+    if (!hasTermText || !current) return
     let line: string
     try {
       const reply = await conn.request((re) => ({ t: 'term.line', re, id: current, row }))
@@ -347,7 +348,7 @@ export function TerminalView({
         <button type="button" className="btn" onClick={() => void copy()}>
           Copy
         </button>
-        {snapshot.termText && id && !ended && (
+        {hasTermText && id && !ended && (
           <button
             type="button"
             className="btn"
@@ -370,7 +371,7 @@ export function TerminalView({
         {(selecting || copied !== undefined) && (
           <p className="term-note" role="status">
             {selecting
-              ? snapshot.termText
+              ? hasTermText
                 ? 'Tap a line to copy it, or drag over text to select it, then tap Copy.'
                 : 'Drag over the text to select it, then tap Copy.'
               : `Copied ${copied} characters.`}

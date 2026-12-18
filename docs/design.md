@@ -21,17 +21,20 @@ Any other system stops with a clear message.
 `apps/agent/src/system.ts` then picks the clipboard, power, downloads folder and shells for it, and every other part is the same everywhere.
 WSLg sets `WAYLAND_DISPLAY` too, so the kernel check decides before the display is looked at.
 
-| Part               | Windows with WSL                          | Linux                                                       | macOS                                                 |
-| ------------------ | ----------------------------------------- | ----------------------------------------------------------- | ----------------------------------------------------- |
-| Clipboard          | PowerShell and Windows Forms              | `wl-copy` and `wl-paste` on Wayland, `xclip` on X11         | `pbcopy` and `pbpaste` in a UTF-8 locale              |
-| Password text      | kept out of history and the cloud         | `wl-copy --sensitive` only if the installed one has it      | written like any text                                 |
-| Clipboard history  | Windows Runtime                           | none                                                        | none                                                  |
-| Downloads folder   | the Windows known folder                  | `xdg-user-dir DOWNLOAD`, else `~/Downloads`                 | `~/Downloads`                                         |
-| Shell              | `zsh` and PowerShell                      | `$SHELL` if zsh or bash, else `/bin/bash`, `/bin/zsh`       | `$SHELL` if zsh or bash, else `/bin/zsh`, `/bin/bash` |
-| Shut down, restart | `shutdown.exe`                            | `systemctl poweroff`, `systemctl reboot`                    | `osascript` telling System Events                     |
-| Sleep, hibernate   | PowerShell, `shutdown.exe /h`             | `systemctl suspend`, `systemctl hibernate`                  | `pmset sleepnow`, no hibernate                        |
-| Lock               | `rundll32.exe user32.dll,LockWorkStation` | `loginctl lock-session` on the user's own graphical session | `pmset displaysleepnow`                               |
-| Starts at sign-in  | systemd user unit and a scheduled task    | systemd user unit after `graphical-session.target`          | launchd LaunchAgent                                   |
+| Part               | Windows with WSL                           | Linux                                                       | macOS                                                 |
+| ------------------ | ------------------------------------------ | ----------------------------------------------------------- | ----------------------------------------------------- |
+| Clipboard          | PowerShell and Windows Forms               | `wl-copy` and `wl-paste` on Wayland, `xclip` on X11         | `pbcopy` and `pbpaste` in a UTF-8 locale              |
+| Password text      | kept out of history and the cloud          | `wl-copy --sensitive` only if the installed one has it      | written like any text                                 |
+| Clipboard history  | Windows Runtime                            | none                                                        | none                                                  |
+| Downloads folder   | the Windows known folder                   | `xdg-user-dir DOWNLOAD`, else `~/Downloads`                 | `~/Downloads`                                         |
+| Shell              | `zsh` and PowerShell                       | `$SHELL` if zsh or bash, else `/bin/bash`, `/bin/zsh`       | `$SHELL` if zsh or bash, else `/bin/zsh`, `/bin/bash` |
+| Shut down, restart | `shutdown.exe`                             | `systemctl poweroff`, `systemctl reboot`                    | `osascript` telling System Events                     |
+| Sleep, hibernate   | PowerShell, `shutdown.exe /h`              | `systemctl suspend`, `systemctl hibernate`                  | `pmset sleepnow`, no hibernate                        |
+| Lock               | `rundll32.exe user32.dll,LockWorkStation`  | `loginctl lock-session` on the user's own graphical session | `pmset displaysleepnow`                               |
+| Battery            | `Win32_Battery` through PowerShell         | `/sys/class/power_supply/BAT*`                              | `pmset -g batt`                                       |
+| Uptime             | `LastBootUpTime` of Windows, not of WSL    | `/proc/uptime`                                              | `sysctl -n kern.boottime`                             |
+| Open a link        | `rundll32.exe url.dll,FileProtocolHandler` | `xdg-open`                                                  | `open`                                                |
+| Starts at sign-in  | systemd user unit and a scheduled task     | systemd user unit after `graphical-session.target`          | launchd LaunchAgent                                   |
 
 Every command runs through one helper with a program and an argument list, never a shell string.
 Clipboard text goes only through standard input, and is never logged.
@@ -87,9 +90,18 @@ The message formats are in [protocol.md](protocol.md).
   This was chosen over sending the joined pane and the scroll position to the phone, which would put the matching on the phone and send the whole screen for every tap.
   The text goes only to an unlocked phone, is dropped if the phone locks first, and is never logged.
   The phone holds it in memory only and drops it on Back, lock, disconnect or leaving the tab.
-  A laptop that does not send the hint `cp-term-text` is never asked, and the phone then shows no Text button and a tap in Select mode does as before.
+  A laptop that does not list the feature `term.text` is never asked, and the phone then shows no Text button and a tap in Select mode does as before.
 - Power: shut down, restart, sleep, hibernate, lock. The phone confirms first, and the agent accepts only these five names.
   An action the system cannot do, such as hibernate on macOS, is not offered, and is refused with the error `unsupported` if an older phone asks.
+- Laptop status: the top bar of the phone shows the battery percent, whether it charges and how long Windows has run, such as `34% · charging · up 2 d`.
+  It is read only. The phone asks when it connects and then every 60 seconds while the app is open and visible, and never while it is hidden or locked. These requests do not extend the unlock.
+  A desktop without a battery shows only the uptime. Charging means that Windows reports mains power or a charging state while the battery is below 100%.
+  Linux and macOS are experimental and tested with fakes only.
+- Open a link: a field in the Clipboard tab sends one link and the laptop opens it in its default browser at once.
+  Both ends accept only `http` and `https` links of at most 2048 characters without a user name or password, checked with the WHATWG URL parser, and open the serialized form.
+  The program is started with the link as one argument and never through a shell: `cmd /c start` is avoided because it would read `&` as a second command.
+  The log says only that a link was opened and its host, never the link.
+- Features: the phone learns what the laptop can do from a hint and a list (see "Features" in `docs/protocol.md`), so a feature the laptop lacks is hidden, not broken, and any mix of old and new phone and laptop keeps working.
 
 ## Starting at sign-in
 

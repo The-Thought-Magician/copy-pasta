@@ -16,11 +16,11 @@ import {
   type AgentMessage as AgentMessageType,
   decodeMessage,
   encodeMessage,
+  FEATURES_HINT,
   type FileChunk,
   PhoneMessage,
   type PhoneMessage as PhoneMessageType,
   SYSTEM_HINT,
-  TERM_TEXT_HINT,
 } from './messages.ts'
 
 const id = randomId()
@@ -58,6 +58,9 @@ const phoneSamples: PhoneMessageType[] = [
   { t: 'term.line', re: 'r7', id, row: 0 },
   { t: 'term.line', re: 'r7', id, row: 299 },
   { t: 'sys.get', re: 'r6' },
+  { t: 'features.get', re: 'r7' },
+  { t: 'status.get', re: 'r8' },
+  { t: 'link.open', re: 'r9', url: 'https://example.com/a?b=1&c=2' },
 ]
 
 const agentSamples: AgentMessageType[] = [
@@ -87,6 +90,10 @@ const agentSamples: AgentMessageType[] = [
   },
   { t: 'sys.info', re: 'r6', os: 'darwin', power: ['sleep', 'lock'], shells: ['zsh'] },
   { t: 'sys.info', re: 'r6', os: 'wsl', power: [], shells: ['zsh', 'powershell'] },
+  { t: 'features.info', re: 'r7', features: [] },
+  { t: 'features.info', re: 'r7', features: ['status', 'link', 'screenshot.v2'] },
+  { t: 'status.info', re: 'r8', uptime: 172800, battery: { percent: 34, charging: true } },
+  { t: 'status.info', re: 'r8', uptime: 0, battery: null },
 ]
 
 const fileSamples = [
@@ -101,32 +108,6 @@ const chunk: FileChunk = { t: 'file.chunk', id, offset: 262144, data: new Uint8A
 function json(value: unknown): Uint8Array {
   return concat(new Uint8Array([0]), utf8(JSON.stringify(value)))
 }
-
-describe('terminal text hint', () => {
-  it('is an ok message that an earlier phone already accepts and drops', () => {
-    expect(TERM_TEXT_HINT).toEqual({ t: 'ok', re: 'cp-term-text' })
-    expect(Object.keys(TERM_TEXT_HINT)).toEqual(['t', 're'])
-    expect(decodeMessage(encodeMessage(TERM_TEXT_HINT), 'agent')).toEqual(TERM_TEXT_HINT)
-    expect(TERM_TEXT_HINT.re).not.toBe(SYSTEM_HINT.re)
-    const old = z.strictObject({
-      t: z.literal('ok'),
-      re: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/),
-    })
-    expect(old.safeParse(TERM_TEXT_HINT).success).toBe(true)
-  })
-
-  it('is not a phone message, so only the agent sends it', () => {
-    expect(() => decodeMessage(encodeMessage(TERM_TEXT_HINT), 'phone')).toThrow(ProtocolError)
-  })
-
-  it('leaves the earlier messages as they were', () => {
-    const state = { t: 'state', unlocked: false, host: 'h', terms: [] }
-    expect(AgentMessage.parse(state)).toEqual(state)
-    expect(() =>
-      PhoneMessage.parse({ t: 'term.attach', re: 'r', id, cols: 80, rows: 24, x: 1 }),
-    ).toThrow()
-  })
-})
 
 describe('system hint', () => {
   it('is an ok message that a phone without system support already accepts', () => {
@@ -162,6 +143,72 @@ describe('system hint', () => {
 
   it('is not sent by phones', () => {
     const info = { t: 'sys.info', re: 'r', os: 'linux', power: [], shells: [] }
+    expect(() => decodeMessage(json(info), 'phone')).toThrow(ProtocolError)
+  })
+})
+
+describe('features hint', () => {
+  it('is an ok message that a phone without features support already accepts', () => {
+    expect(FEATURES_HINT).toEqual({ t: 'ok', re: 'cp-features' })
+    expect(FEATURES_HINT.re).not.toBe(SYSTEM_HINT.re)
+    expect(decodeMessage(encodeMessage(FEATURES_HINT), 'agent')).toEqual(FEATURES_HINT)
+    const old = z.strictObject({
+      t: z.literal('ok'),
+      re: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/),
+    })
+    expect(old.safeParse(FEATURES_HINT).success).toBe(true)
+  })
+
+  it('is not a phone message', () => {
+    expect(() => decodeMessage(encodeMessage(FEATURES_HINT), 'phone')).toThrow(ProtocolError)
+  })
+
+  it('lets a feature name that this version does not know through', () => {
+    const info = { t: 'features.info', re: 'r', features: ['notifications', 'approvals.v2'] }
+    expect(decodeMessage(json(info), 'agent')).toEqual(info)
+  })
+
+  it.each([
+    ['upper case name', { t: 'features.info', re: 'r', features: ['Status'] }],
+    ['long name', { t: 'features.info', re: 'r', features: ['a'.repeat(33)] }],
+    ['too many names', { t: 'features.info', re: 'r', features: Array(65).fill('a') }],
+    ['extra field', { t: 'features.info', re: 'r', features: [], x: 1 }],
+    [
+      'battery over 100',
+      { t: 'status.info', re: 'r', uptime: 1, battery: { percent: 101, charging: false } },
+    ],
+    ['negative uptime', { t: 'status.info', re: 'r', uptime: -1, battery: null }],
+    ['fractional uptime', { t: 'status.info', re: 'r', uptime: 1.5, battery: null }],
+    ['no battery field', { t: 'status.info', re: 'r', uptime: 1 }],
+    [
+      'battery extra field',
+      { t: 'status.info', re: 'r', uptime: 1, battery: { percent: 1, charging: false, x: 1 } },
+    ],
+  ])('rejects %s', (_name, message) => {
+    expect(() => decodeMessage(json(message), 'agent')).toThrow(ProtocolError)
+  })
+
+  it.each([
+    ['file url', 'file:///etc/passwd'],
+    ['credentials', 'https://user:pass@example.com/'],
+    ['not a url', 'example.com'],
+    ['too long', `https://example.com/${'a'.repeat(2048)}`],
+  ])('rejects link.open with %s', (_name, url) => {
+    expect(() => decodeMessage(json({ t: 'link.open', re: 'r', url }), 'phone')).toThrow(
+      ProtocolError,
+    )
+  })
+
+  it('hands the receiver the serialized form of a link', () => {
+    const message = { t: 'link.open', re: 'r', url: 'HTTPS://Example.com/a b' }
+    expect(decodeMessage(json(message), 'phone')).toEqual({
+      ...message,
+      url: 'https://example.com/a%20b',
+    })
+  })
+
+  it('does not accept the agent-only messages from a phone', () => {
+    const info = { t: 'status.info', re: 'r', uptime: 1, battery: null }
     expect(() => decodeMessage(json(info), 'phone')).toThrow(ProtocolError)
   })
 })

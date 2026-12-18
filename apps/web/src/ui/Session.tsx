@@ -5,6 +5,7 @@ import type { CreateTerminal } from '../terminal/xterm.ts'
 import type { Viewport } from '../viewport.ts'
 import { ClipboardTab } from './ClipboardTab.tsx'
 import { FilesTab } from './FilesTab.tsx'
+import { useLaptopStatus } from './laptopStatus.ts'
 import { PowerTab } from './PowerTab.tsx'
 import { SettingsPanel } from './SettingsPanel.tsx'
 import { StatePanel } from './StatePanel.tsx'
@@ -37,6 +38,12 @@ export function Session({ services }: { services: SessionServices }) {
   const height = useSyncExternalStore(viewport.subscribe, viewport.height)
   const [tab, setTab] = useState<TabName>('clipboard')
   const connected = snapshot.status === 'connected'
+  const laptop = useLaptopStatus(
+    conn,
+    snapshot.features?.includes('status') === true,
+    connected,
+    services.schedule,
+  )
 
   useEffect(() => conn.onMessage((message) => transfers.handle(message)), [conn, transfers])
 
@@ -49,7 +56,7 @@ export function Session({ services }: { services: SessionServices }) {
 
   return (
     <div className="app" style={{ height: `${height}px` }}>
-      {connected && <StatusBar snapshot={snapshot} onLock={() => conn.lock()} />}
+      {connected && <StatusBar snapshot={snapshot} laptop={laptop} onLock={() => conn.lock()} />}
       <StatePanel
         snapshot={snapshot}
         onUnlock={() => void conn.unlock()}
@@ -88,6 +95,7 @@ export function Session({ services }: { services: SessionServices }) {
               clipboard={services.clipboard}
               schedule={services.schedule}
               visible={shown('clipboard')}
+              canOpenLinks={snapshot.features?.includes('link') === true}
             />
           )}
           {name === 'files' && <FilesTab transfers={transfers} save={services.save} />}

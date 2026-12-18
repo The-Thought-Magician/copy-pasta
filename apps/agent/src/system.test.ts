@@ -148,4 +148,38 @@ describe('buildSystem', () => {
     })
     expect(system.info.shells).toEqual([])
   })
+
+  it.each(['wsl', 'linux', 'darwin'] as const)('offers status and link on %s', (os) => {
+    expect(build(os).system.laptop.features).toEqual(['status', 'link'])
+  })
+
+  it('reads the status and opens links through Windows on WSL', async () => {
+    const { fake, system } = build('wsl')
+    fake.results.push({ code: 0, stdout: '60\nnone\n', stderr: '' })
+    expect(await system.laptop.status.read()).toEqual({ uptime: 60, battery: null })
+    await system.laptop.links.open('https://example.com/')
+    expect(fake.calls.map((call) => call.file)).toEqual([
+      POWERSHELL,
+      '/mnt/c/Windows/System32/rundll32.exe',
+    ])
+  })
+
+  it('opens links with xdg-open on Linux and open on macOS', async () => {
+    const linux = build('linux')
+    await linux.system.laptop.links.open('https://example.com/')
+    expect(linux.fake.calls[0]?.file).toBe('xdg-open')
+    const mac = build('darwin')
+    await mac.system.laptop.links.open('https://example.com/')
+    expect(mac.fake.calls[0]?.file).toBe('open')
+  })
+
+  it('reads the macOS status with pmset and sysctl', async () => {
+    const mac = build('darwin')
+    mac.fake.results.push(
+      { code: 0, stdout: '', stderr: '' },
+      { code: 0, stdout: '{ sec = 1700000000, usec = 0 }', stderr: '' },
+    )
+    expect((await mac.system.laptop.status.read()).battery).toBeNull()
+    expect(mac.fake.calls.map((call) => call.file)).toEqual(['pmset', 'sysctl'])
+  })
 })

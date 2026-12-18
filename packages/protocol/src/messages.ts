@@ -9,6 +9,7 @@ import {
   MAX_PREVIEW,
   MAX_TEXT,
 } from './limits.ts'
+import { parseLink } from './link.ts'
 import { b64uSchema, historyIdSchema, idSchema, parseOrThrow, tokenSchema } from './schemas.ts'
 import { assertionSchema } from './webauthn.ts'
 
@@ -21,6 +22,13 @@ const systemInfo = {
   shells: z.array(shell).max(2),
 }
 const systemShape = z.strictObject(systemInfo)
+const feature = z.string().regex(/^[a-z][a-z0-9.-]{0,31}$/)
+// The serialized form, so that every receiver opens the same text.
+const link = z.string().transform((text, ctx) => {
+  const href = parseLink(text)
+  if (href === undefined) ctx.issues.push({ code: 'custom', input: text, message: 'not a link' })
+  return href ?? ''
+})
 const cols = z.number().int().min(2).max(500)
 const rows = z.number().int().min(1).max(300)
 const screenRow = z.number().int().min(0).max(299)
@@ -53,6 +61,9 @@ const phoneOnly = [
   z.strictObject({ t: z.literal('term.line'), re, id: idSchema, row: screenRow }),
   z.strictObject({ t: z.literal('power'), re, action: powerAction }),
   z.strictObject({ t: z.literal('sys.get'), re }),
+  z.strictObject({ t: z.literal('features.get'), re }),
+  z.strictObject({ t: z.literal('status.get'), re }),
+  z.strictObject({ t: z.literal('link.open'), re, url: link }),
 ] as const
 
 const agentOnly = [
@@ -92,6 +103,15 @@ const agentOnly = [
   z.strictObject({ t: z.literal('term.exit'), id: idSchema }),
   z.strictObject({ t: z.literal('term.text'), re, text: limitedText }),
   z.strictObject({ t: z.literal('sys.info'), re, ...systemInfo }),
+  z.strictObject({ t: z.literal('features.info'), re, features: z.array(feature).max(64) }),
+  z.strictObject({
+    t: z.literal('status.info'),
+    re,
+    uptime: z.number().int().min(0),
+    battery: z
+      .strictObject({ percent: z.number().int().min(0).max(100), charging: z.boolean() })
+      .nullable(),
+  }),
 ] as const
 
 const eitherWay = [
@@ -117,9 +137,9 @@ export type SystemInfo = z.infer<typeof systemShape>
 // A phone that knows it answers with `sys.get`. Only an agent on Linux or macOS sends it.
 export const SYSTEM_HINT = { t: 'ok', re: 'cp-system' } as const satisfies AgentMessage
 
-// The same idea for terminal text: an `ok` for a request no phone made, sent after every unlocked `state` on every system.
-// A phone that predates `term.read` drops it. A phone that knows it may send `term.read` and `term.line`.
-export const TERM_TEXT_HINT = { t: 'ok', re: 'cp-term-text' } as const satisfies AgentMessage
+// The same for features: an `ok` for a request nobody made, sent by every agent that has features after an unlocked `state`.
+// A phone that knows it answers with `features.get`; an older phone drops it. See docs/protocol.md, "Features".
+export const FEATURES_HINT = { t: 'ok', re: 'cp-features' } as const satisfies AgentMessage
 
 const chunkSchema = z.strictObject({
   t: z.literal('file.chunk'),

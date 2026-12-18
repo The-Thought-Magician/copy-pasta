@@ -12,7 +12,7 @@ const base: Snapshot = {
   unlocking: false,
   problem: undefined,
   system: undefined,
-  termText: false,
+  features: undefined,
 }
 
 describe('StatePanel', () => {

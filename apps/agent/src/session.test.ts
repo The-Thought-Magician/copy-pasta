@@ -2,12 +2,12 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
   encodeMessage,
+  FEATURES_HINT,
   type PhoneMessage,
   randomId,
   SYSTEM_HINT,
   type SystemInfo,
   sha256,
-  TERM_TEXT_HINT,
   toBase64Url,
   verifyToken,
 } from '@copy-pasta/protocol'
@@ -1089,40 +1089,34 @@ async function answerTo(phone: Phone, re: string) {
   throw new Error('no answer')
 }
 
-describe('the hint for terminal text', () => {
-  it('follows the unlocked state on WSL, and again after every state', async () => {
+describe('the terminal text feature', () => {
+  it('is listed, with the features hint, by an agent that has no other features', async () => {
     const rig = await makeRig()
     const phone = await rig.addDevice()
     await phone.handshake()
     expect(await phone.unlock({ counter: 1 })).toMatchObject({ t: 'state', unlocked: true })
-    expect(await phone.nextAny()).toEqual(TERM_TEXT_HINT)
-    rig.agent.terminalsChanged()
-    expect(await phone.nextAny()).toMatchObject({ t: 'state', unlocked: true })
-    expect(await phone.nextAny()).toEqual(TERM_TEXT_HINT)
+    expect(await phone.nextAny()).toEqual(FEATURES_HINT)
+    await phone.sendMessage({ t: 'features.get', re: 'f' })
+    expect(await phone.next()).toEqual({ t: 'features.info', re: 'f', features: ['term.text'] })
   })
 
-  it('comes after the system hint on Linux and macOS', async () => {
-    for (const system of [LINUX_SYSTEM, MAC_SYSTEM]) {
-      const rig = await makeRig({ system })
-      const phone = await rig.addDevice()
-      await phone.handshake()
-      await phone.unlock({ counter: 1 })
-      expect(await phone.nextAny()).toEqual(SYSTEM_HINT)
-      expect(await phone.nextAny()).toEqual(TERM_TEXT_HINT)
-    }
+  it('comes after the other features of the laptop', async () => {
+    const rig = await makeRig({ features: ['status', 'link'] })
+    const phone = await rig.addDevice()
+    await phone.ready()
+    await phone.sendMessage({ t: 'features.get', re: 'f' })
+    expect(await phone.nextOfKind('features.info')).toMatchObject({
+      features: ['status', 'link', 'term.text'],
+    })
   })
 
-  it('is not sent while the phone is locked', async () => {
+  it('is not announced while the phone is locked', async () => {
     const rig = await makeRig()
     const phone = await rig.addDevice()
     expect(await phone.handshake()).toMatchObject({ t: 'state', unlocked: false })
     rig.agent.terminalsChanged()
     expect(await phone.nextAny()).toMatchObject({ t: 'state', unlocked: false })
-    expect(JSON.stringify(rig.published)).not.toContain('cp-term-text')
-  })
-
-  it('is an ok that an earlier phone drops, because no request waits for it', () => {
-    expect(TERM_TEXT_HINT).toEqual({ t: 'ok', re: 'cp-term-text' })
+    expect(JSON.stringify(rig.published)).not.toContain('cp-features')
   })
 })
 
@@ -1193,5 +1187,179 @@ describe('power on a system without the action', () => {
     await phone.sendMessage({ t: 'power', re: 'p', action: 'sleep' })
     expect(await answerTo(phone, 'p')).toEqual({ t: 'ok', re: 'p' })
     expect(rig.power.performed).toEqual(['sleep'])
+  })
+})
+
+describe('features', () => {
+  const BOTH = ['status', 'link']
+
+  async function withFeatures(features: readonly string[], system?: SystemInfo) {
+    const rig = await makeRig({ features, ...(system ? { system } : {}) })
+    const phone = await rig.addDevice()
+    await phone.ready()
+    return { rig, phone }
+  }
+
+  it('hints on WSL after every unlocked state, and sends no system hint there', async () => {
+    const { rig, phone } = await withFeatures(BOTH)
+    expect(await phone.next()).toEqual(FEATURES_HINT)
+    rig.agent.terminalsChanged()
+    expect(await phone.next()).toMatchObject({ t: 'state', unlocked: true })
+    expect(await phone.next()).toEqual(FEATURES_HINT)
+    expect(JSON.stringify(rig.published)).not.toContain('cp-system')
+  })
+
+  it('sends both hints on Linux, the system hint first', async () => {
+    const { phone } = await withFeatures(BOTH, LINUX_SYSTEM)
+    expect(await phone.next()).toEqual(SYSTEM_HINT)
+    expect(await phone.next()).toEqual(FEATURES_HINT)
+  })
+
+  it('hints nothing while locked', async () => {
+    const rig = await makeRig({ features: BOTH })
+    const phone = await rig.addDevice()
+    expect(await phone.handshake()).toMatchObject({ t: 'state', unlocked: false })
+    rig.agent.terminalsChanged()
+    expect(await phone.next()).toMatchObject({ t: 'state', unlocked: false })
+    expect(JSON.stringify(rig.published)).not.toContain('cp-features')
+  })
+
+  it('answers features.get with the list', async () => {
+    const { phone } = await withFeatures(BOTH)
+    await phone.sendMessage({ t: 'features.get', re: 'f' })
+    expect(await phone.nextOfKind('features.info')).toEqual({
+      t: 'features.info',
+      re: 'f',
+      features: [...BOTH, 'term.text'],
+    })
+  })
+
+  it('needs an unlocked phone for every feature request', async () => {
+    const { phone } = await locked()
+    for (const request of [
+      { t: 'features.get', re: 'a' },
+      { t: 'status.get', re: 'b' },
+      { t: 'link.open', re: 'c', url: 'https://example.com/' },
+    ] as const) {
+      await phone.sendMessage(request)
+      expect(await phone.next()).toMatchObject({ code: 'locked', re: request.re })
+    }
+  })
+
+  describe('status', () => {
+    it('answers status.get with the battery and the uptime', async () => {
+      const { phone } = await withFeatures(BOTH)
+      await phone.sendMessage({ t: 'status.get', re: 's' })
+      expect(await phone.nextOfKind('status.info')).toEqual({
+        t: 'status.info',
+        re: 's',
+        uptime: 172_800,
+        battery: { percent: 34, charging: true },
+      })
+    })
+
+    it('does not count polling as use of the phone, so the unlock still ends', async () => {
+      const { rig, phone } = await withFeatures(BOTH)
+      for (let minute = 0; minute < 16; minute++) {
+        rig.timers.advance(MIN)
+        await phone.sendMessage({ t: 'features.get', re: `f${minute}` })
+        await phone.sendMessage({ t: 'status.get', re: `s${minute}` })
+      }
+      expect(rig.agent.devices()[0]?.unlocked).toBe(false)
+    })
+
+    it('drops the answer when the unlock ends first', async () => {
+      const { rig, phone } = await withFeatures(BOTH)
+      let release: () => void = () => undefined
+      const gate = new Promise<void>((resolve) => {
+        release = resolve
+      })
+      rig.laptop.status.read = async () => {
+        await gate
+        return rig.laptop.statusValue
+      }
+      await phone.sendMessage({ t: 'status.get', re: 's' })
+      rig.timers.advance(16 * MIN)
+      await phone.nextOfKind('state')
+      release()
+      await phone.sendMessage({ t: 'clip.get', re: 'x' })
+      expect(await phone.next()).toMatchObject({ code: 'locked' })
+      expect(JSON.stringify(rig.published)).not.toContain('status.info')
+    })
+
+    it('answers an error and keeps the session when the read fails', async () => {
+      const { rig, phone } = await withFeatures(BOTH)
+      rig.laptop.statusFailure = Object.assign(new Error('x'), { code: 'EBROKEN' })
+      await phone.sendMessage({ t: 'status.get', re: 's' })
+      expect(await phone.nextOfKind('error')).toMatchObject({ code: 'failed', re: 's' })
+      expect(rig.lines).toContain('status.failed code=EBROKEN')
+      expect(closed(rig, phone)).toBe(false)
+    })
+
+    it.each([[[]], [['link']]])('refuses it when the laptop lists %j', async (features) => {
+      const { rig, phone } = await withFeatures(features)
+      await phone.sendMessage({ t: 'status.get', re: 's' })
+      expect(await phone.nextOfKind('error')).toMatchObject({ code: 'unsupported', re: 's' })
+      expect(rig.laptop.reads).toBe(0)
+    })
+  })
+
+  describe('open a link', () => {
+    it('opens the serialized link, answers ok and logs only the host', async () => {
+      const { rig, phone } = await withFeatures(BOTH)
+      await phone.sendMessage({
+        t: 'link.open',
+        re: 'l',
+        url: 'HTTPS://Example.com:8443/secret/path?token=abc#frag',
+      })
+      expect(await answerTo(phone, 'l')).toEqual({ t: 'ok', re: 'l' })
+      expect(rig.laptop.opened).toEqual(['https://example.com:8443/secret/path?token=abc#frag'])
+      expect(rig.lines).toContain('link.opened host=example.com:8443 device="My Pixel"')
+      expect(rig.lines.join('\n')).not.toMatch(/secret|token|abc/)
+    })
+
+    it('counts as use of the phone', async () => {
+      const { rig, phone } = await withFeatures(BOTH)
+      for (let i = 0; i < 3; i++) {
+        rig.timers.advance(10 * MIN)
+        await phone.sendMessage({ t: 'link.open', re: `l${i}`, url: 'https://example.com/' })
+        await answerTo(phone, `l${i}`)
+      }
+      expect(rig.agent.devices()[0]?.unlocked).toBe(true)
+    })
+
+    it('answers an error and logs no URL when the opener fails', async () => {
+      const { rig, phone } = await withFeatures(BOTH)
+      rig.laptop.linkFailure = Object.assign(new Error('https://example.com/secret'), {
+        code: 'ENOENT',
+      })
+      await phone.sendMessage({ t: 'link.open', re: 'l', url: 'https://example.com/secret' })
+      expect(await answerTo(phone, 'l')).toMatchObject({ code: 'failed' })
+      expect(rig.lines).toContain('link.failed code=ENOENT')
+      expect(rig.lines.join('\n')).not.toContain('secret')
+      expect(closed(rig, phone)).toBe(false)
+    })
+
+    it.each([[[]], [['status']]])('refuses it when the laptop lists %j', async (features) => {
+      const { rig, phone } = await withFeatures(features)
+      await phone.sendMessage({ t: 'link.open', re: 'l', url: 'https://example.com/' })
+      expect(await phone.nextOfKind('error')).toMatchObject({ code: 'unsupported', re: 'l' })
+      expect(rig.laptop.opened).toEqual([])
+    })
+
+    it.each([
+      'file:///etc/passwd',
+      'javascript:alert(1)',
+      'https://user:pass@example.com/',
+      'not a link',
+      `https://example.com/${'a'.repeat(2048)}`,
+    ])('ends the session for %s and opens nothing', async (url) => {
+      const { rig, phone } = await withFeatures(BOTH)
+      const body = new TextEncoder().encode(JSON.stringify({ t: 'link.open', re: 'l', url }))
+      phone.sendRaw((await phone.channel?.seal(new Uint8Array([0, ...body]))) ?? new Uint8Array())
+      for (let turn = 0; turn < 3 && !closed(rig, phone); turn++) await phone.nextRaw()
+      expect(closed(rig, phone)).toBe(true)
+      expect(rig.laptop.opened).toEqual([])
+    })
   })
 })

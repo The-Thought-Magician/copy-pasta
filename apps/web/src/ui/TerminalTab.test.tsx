@@ -23,7 +23,7 @@ function setup(
     ...conn.snapshot,
     terms: options.terms ?? [],
     system: options.system,
-    termText: options.termText ?? false,
+    features: options.termText ? ['status', 'term.text'] : ['status'],
   }
   const terminals = fakeTerminals()
   const viewport = new FakeViewport()
@@ -822,7 +822,7 @@ describe('the text of the terminal', () => {
     const s = setup()
     await openNew(s)
     expect(screen.queryByRole('button', { name: 'Text' })).toBeNull()
-    act(() => s.conn.set({ termText: true }))
+    act(() => s.conn.set({ features: ['term.text'] }))
     expect(screen.getByRole('button', { name: 'Text' })).toBeInTheDocument()
   })
 
