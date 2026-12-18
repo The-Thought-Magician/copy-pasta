@@ -1,6 +1,10 @@
 import { resolve } from 'node:path'
+import { PUSH_KINDS, type PushKind } from '@copy-pasta/protocol'
+import type { AskResult } from './asks.ts'
 import type { ControlIo, ControlRequest, ControlResult } from './control.ts'
+import { MAX_ASK_SECONDS } from './control.ts'
 import { HELPER_ACTIONS, type HelperAction, type HelperOutcome, WARNING } from './helperctl.ts'
+import { DEFAULT_ASK_SECONDS, decisionJson, hooksJson, readAskInput, terminalRef } from './hooks.ts'
 
 export const HELP = [
   'usage: copypasta <command>',
@@ -19,6 +23,11 @@ export const HELP = [
   '  send-text          send standard input as text to the unlocked phone',
   '                     --secret  mark it as a password',
   '  status             show phones, unlock state and terminals',
+  '  notify <kind>      push to the phones that turned notifications on: needs, done or command',
+  '                     --terminal <id or pane>  the terminal it is about, such as "$TMUX_PANE"',
+  '  ask                a Claude Code PermissionRequest hook: asks the phones, prints the decision',
+  '                     --terminal <id or pane>  --wait <seconds>',
+  '  hooks print        print the Claude Code hooks for ~/.claude/settings.json; it writes nothing',
   '  helper <action>    the optional Windows helper: install, uninstall, status, set-pin, clear-pin',
   '  help               show this text',
 ].join('\n')
@@ -32,9 +41,27 @@ export type Parsed =
   | { kind: 'send'; path: string }
   | { kind: 'send-text'; secret: boolean }
   | { kind: 'helper'; action: HelperAction }
+  | { kind: 'notify'; push: PushKind; terminal: string | undefined }
+  | { kind: 'ask'; terminal: string | undefined; seconds: number }
+  | { kind: 'hooks' }
   | { kind: 'error'; message: string }
 
 const fail = (message: string): Parsed => ({ kind: 'error', message })
+
+// `--name value` pairs and nothing else, each at most once; undefined for anything else.
+function parseFlags(
+  args: readonly string[],
+  names: readonly string[],
+): Record<string, string> | undefined {
+  const found: Record<string, string> = {}
+  for (let at = 0; at < args.length; at += 2) {
+    const name = args[at] as string
+    const value = args[at + 1]
+    if (!names.includes(name) || value === undefined || name in found) return undefined
+    found[name] = value
+  }
+  return found
+}
 
 export function parseArgs(argv: readonly string[]): Parsed {
   const [command, ...rest] = argv
@@ -84,6 +111,26 @@ export function parseArgs(argv: readonly string[]): Parsed {
       return rest.length === 1 && rest[0] === '--secret'
         ? { kind: 'send-text', secret: true }
         : fail('send-text reads stdin; the only option is --secret')
+    case 'notify': {
+      const [name, ...flags] = rest
+      const push = PUSH_KINDS.find((kind) => kind === name)
+      const options = parseFlags(flags, ['--terminal'])
+      return push && options
+        ? { kind: 'notify', push, terminal: options['--terminal'] }
+        : fail(`notify needs one of: ${PUSH_KINDS.join(', ')}, and may take --terminal <id>`)
+    }
+    case 'ask': {
+      const options = parseFlags(rest, ['--terminal', '--wait'])
+      const seconds =
+        options?.['--wait'] === undefined ? DEFAULT_ASK_SECONDS : Number(options['--wait'])
+      return options && Number.isInteger(seconds) && seconds >= 1 && seconds <= MAX_ASK_SECONDS
+        ? { kind: 'ask', terminal: options['--terminal'], seconds }
+        : fail(`ask takes --terminal <id> and --wait <1 to ${MAX_ASK_SECONDS} seconds>`)
+    }
+    case 'hooks':
+      return rest.length === 1 && rest[0] === 'print'
+        ? { kind: 'hooks' }
+        : fail('hooks needs: print')
     case 'helper': {
       const action = HELPER_ACTIONS.find((name) => name === rest[0])
       return action && rest.length === 1
@@ -109,6 +156,9 @@ export type CliEnv = {
   err(text: string): void
   cwd: string
   readStdin(): Promise<string>
+  // `$TMUX`, which tells whether this runs inside a copy-pasta terminal, and whether standard input is a terminal.
+  tmux?: string | undefined
+  stdinIsTty?: boolean
   call(request: ControlRequest, io: ControlIo): Promise<ControlResult>
   ask(info: { name: string; code: string }): Promise<boolean>
   serve(): Promise<void>
@@ -147,17 +197,59 @@ export async function runCli(argv: readonly string[], env: CliEnv): Promise<numb
       ;(outcome.ok ? env.out : env.err)(outcome.text)
       return outcome.ok ? 0 : 1
     }
+    if (parsed.kind === 'hooks') {
+      env.out(hooksJson())
+      return 0
+    }
+    if (parsed.kind === 'ask') return await runAsk(parsed, env)
     const request: ControlRequest =
       parsed.kind === 'send'
         ? { cmd: 'send-file', path: resolve(env.cwd, parsed.path) }
         : parsed.kind === 'send-text'
           ? { cmd: 'send-text', text: await env.readStdin(), secret: parsed.secret }
-          : parsed.request
+          : parsed.kind === 'notify'
+            ? { cmd: 'notify', kind: parsed.push, ...refOf(parsed.terminal, env.tmux) }
+            : parsed.request
     const result = await env.call(request, { out: env.out, ask: env.ask })
     if (result.text !== undefined) (result.ok ? env.out : env.err)(result.text)
-    return result.ok ? 0 : 1
+    return result.ok || parsed.kind === 'notify' ? 0 : 1
   } catch (error) {
     env.err(error instanceof Error ? error.message : 'failed')
-    return 1
+    // A hook that fails shows "hook failed" after every reply, so notify says why on stderr and exits 0.
+    return parsed.kind === 'notify' ? 0 : 1
   }
+}
+
+function refOf(terminal: string | undefined, tmux: string | undefined) {
+  const ref = terminalRef(terminal, tmux)
+  return ref ? { terminal: ref } : {}
+}
+
+// A hook must never hold Claude Code up for long or break it: whatever goes wrong, say nothing on standard output and
+// exit 0, and Claude Code shows its own prompt.
+async function runAsk(parsed: Extract<Parsed, { kind: 'ask' }>, env: CliEnv): Promise<number> {
+  const input =
+    env.stdinIsTty === true ? { tool: 'Tool', detail: '' } : readAskInput(await env.readStdin())
+  try {
+    const result = await env.call(
+      {
+        cmd: 'ask',
+        tool: input.tool,
+        detail: input.detail,
+        seconds: parsed.seconds,
+        ...refOf(parsed.terminal, env.tmux),
+      },
+      { out: env.out, ask: env.ask },
+    )
+    const decision = result.ok ? decisionJson(answerOf(result.text)) : undefined
+    if (decision) env.out(decision)
+    else if (!result.ok && result.text) env.err(result.text)
+  } catch (error) {
+    env.err(error instanceof Error ? error.message : 'failed')
+  }
+  return 0
+}
+
+function answerOf(text: string | undefined): AskResult {
+  return text === 'allow' || text === 'deny' ? text : 'none'
 }

@@ -1,12 +1,14 @@
-import { useState } from 'react'
+import { type ReactNode, useState } from 'react'
 import { ConfirmDialog } from './ConfirmDialog.tsx'
 
 export function SettingsPanel({
   onForget,
   onDevices,
+  children,
 }: {
   onForget(): void
   onDevices?: (() => void) | undefined
+  children?: ReactNode
 }) {
   const [asking, setAsking] = useState(false)
   return (
@@ -17,6 +19,7 @@ export function SettingsPanel({
           Devices and activity
         </button>
       )}
+      {children}
       <button type="button" className="btn danger" onClick={() => setAsking(true)}>
         Forget this laptop
       </button>

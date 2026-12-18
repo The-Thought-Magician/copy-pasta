@@ -82,6 +82,8 @@ export type Terminals = {
   // The whole line that covers a row of the screen as the phone sees it, scrolled or not.
   line(id: string, row: number): Promise<string>
   kill(id: string): Promise<void>
+  // The terminal that a tmux pane of this socket (`%3`) belongs to, or undefined.
+  paneSession(pane: string): Promise<string | undefined>
 }
 
 type TerminalDeps = {
@@ -424,6 +426,12 @@ export function createTerminals(deps: TerminalDeps): Terminals {
         lineAt(captured(parts[1] as string), rows, index) ?? (rows[index] as string).trimEnd()
       if (!fitsMessage(line)) throw new TermError('too_large', 'the line is larger than 64 KiB')
       return line
+    },
+    async paneSession(pane) {
+      if (!/^%\d{1,9}$/.test(pane)) return undefined
+      const result = await tmux(['display-message', '-p', '-t', pane, '#{session_name}'])
+      const id = result.stdout.trim()
+      return result.code === 0 && known.has(id) ? id : undefined
     },
     async kill(id) {
       shellOf(id)

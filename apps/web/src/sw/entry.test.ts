@@ -14,6 +14,6 @@ describe('service worker entry', () => {
       added.push(type)
     }) as never)
     await import('./entry.ts')
-    expect(added.sort()).toEqual(['activate', 'fetch', 'install'])
+    expect(added.sort()).toEqual(['activate', 'fetch', 'install', 'notificationclick', 'push'])
   })
 })
