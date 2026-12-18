@@ -309,6 +309,54 @@ export async function notifyChecks(phone: Phone, stack: Stack): Promise<void> {
     assert.equal(proc.output().trim(), '')
     step('nobody answers: the hook prints nothing and exits 0')
 
+    // Default rules and session rules, from the Approvals page.
+    await page.getByRole('tab', { name: /More/ }).click()
+    await page.getByRole('button', { name: /^Approvals/ }).click()
+    await page.getByRole('button', { name: 'Add a rule' }).click()
+    await page.getByRole('textbox').fill('Bash: echo rule-ok')
+    await page.getByRole('button', { name: 'Save with passkey' }).click()
+    const defaults = page.getByRole('region', { name: 'Default rules' })
+    await defaults.getByText('Bash: echo rule-ok').waitFor({ timeout: 15_000 })
+    await shot(phone, 'approvals-page')
+    const hook = (command: string) => {
+      const run = launch('node', [MAIN, 'ask', '--terminal', pane, '--wait', '3'], {
+        env: env(pane),
+      })
+      run.child.stdin?.end(JSON.stringify({ tool_name: 'Bash', tool_input: { command } }))
+      return run
+    }
+    const covered = hook('echo rule-ok now')
+    assert.equal(await covered.exited, 0)
+    assert.equal(
+      (JSON.parse(covered.output()) as { hookSpecificOutput: { decision: { behavior: string } } })
+        .hookSpecificOutput.decision.behavior,
+      'allow',
+    )
+    const chained = hook('echo rule-ok; echo other')
+    assert.equal(await chained.exited, 0)
+    assert.equal(chained.output().trim(), '', 'a chained command was allowed by the rule')
+    step('a default rule allows a matching hook at once; a chained command still waits')
+
+    proc = await ask(['--wait', '60'])
+    await page.getByRole('dialog').waitFor({ timeout: 15_000 })
+    await page
+      .getByRole('dialog')
+      .getByRole('button', { name: /until it ends/ })
+      .click()
+    assert.equal(await proc.exited, 0)
+    const again = hook('echo anything')
+    assert.equal(await again.exited, 0)
+    assert.match(again.output(), /"behavior":"allow"/)
+    await page.getByRole('tab', { name: /More/ }).click()
+    await page.getByRole('button', { name: /^Approvals/ }).click()
+    await page.getByRole('button', { name: 'Revoke' }).click()
+    await page.getByRole('button', { name: 'Revoke' }).waitFor({ state: 'detached' })
+    const revoked = hook('echo anything')
+    assert.equal(await revoked.exited, 0)
+    assert.equal(revoked.output().trim(), '', 'the session rule still allowed after Revoke')
+    await page.getByRole('button', { name: '‹ More' }).click()
+    step('a session rule allows the tool in that terminal until Revoke')
+
     const log = (await copypasta(stack, ['activity'])).out
     assert.match(log, new RegExp(`approval \\(approved ${label}\\)`))
     assert.match(log, new RegExp(`approval \\(denied ${label}\\)`))

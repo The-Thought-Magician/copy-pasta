@@ -241,6 +241,13 @@ The message formats are in [protocol.md](protocol.md).
   Any paired phone may answer with its own passkey; the owner rule is only for removing devices and unlock.
   `copypasta ask` prints the allow or deny decision as the hook JSON; when nobody answers within `--wait` seconds (default 120), or anything fails, it prints nothing and exits 0, so Claude Code asks on the laptop as it always did.
   The log records `approval` with `approved` or `denied` and the terminal, and never the tool input.
+- Approval rules (features `approve.rules`, `approve.sessions`, `approve.history`, `approve.session`, `approve.where`): `copypasta ask` first asks the agent whether a rule allows the call.
+  Rules apply only to a hook inside a copy-pasta terminal, found by `$TMUX_PANE` on the `copypasta` tmux socket; elsewhere the hook behaves as before.
+  A session rule (`Allow <Tool> in <terminal> until it ends`, made with a passkey) is kept in memory, scoped to the tmux terminal and to the Claude Code session id when the hook gives one, and ends with the terminal, with an agent restart, or on Revoke.
+  Default rules are in `~/.config/copy-pasta/approve-rules.json` (mode 0600).
+  Adding one needs a fresh passkey assertion over the rule text; removing one needs only an unlocked session.
+  A match is logged as `approve.by_rule` or `approve.by_session_rule` with the tool and the terminal only, and goes to the history (`approve-history.json`, last 50: tool, terminal, allow or deny, who or which rule, time).
+  The agent also keeps the state of each Claude Code session per terminal (`working`, `waiting`, `done`) from the `Notification`, `Stop` and `PermissionRequest` hooks and drops it when the terminal ends; the Approvals page in More lists all of this.
 - Features: the phone learns what the laptop can do from a hint and a list (see "Features" in `docs/protocol.md`), so a feature the laptop lacks is hidden, not broken, and any mix of old and new phone and laptop keeps working.
 
 ## Home TURN server

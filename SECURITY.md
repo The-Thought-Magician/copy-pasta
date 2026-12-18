@@ -59,6 +59,16 @@ The laptop posts only to a public `https` push address and refuses a subscriptio
 Only a build run with `COPYPASTA_TEST_PUSH=1`, used by the tests, also accepts `http` on the loopback.
 The activity log records `approval` with `approved` or `denied` and the terminal, never the request.
 If nobody answers, `copypasta ask` prints nothing and Claude Code asks on the laptop.
+
+Rules widen what runs without you.
+A default rule (`approve-rules.json`, mode 0600) or a session rule makes `copypasta ask` answer allow at once, with no phone and no push, for Claude Code inside a copy-pasta terminal; elsewhere nothing changes.
+Adding a default rule needs a passkey assertion made for that exact text, so a stolen unlocked session cannot add one; removing one needs only an unlocked session, because it only narrows.
+A session rule needs its own passkey check, with a challenge label different from an Approve, and lives in memory: it ends with the terminal, with an agent restart, or on Revoke.
+A tool alone, such as `Edit` or `Bash`, allows every use of it; prefer a prefix.
+A Bash rule never matches a command with `;`, `&`, `|`, a backtick, `$(`, parentheses, `<`, `>` or a line break, and matches its prefix only at a word boundary, but a prefix such as `git` still lets `git` run its own options, so keep prefixes narrow.
+A path prefix is compared with the real path (`..` and links followed), at a folder boundary; a file the rule covers can still be a link that you made yourself.
+Anyone who can write `approve-rules.json` as your user can add a rule, as with any file in your account.
+The log and the history of answers hold the tool, the terminal, who or which rule answered and the time, never the command or the path.
 A program that can reach the control socket (`~/.config/copy-pasta/control.sock`, mode 0600, your user only) can send a push or open a question; that is already true of everything else the socket does.
 
 ## The Windows worker

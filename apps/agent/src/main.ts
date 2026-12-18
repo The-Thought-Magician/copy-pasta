@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { existsSync } from 'node:fs'
+import { existsSync, realpathSync } from 'node:fs'
 import { readFile, writeFile } from 'node:fs/promises'
 import { homedir, hostname, release } from 'node:os'
 import { join } from 'node:path'
@@ -11,6 +11,7 @@ import { spawn } from 'node-pty'
 import qrcode from 'qrcode-terminal'
 import { openActivity } from './activity.ts'
 import { type Agent, createAgent } from './agent.ts'
+import { openHistoryStore, openRuleStore } from './approvestore.ts'
 import { createBus, retryDelay } from './bus.ts'
 import { askYesNo, runCli } from './cli.ts'
 import { callControl, listenControl } from './control.ts'
@@ -95,6 +96,8 @@ async function serve(): Promise<void> {
   const owner = await openOwner(dir)
   const vapid = await loadVapid(dir)
   const pushStore = await openPushStore(dir)
+  const approveRules = await openRuleStore(dir)
+  const approveHistory = await openHistoryStore(dir)
   const activity = await openActivity(join(dir, 'activity.jsonl'), { now: Date.now, log })
   let agent: Agent | undefined
   const bus = createBus({
@@ -137,6 +140,11 @@ async function serve(): Promise<void> {
       store: pushStore,
       post: fetchPost,
       allowLocal: process.env.COPYPASTA_TEST_PUSH === '1',
+    },
+    approve: {
+      rules: approveRules,
+      history: approveHistory,
+      fs: { home: homedir(), realpath: (path) => realpathSync.native(path) },
     },
     terminals,
     clipboard: system.clipboard,

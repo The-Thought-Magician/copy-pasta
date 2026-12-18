@@ -761,6 +761,40 @@ describe('notify and ask', () => {
     await server.close()
   })
 
+  it('passes the folder, the session and what the rules look at to the agent', async () => {
+    const seen: object[] = []
+    const { agent } = fakeAgent({
+      ask: async (input) => {
+        seen.push(input)
+        return { ask: ASKED, answer: Promise.resolve('none' as const), cancel() {} }
+      },
+    })
+    const { path, server } = await serve(agent)
+    const request = {
+      cmd: 'ask',
+      tool: 'Edit',
+      detail: 'x',
+      seconds: 5,
+      cwd: '/home/me/app',
+      session: 'abc',
+      command: 'ls',
+      path: '/home/me/app/a.ts',
+    } as const
+    await callControl(path, request, quiet)
+    expect(seen).toEqual([
+      {
+        tool: 'Edit',
+        detail: 'x',
+        waitMs: 5000,
+        cwd: '/home/me/app',
+        session: 'abc',
+        command: 'ls',
+        path: '/home/me/app/a.ts',
+      },
+    ])
+    await server.close()
+  })
+
   it('stops asking when the hook goes away', async () => {
     let cancelled = false
     let release: (value: 'none') => void = () => undefined

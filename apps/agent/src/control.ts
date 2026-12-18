@@ -4,6 +4,7 @@ import { isAbsolute } from 'node:path'
 import { describeAction, MAX_DETAIL_TEXT, PUSH_KINDS } from '@copy-pasta/protocol'
 import { z } from 'zod'
 import type { Agent } from './agent.ts'
+import { MAX_MATCH_TEXT } from './hooks.ts'
 import { errorCode, type Logger } from './log.ts'
 
 const MAX_LINE = 1024 * 1024
@@ -47,6 +48,14 @@ const requestSchema = z.discriminatedUnion('cmd', [
     detail: z.string().max(MAX_DETAIL_TEXT),
     seconds: z.number().int().min(1).max(MAX_ASK_SECONDS),
     terminal: terminalRef.optional(),
+    // Where Claude Code runs and which of its sessions asks; the whole command or path, for the rules.
+    cwd: z.string().max(1000).optional(),
+    session: z
+      .string()
+      .regex(/^[A-Za-z0-9_-]{1,64}$/)
+      .optional(),
+    command: z.string().max(MAX_MATCH_TEXT).optional(),
+    path: z.string().max(MAX_MATCH_TEXT).optional(),
   }),
   z.strictObject({ cmd: z.literal('send-text'), text: z.string(), secret: z.boolean() }),
   z.strictObject({
@@ -176,6 +185,10 @@ export async function listenControl(
             detail: request.detail,
             waitMs: request.seconds * 1000,
             ...(request.terminal ? { ref: request.terminal } : {}),
+            ...(request.cwd === undefined ? {} : { cwd: request.cwd }),
+            ...(request.session === undefined ? {} : { session: request.session }),
+            ...(request.command === undefined ? {} : { command: request.command }),
+            ...(request.path === undefined ? {} : { path: request.path }),
           })
           // The hook was killed or gave up: stop asking the phones.
           watch(() => job.cancel())

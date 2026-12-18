@@ -23,11 +23,37 @@ export function terminalRef(
 const inputSchema = z.looseObject({
   tool_name: z.string().regex(/^[A-Za-z0-9_.:-]{1,64}$/),
   tool_input: z.unknown().optional(),
+  cwd: z.string().max(1000).optional().catch(undefined),
+  session_id: z
+    .string()
+    .regex(/^[A-Za-z0-9_-]{1,64}$/)
+    .optional()
+    .catch(undefined),
 })
+
+// The most of a command or path that a rule is judged on. A longer one is asked about, never matched.
+export const MAX_MATCH_TEXT = 20_000
+
+export type AskInput = {
+  tool: string
+  // For the app: a command, or a file path and then the input as JSON.
+  detail: string
+  cwd?: string
+  session?: string
+  // For the rules: the whole command or the path, as Claude Code gave them.
+  command?: string
+  path?: string
+}
+
+const field = (input: unknown, name: string): string | undefined => {
+  if (typeof input !== 'object' || input === null || !(name in input)) return undefined
+  const value = (input as Record<string, unknown>)[name]
+  return typeof value === 'string' && value.length <= MAX_MATCH_TEXT ? value : undefined
+}
 
 // What the hook was given on standard input, cut down to the tool name and a text for the app. Anything odd gives a
 // plain "Tool" so that the question is still asked.
-export function readAskInput(text: string): { tool: string; detail: string } {
+export function readAskInput(text: string): AskInput {
   let value: unknown
   try {
     value = JSON.parse(text)
@@ -37,10 +63,19 @@ export function readAskInput(text: string): { tool: string; detail: string } {
   const parsed = inputSchema.safeParse(value)
   if (!parsed.success) return { tool: 'Tool', detail: '' }
   const input = parsed.data.tool_input
-  const command =
-    typeof input === 'object' && input !== null && 'command' in input ? input.command : undefined
-  const detail = typeof command === 'string' ? command : (JSON.stringify(input) ?? '')
-  return { tool: parsed.data.tool_name, detail: detail.slice(0, MAX_DETAIL_TEXT) }
+  const command = field(input, 'command')
+  const path = field(input, 'file_path') ?? field(input, 'notebook_path') ?? field(input, 'path')
+  const json = JSON.stringify(input) ?? ''
+  const detail = command ?? (path === undefined ? json : `${path}\n${json}`)
+  const { cwd, session_id: session } = parsed.data
+  return {
+    tool: parsed.data.tool_name,
+    detail: detail.slice(0, MAX_DETAIL_TEXT),
+    ...(cwd === undefined ? {} : { cwd }),
+    ...(session === undefined ? {} : { session }),
+    ...(command === undefined ? {} : { command }),
+    ...(path === undefined ? {} : { path }),
+  }
 }
 
 // Claude Code reads this from standard output. Nothing at all means no decision: its own prompt appears.

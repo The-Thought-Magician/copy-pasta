@@ -96,4 +96,38 @@ describe('Session notifications', () => {
     setup({ intent: { ask: A } })
     expect(screen.getByRole('tab', { name: 'Clipboard', selected: true })).toBeInTheDocument()
   })
+
+  it('opens the Approvals page from More, hides the banner there, and opens a request and a terminal from it', async () => {
+    const { conn } = setup()
+    act(() =>
+      conn.set({
+        features: ['approve', 'approve.rules', 'approve.sessions', 'approve.history'],
+      }),
+    )
+    const ask = { id: A, tool: 'Bash', term: A, label: 'zsh 1', at: 1, detail: 'ls' }
+    await act(async () => conn.last.resolve({ t: 'ask.list', re: 'r1', asks: [ask] }))
+    expect(screen.getByText('Claude needs you in zsh 1')).toBeInTheDocument()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('tab', { name: /More/ }))
+    await user.click(screen.getByRole('button', { name: 'Approvals · 1 waiting' }))
+    expect(screen.queryByText('Claude needs you in zsh 1')).toBeNull()
+    expect(requests(conn).slice(-3)).toEqual(['rules.get', 'claude.get', 'answers.get'])
+    await act(async () =>
+      conn.waiting
+        .find((w) => w.message.t === 'claude.get')
+        ?.resolve({
+          t: 'claude.list',
+          re: 'r3',
+          sessions: [{ terminal: A, label: 'zsh 1', state: 'working', since: 1 }],
+        }),
+    )
+    await user.click(screen.getByRole('button', { name: /Working/ }))
+    expect(await screen.findByRole('tab', { name: 'Terminal', selected: true })).toBeInTheDocument()
+    await user.click(screen.getByRole('tab', { name: /More/ }))
+    expect(screen.getByRole('button', { name: 'Approvals · 1 waiting' })).toBeInTheDocument()
+    expect(screen.getByText('Claude needs you in zsh 1')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Approvals · 1 waiting' }))
+    await user.click(screen.getByRole('button', { name: /Bash in zsh 1/ }))
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+  })
 })
