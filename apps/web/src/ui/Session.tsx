@@ -156,6 +156,7 @@ export function Session({ services }: { services: SessionServices }) {
               viewport={viewport}
               clipboard={services.clipboard}
               commands={services.commands}
+              laptopId={services.laptops.selectedId}
               visible={shown('terminal')}
               openId={intent?.term}
               onOpened={() => intents.done('term')}

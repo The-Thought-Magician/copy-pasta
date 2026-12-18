@@ -12,6 +12,8 @@ type Props = {
   viewport: Viewport
   clipboard: { readText(): Promise<string>; writeText(text: string): Promise<void> }
   commands: CommandStore
+  // The selected laptop's stored id, which its terminal font size is kept under.
+  laptopId?: string | undefined
   visible: boolean
   // A terminal to open, from a tap on a notification. Told back when it has been handled.
   openId?: string | undefined
@@ -26,6 +28,7 @@ export function TerminalTab({
   viewport,
   clipboard,
   commands,
+  laptopId,
   visible,
   openId,
   onOpened,
@@ -53,6 +56,7 @@ export function TerminalTab({
         viewport={viewport}
         clipboard={clipboard}
         commands={commands}
+        laptopId={laptopId}
         target={target}
         visible={visible}
         onLeave={() => setTarget(undefined)}

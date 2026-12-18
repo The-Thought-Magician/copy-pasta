@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { Connection } from '../net/connection.ts'
 import type { SavedCommand } from '../storage.ts'
+import { loadFont, saveFont } from '../terminal/fontsize.ts'
+import { ARROWS } from '../terminal/gestures.ts'
 import {
   applyModifiers,
   CTRL_KEYS,
@@ -8,25 +10,30 @@ import {
   KEY_ROW,
   LEAVE_SCROLLBACK,
   type Modifiers,
-  NO_MODIFIERS,
   splitInput,
 } from '../terminal/keys.ts'
 import type { CreateTerminal, TerminalHandle } from '../terminal/xterm.ts'
 import type { Viewport } from '../viewport.ts'
 import { ConfirmDialog } from './ConfirmDialog.tsx'
 import { errorText } from './errors.ts'
+import { anyHeld, type Held, type Mod, NONE_HELD, spend, tap as tapHold } from './modifiers.ts'
 import { SavedCommands } from './SavedCommands.tsx'
 import { TerminalText } from './TerminalText.tsx'
 
-const MODIFIER_KEYS: { name: 'Ctrl' | 'Alt' | 'Shift'; field: keyof Modifiers }[] = [
-  { name: 'Ctrl', field: 'ctrl' },
-  { name: 'Alt', field: 'alt' },
-  { name: 'Shift', field: 'shift' },
+const MODIFIER_KEYS: { name: 'Ctrl' | 'Alt' | 'Shift'; mod: Mod }[] = [
+  { name: 'Ctrl', mod: 'ctrl' },
+  { name: 'Alt', mod: 'alt' },
+  { name: 'Shift', mod: 'shift' },
 ]
+
+const flags = (held: Held): Modifiers => ({
+  ctrl: held.ctrl.hold !== 'off',
+  alt: held.alt.hold !== 'off',
+  shift: held.shift.hold !== 'off',
+})
 
 const LETTERS_MS = 2000
 const COPIED_MS = 3000
-const CTRL_ONLY: Modifiers = { ...NO_MODIFIERS, ctrl: true }
 
 // A tap on the toolbar must not move focus, so an open phone keyboard stays open.
 const keepFocus = (event: { preventDefault(): void }) => event.preventDefault()
@@ -45,6 +52,8 @@ type Props = {
   clipboard: { readText(): Promise<string>; writeText(text: string): Promise<void> }
   // The saved commands of the laptop this terminal belongs to.
   commands: CommandStore
+  // The laptop this terminal belongs to; its font size is remembered under this id.
+  laptopId?: string | undefined
   target: Target
   visible: boolean
   onLeave(): void
@@ -56,6 +65,7 @@ export function TerminalView({
   viewport,
   clipboard,
   commands,
+  laptopId,
   target,
   visible,
   onLeave,
@@ -64,13 +74,14 @@ export function TerminalView({
   const [element, setElement] = useState<HTMLDivElement | null>(null)
   const handle = useRef<TerminalHandle | undefined>(undefined)
   const idRef = useRef<string | undefined>(target.kind === 'attach' ? target.id : undefined)
-  const modifiers = useRef(NO_MODIFIERS)
+  const modifiers = useRef(NONE_HELD)
+  const refit = useRef<(() => void) | undefined>(undefined)
   const pasting = useRef(false)
   const size = useRef({ cols: 0, rows: 0 })
   const attachedEpoch = useRef(snapshot.epoch)
   const [id, setId] = useState(idRef.current)
   const letterTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
-  const [held, setHeld] = useState(NO_MODIFIERS)
+  const [held, setHeld] = useState(NONE_HELD)
   const [letters, setLetters] = useState(false)
   const [ended, setEnded] = useState(false)
   const [selecting, setSelecting] = useState(false)
@@ -79,6 +90,7 @@ export function TerminalView({
   const copiedTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const [problem, setProblem] = useState<string | undefined>()
   const [closing, setClosing] = useState(false)
+  const [menu, setMenu] = useState(false)
   // The text view holds terminal text, so it lives in memory only and is dropped when the phone locks or leaves.
   const [text, setText] = useState<string | undefined>()
   const [loadingText, setLoadingText] = useState(false)
@@ -92,10 +104,10 @@ export function TerminalView({
   const hasTermText = snapshot.features?.includes('term.text') === true
   const hasTyped = snapshot.features?.includes('term.typed') === true
 
-  function setModifiers(next: Modifiers) {
+  function setModifiers(next: Held) {
     modifiers.current = next
     setHeld(next)
-    handle.current?.takeNext(next.ctrl || next.alt || next.shift)
+    handle.current?.takeNext(anyHeld(next))
   }
 
   function hideLetters() {
@@ -115,8 +127,8 @@ export function TerminalView({
     if (!current) return
     let out = data
     if (!pasting.current && !isTerminalReport(data)) {
-      out = applyModifiers(data, modifiers.current)
-      setModifiers(NO_MODIFIERS)
+      out = applyModifiers(data, flags(modifiers.current))
+      setModifiers(spend(modifiers.current))
       if (!ctrlLetter) hideLetters()
     }
     if (!isTerminalReport(data) && handle.current?.takeScrolled())
@@ -136,18 +148,41 @@ export function TerminalView({
 
   function pressLetter(letter: string) {
     handle.current?.settle()
-    setModifiers(CTRL_ONLY)
+    const { ctrl } = modifiers.current
+    setModifiers({
+      ...modifiers.current,
+      ctrl: ctrl.hold === 'locked' ? ctrl : { hold: 'once', at: 0 },
+    })
     sendInput(letter, true)
     showLetters()
   }
 
-  function toggle(field: keyof Modifiers) {
-    if (!modifiers.current[field]) handle.current?.settle()
-    const next = { ...modifiers.current, [field]: !modifiers.current[field] }
-    if (field !== 'ctrl') hideLetters()
+  // One tap is for the next key, two quick taps lock it, and a tap on a lit key turns it off.
+  function toggle(mod: Mod) {
+    if (modifiers.current[mod].hold === 'off') handle.current?.settle()
+    const next = tapHold(modifiers.current, mod, Date.now())
+    if (mod !== 'ctrl') hideLetters()
     setModifiers(next)
-    if (next[field]) handle.current?.focus()
+    if (next[mod].hold !== 'off') handle.current?.focus()
   }
+
+  // A flick sends the arrow key of its direction, as the key row would.
+  function flickArrow(direction: keyof typeof ARROWS) {
+    press(ARROWS[direction])
+  }
+  const flicked = useRef(flickArrow)
+  flicked.current = flickArrow
+
+  // A tap anywhere outside the menu closes it.
+  useEffect(() => {
+    if (!menu) return
+    const close = (event: PointerEvent) => {
+      if (!(event.target instanceof Element) || !event.target.closest('.term-menu-box'))
+        setMenu(false)
+    }
+    document.addEventListener('pointerdown', close)
+    return () => document.removeEventListener('pointerdown', close)
+  }, [menu])
 
   useEffect(() => () => clearTimeout(letterTimer.current), [])
   useEffect(() => () => clearTimeout(copiedTimer.current), [])
@@ -169,9 +204,15 @@ export function TerminalView({
     const terminal = createTerminal(element)
     handle.current = terminal
     terminal.setSelecting(selectingRef.current)
+    if (laptopId) terminal.setFontSize(loadFont(laptopId))
     if (target.kind === 'attach') terminal.markScrolled()
     const off = terminal.onData((data) => send.current(data))
     const offTap = terminal.onTap((row) => void tap.current(row))
+    const offFlick = terminal.onFlick((direction) => flicked.current(direction))
+    const offPinch = terminal.onPinch((fontSize) => {
+      if (laptopId) saveFont(laptopId, fontSize)
+      refit.current?.()
+    })
     size.current = terminal.fit()
     const { cols, rows } = size.current
     const start =
@@ -188,10 +229,12 @@ export function TerminalView({
     return () => {
       off()
       offTap()
+      offFlick()
+      offPinch()
       terminal.dispose()
       handle.current = undefined
     }
-  }, [conn, createTerminal, target, element])
+  }, [conn, createTerminal, target, element, laptopId])
 
   useEffect(
     () =>
@@ -220,19 +263,22 @@ export function TerminalView({
   useEffect(() => {
     // The terminal is hidden while the text shows, and a hidden element has no size to fit.
     if (!visible || reading) return
-    const refit = () => {
+    const refitNow = () => {
       const next = handle.current?.fit()
       const current = idRef.current
       if (!next || (next.cols === size.current.cols && next.rows === size.current.rows)) return
       size.current = next
       if (current) conn.send({ t: 'term.resize', id: current, cols: next.cols, rows: next.rows })
     }
-    refit()
-    const unsubscribe = viewport.subscribe(refit)
+    refitNow()
+    // A pinch changes the font, which changes how many rows and columns fit.
+    refit.current = refitNow
+    const unsubscribe = viewport.subscribe(refitNow)
     // The room around the terminal also changes without a viewport event, when the tab bar comes and goes.
-    const watcher = typeof ResizeObserver === 'function' ? new ResizeObserver(refit) : undefined
+    const watcher = typeof ResizeObserver === 'function' ? new ResizeObserver(refitNow) : undefined
     if (element) watcher?.observe(element)
     return () => {
+      refit.current = undefined
       unsubscribe()
       watcher?.disconnect()
     }
@@ -358,7 +404,7 @@ export function TerminalView({
     pasting.current = true
     handle.current?.paste(command.text)
     pasting.current = false
-    setModifiers(NO_MODIFIERS)
+    setModifiers(spend(modifiers.current))
     if (command.enter) sendInput('\r')
     if (hasTyped) conn.send({ t: 'term.typed', id: current, length: command.text.length })
     handle.current?.focus()
@@ -369,7 +415,8 @@ export function TerminalView({
     onLeave()
   }
 
-  const showRow = letters || (held.ctrl && !held.alt && !held.shift)
+  const showRow =
+    letters || (held.ctrl.hold !== 'off' && held.alt.hold === 'off' && held.shift.hold === 'off')
 
   return (
     <section className="terminal">
@@ -413,9 +460,33 @@ export function TerminalView({
           </button>
         )}
         {id && !ended && (
-          <button type="button" className="btn danger" onClick={() => setClosing(true)}>
-            Close this terminal
-          </button>
+          <div className="term-menu-box">
+            <button
+              type="button"
+              className="btn"
+              aria-label="More"
+              aria-haspopup="menu"
+              aria-expanded={menu}
+              onClick={() => setMenu(!menu)}
+            >
+              ⋯
+            </button>
+            {menu && (
+              <div role="menu" className="term-menu">
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="btn danger"
+                  onClick={() => {
+                    setMenu(false)
+                    setClosing(true)
+                  }}
+                >
+                  Close this terminal
+                </button>
+              </div>
+            )}
+          </div>
         )}
       </div>
       {problem && !reading && <p role="alert">{problem}</p>}
@@ -451,18 +522,27 @@ export function TerminalView({
             {key.label}
           </button>
         ))}
-        {MODIFIER_KEYS.map((key) => (
-          <button
-            key={key.name}
-            type="button"
-            className="btn key"
-            aria-label={key.name}
-            aria-pressed={held[key.field]}
-            onClick={() => toggle(key.field)}
-          >
-            {key.name}
-          </button>
-        ))}
+        {MODIFIER_KEYS.map((key) => {
+          const { hold } = held[key.mod]
+          return (
+            <button
+              key={key.name}
+              type="button"
+              className="btn key"
+              aria-label={hold === 'locked' ? `${key.name} locked` : key.name}
+              aria-pressed={hold !== 'off'}
+              data-hold={hold}
+              onClick={() => toggle(key.mod)}
+            >
+              {key.name}
+              {hold === 'locked' && (
+                <span className="key-lock" aria-hidden="true">
+                  🔒
+                </span>
+              )}
+            </button>
+          )
+        })}
         {KEY_ROW.slice(2, 3).map((key) => (
           <button
             key={key.name}

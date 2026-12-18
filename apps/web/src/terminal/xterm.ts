@@ -1,6 +1,17 @@
 import { FitAddon } from '@xterm/addon-fit'
 import { type ILinkHandler, Terminal } from '@xterm/xterm'
 import { type Composer, watchComposition } from './composition.ts'
+import {
+  clampFont,
+  DEFAULT_FONT,
+  type Direction,
+  flick,
+  mayScroll,
+  type Point,
+  pinchFont,
+  rowHeight,
+  spread,
+} from './gestures.ts'
 import { type Cell, cellAt, span } from './select.ts'
 
 export type TerminalHandle = {
@@ -22,16 +33,20 @@ export type TerminalHandle = {
   // A quick tap with no drag in select mode, with the row it landed on.
   onTap(listener: (row: number) => void): () => void
   clearSelection(): void
+  fontSize(): number
+  setFontSize(size: number): void
+  // Two fingers changed the font size; the listener gets the new size.
+  onPinch(listener: (size: number) => void): () => void
+  // A quick stroke of one finger, with the direction it went.
+  onFlick(listener: (direction: Direction) => void): () => void
   dispose(): void
 }
 
 export type CreateTerminal = (container: HTMLElement) => TerminalHandle
 
 const OSC_CLIPBOARD = 52
-// xterm.js does not scroll on touch, and a row is about this tall at the 14 px font.
-const ROW_PX = 17
 // tmux scrolls three rows for each wheel step, so a step per three rows of finger travel tracks the finger.
-const STEP_PX = ROW_PX * 3
+const ROWS_PER_STEP = 3
 
 export const linkHandler: ILinkHandler = {
   activate() {},
@@ -41,7 +56,7 @@ export const linkHandler: ILinkHandler = {
 export const createXterm: CreateTerminal = (container) => {
   const term = new Terminal({
     cursorBlink: true,
-    fontSize: 14,
+    fontSize: DEFAULT_FONT,
     scrollback: 2000,
     linkHandler,
   })
@@ -63,6 +78,19 @@ export const createXterm: CreateTerminal = (container) => {
   // A finger that stays in the cell it went down on is a tap, not a drag.
   let dragged = false
   const tapListeners = new Set<(row: number) => void>()
+  const pinchListeners = new Set<(size: number) => void>()
+  const flickListeners = new Set<(direction: Direction) => void>()
+  // xterm.js does not scroll on touch, so a finger's travel is turned into rows by hand.
+  let font = DEFAULT_FONT
+  const rowPx = () => rowHeight(font)
+  let track: { from: Point; last: Point } | undefined
+  // Two fingers came down: until every finger is up, nothing else is a drag or a flick.
+  let pinch: { size: number; apart: number } | undefined
+  const pointOf = (touch: { clientX: number; clientY: number }): Point => ({
+    x: touch.clientX,
+    y: touch.clientY,
+    t: Date.now(),
+  })
   const screenBox = () => {
     const screen = term.element?.querySelector('.xterm-screen')
     const box = screen?.getBoundingClientRect()
@@ -82,6 +110,13 @@ export const createXterm: CreateTerminal = (container) => {
     'touchstart',
     (event) => {
       const touch = event.touches[0]
+      const second = event.touches[1]
+      if (touch && second) {
+        track = undefined
+        fingerY = undefined
+        pinch = { size: font, apart: spread(touch, second) }
+        return
+      }
       if (selecting) {
         event.preventDefault()
         anchor = touch ? cellOf(touch) : undefined
@@ -90,6 +125,8 @@ export const createXterm: CreateTerminal = (container) => {
         return
       }
       fingerY = touch?.clientY
+      const from = touch ? pointOf(touch) : undefined
+      track = from && { from, last: from }
     },
     { passive: false },
   )
@@ -97,6 +134,19 @@ export const createXterm: CreateTerminal = (container) => {
     'touchmove',
     (event) => {
       const touch = event.touches[0]
+      const second = event.touches[1]
+      if (pinch) {
+        if (touch && second) {
+          event.preventDefault()
+          const size = pinchFont(pinch.size, pinch.apart, spread(touch, second))
+          if (size !== font) {
+            font = size
+            term.options.fontSize = size
+            for (const listener of [...pinchListeners]) listener(size)
+          }
+        }
+        return
+      }
       if (selecting) {
         event.preventDefault()
         const focus = touch ? cellOf(touch) : undefined
@@ -105,17 +155,20 @@ export const createXterm: CreateTerminal = (container) => {
         if (focus) selectTo(focus)
         return
       }
-      if (fingerY === undefined || !touch) return
+      if (fingerY === undefined || !touch || !track) return
+      track.last = pointOf(touch)
+      if (!mayScroll(track.from, track.last.t)) return
       if (term.modes.mouseTrackingMode === 'none') {
-        const rows = Math.trunc((fingerY - touch.clientY) / ROW_PX)
+        const rows = Math.trunc((fingerY - touch.clientY) / rowPx())
         if (rows === 0) return
-        fingerY -= rows * ROW_PX
+        fingerY -= rows * rowPx()
         term.scrollLines(rows)
         return
       }
-      const steps = Math.trunc((fingerY - touch.clientY) / STEP_PX)
+      const stepPx = rowPx() * ROWS_PER_STEP
+      const steps = Math.trunc((fingerY - touch.clientY) / stepPx)
       if (steps === 0) return
-      fingerY -= steps * STEP_PX
+      fingerY -= steps * stepPx
       scrolled = true
       for (let step = 0; step < Math.abs(steps); step += 1) {
         for (const screen of container.getElementsByClassName('xterm')) {
@@ -136,12 +189,17 @@ export const createXterm: CreateTerminal = (container) => {
     },
     { passive: false },
   )
-  container.addEventListener('touchend', () => {
+  container.addEventListener('touchend', (event) => {
+    if (event.touches.length > 0) return
     if (selecting && anchor && !dragged) {
       for (const listener of [...tapListeners]) listener(anchor.row)
     }
+    const direction = track ? flick(track.from, { ...track.last, t: Date.now() }) : undefined
+    if (direction) for (const listener of [...flickListeners]) listener(direction)
     anchor = undefined
     fingerY = undefined
+    track = undefined
+    pinch = undefined
   })
   return {
     write: (data) => new Promise((resolve) => term.write(data, resolve)),
@@ -200,6 +258,23 @@ export const createXterm: CreateTerminal = (container) => {
       }
     },
     clearSelection: () => term.clearSelection(),
+    fontSize: () => font,
+    setFontSize(size) {
+      font = clampFont(size)
+      term.options.fontSize = font
+    },
+    onPinch(listener) {
+      pinchListeners.add(listener)
+      return () => {
+        pinchListeners.delete(listener)
+      }
+    },
+    onFlick(listener) {
+      flickListeners.add(listener)
+      return () => {
+        flickListeners.delete(listener)
+      }
+    },
     dispose: () => term.dispose(),
   }
 }
