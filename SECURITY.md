@@ -91,7 +91,7 @@ Install it only if you accept the following.
 It exists to help the direct phone-to-laptop link, so installing it opens part of your home network to the Internet.
 Install it only if you accept the following.
 
-- What is exposed: 3478 UDP and TCP, 443 TCP (TURN over TLS) and the relay ports (UDP, 49160-49199 by default) on the laptop's Windows address, and the name that points at your home address.
+- What is exposed: 3478 UDP and TCP, 443 TCP (TURN over TLS) and the relay ports (UDP, 40000-40039 by default) on the laptop's Windows address, and the name that points at your home address.
   Anyone who finds them can send packets and open connections.
   A request without a valid login gets a refusal and no relay.
   The Windows firewall rules allow those ports to this one program, on Private and Public networks.
@@ -108,7 +108,12 @@ Install it only if you accept the following.
 - The laptop's own peer needs no exception.
   The laptop, in WSL behind Windows, is a TURN client: it logs in to the server and gets a relayed address, and clients are never filtered.
   The phone's packets go to that relayed address, which is the server's own public address on a relay port.
-  The one exception is therefore that address, and only on a port in the relay range, so that one relay can send to another; any other port of your public address, which the router may forward to some other service, is refused.
+  The one exception is therefore that address, and only on a port where a relay of this server is open at that moment (not merely a port in the relay range, because another program's port can land there), so that one relay can send to another; any other port of your public address, which the router may forward to some other service, is refused.
+  The same rule covers every address the server's name pointed to in the last 24 hours, not only the current one.
+  After your home address changes, the old one stays "own" for a day, so it is never a plain public peer that a relay could use to reach a service the router forwards.
+  The server does not ask a STUN service for the address its clients see; the name is the only source.
+  The permission check sees only an address, not a port, so it admits the own addresses and the packet check does the port test.
+  The default relay ports, 40000-40039, are below Windows' dynamic range (49152 and up), so another program's ephemeral port does not land among them.
   When both a phone and the laptop have a relay on the server, the packet between the two relays goes over loopback inside the laptop and is shown to the receiving relay under the public address; only a live relay port is treated this way, and every other loopback address stays refused.
   What still needs the router to send traffic from the laptop to its own public address back to the laptop ("hairpin" or "NAT loopback") is the laptop's own login through the public name.
   Without it the laptop cannot log in, the server helps nobody, and phones use the direct path or the relay; `copypasta turn test` shows it.

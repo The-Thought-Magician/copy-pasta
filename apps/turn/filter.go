@@ -52,12 +52,15 @@ func isBlocked(addr netip.Addr) bool {
 // Policy decides which peers a relay may talk to.
 //
 // A peer is allowed when it is a public IPv4 address. The one exception is this server's own public address,
-// and only on a relay port: a phone and the laptop may each relay through this server, and then the phone's relay
-// sends to the laptop's relay address, which is our own public address. Any other port of that address would be a
+// and only on a port where a relay of this server is open at that moment: a phone and the laptop may each relay through this server, and then the phone's relay
+// sends to the laptop's relay address, which is our own public address. Any other port of that address, even one in the relay range that no
+// relay holds (another program's ephemeral port can land there), would be a
 // service the router forwards to this machine, so it stays closed.
 type Policy struct {
 	// Own tells whether an address is this server's public address. Nil means no address is.
-	Own              func(netip.Addr) bool
+	Own func(netip.Addr) bool
+	// Live tells whether a port is a relay of this server that exists now. Nil means none is.
+	Live             func(port int) bool
 	MinPort, MaxPort uint16
 }
 
@@ -88,7 +91,7 @@ func (p *Policy) AllowPeer(addr net.Addr) bool {
 		return false
 	}
 	if p.own(ip) {
-		return udp.Port >= int(p.MinPort) && udp.Port <= int(p.MaxPort)
+		return udp.Port >= int(p.MinPort) && udp.Port <= int(p.MaxPort) && p.Live != nil && p.Live(udp.Port)
 	}
 	return !isBlocked(ip)
 }

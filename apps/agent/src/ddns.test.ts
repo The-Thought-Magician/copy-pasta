@@ -13,7 +13,7 @@ const settings = {
   name: 'turn.example.com',
   host: 'turn',
   domain: 'example.com',
-  relayPorts: '49160-49199',
+  relayPorts: '40000-40039',
 }
 
 type Reply = { status: number; text: string } | Error

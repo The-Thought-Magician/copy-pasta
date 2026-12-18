@@ -11,8 +11,8 @@ import (
 )
 
 func TestParseRange(t *testing.T) {
-	min, max, err := parseRange("49160-49199")
-	if err != nil || min != 49160 || max != 49199 {
+	min, max, err := parseRange("40000-40039")
+	if err != nil || min != 40000 || max != 40039 {
 		t.Errorf("%d %d %v", min, max, err)
 	}
 	for _, bad := range []string{"", "49160", "a-b", "49199-49160", "80-90", "1024-3000", "49160-70000", "49160-"} {

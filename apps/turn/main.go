@@ -57,7 +57,7 @@ func parseRange(text string) (uint16, uint16, error) {
 	min, err1 := strconv.ParseUint(low, 10, 16)
 	max, err2 := strconv.ParseUint(high, 10, 16)
 	if !found || err1 != nil || err2 != nil || min < 1024 || max < min || max-min > 999 {
-		return 0, 0, errors.New("--relay-ports must look like 49160-49199 (ports from 1024, at most 1000 of them)")
+		return 0, 0, errors.New("--relay-ports must look like 40000-40039 (ports from 1024, at most 1000 of them)")
 	}
 	return uint16(min), uint16(max), nil
 }
@@ -75,7 +75,7 @@ func runService(args []string, stderr io.Writer) int {
 	flags := flag.NewFlagSet("service", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	var o serviceOptions
-	ports := flags.String("relay-ports", "49160-49199", "UDP ports for relays")
+	ports := flags.String("relay-ports", "40000-40039", "UDP ports for relays")
 	flags.StringVar(&o.data, "data", "", "folder for the secret, certificate cache and log")
 	flags.StringVar(&o.name, "name", "", "public name of this server")
 	flags.BoolVar(&o.noTLS, "no-tls", false, "do not offer TURN over TLS")
@@ -151,6 +151,7 @@ func serve(ctx context.Context, o serviceOptions) error {
 			addr, ok := follower.Current()
 			return net.IP(addr.AsSlice()), ok
 		},
+		Owns:   follower.Owns,
 		Limits: &Limits{MaxAllocations: o.maxAllocations, UserBytesPerSecond: o.userKB * 1024, TotalBytesPerSecond: o.totalKB * 1024},
 		Log:    log,
 	}

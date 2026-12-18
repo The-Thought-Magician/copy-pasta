@@ -32,7 +32,7 @@ const settings = {
   name: 'turn.example.com',
   host: 'turn',
   domain: 'example.com',
-  relayPorts: '49160-49199',
+  relayPorts: '40000-40039',
 }
 const install: TurnRequest = { action: 'install', name: 'Turn.Example.com' }
 
@@ -262,7 +262,7 @@ describe('install', () => {
 
 describe('checkRelayPorts', () => {
   it('accepts a normal range and refuses odd ones', () => {
-    expect(checkRelayPorts('49160-49199')).toBe('49160-49199')
+    expect(checkRelayPorts('40000-40039')).toBe('40000-40039')
     for (const bad of [
       '',
       '49160',
@@ -324,7 +324,7 @@ describe('status', () => {
         'service: running',
         'firewall rules: 4 (4 expected)',
         'name: turn.example.com',
-        'relay ports: 49160-49199',
+        'relay ports: 40000-40039',
         'secret: stored here (copypasta turn secret)',
         'dynamic DNS password: stored',
       ].join('\n'),

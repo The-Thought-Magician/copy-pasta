@@ -58,7 +58,7 @@ describe('the TURN files', () => {
     name: 'turn.example.com',
     host: 'turn',
     domain: 'example.com',
-    relayPorts: '49160-49199',
+    relayPorts: '40000-40039',
   }
 
   it('saves and loads the settings, 0600, and says nothing is set up when missing', async () => {

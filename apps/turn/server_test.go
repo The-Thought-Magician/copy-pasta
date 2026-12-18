@@ -479,3 +479,29 @@ func TestRelayTranslatesOnlyLiveRelayPorts(t *testing.T) {
 		t.Error("a closed relay port was still translated")
 	}
 }
+
+func TestServerCountsAnOldAddressAsOwn(t *testing.T) {
+	old := netip.MustParseAddr("198.51.100.77")
+	server := startServer(t, func(cfg *Config) {
+		cfg.Public = func() (net.IP, bool) { return net.IPv4(203, 0, 113, 5), true }
+		cfg.Owns = func(addr netip.Addr) bool { return addr == old }
+	})
+	relayed, err := connect(t, server.UDP, login("a")).Allocate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer relayed.Close()
+	// The old address is a peer only on a live relay port, so a service on another port is not reachable through it.
+	service, _ := net.ListenPacket("udp4", "127.0.0.1:0")
+	defer service.Close()
+	before := server.Counters.PeersDenied.Load()
+	_, _ = relayed.WriteTo([]byte("probe"), &net.UDPAddr{IP: net.ParseIP("198.51.100.77"), Port: int(server.min) + 5})
+	_, _ = relayed.WriteTo([]byte("probe"), &net.UDPAddr{IP: net.ParseIP("198.51.100.77"), Port: service.LocalAddr().(*net.UDPAddr).Port})
+	deadline := time.Now().Add(2 * time.Second)
+	for server.Counters.PeersDenied.Load() < before+2 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if server.Counters.PeersDenied.Load() < before+2 {
+		t.Error("packets to the old address on ports that are not live relays were not refused")
+	}
+}
