@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { concat, fromBase64Url, fromUtf8, toBase64Url, utf8 } from './bytes.ts'
 import { isPath, KEY_NAMES, MODIFIERS, PLACES } from './desktop.ts'
 import { deviceAgentMessages, devicePhoneMessages } from './devices.ts'
+import { directAgentMessages, directEitherMessages, directPhoneMessages } from './direct.ts'
 import { ProtocolError } from './errors.ts'
 import {
   CHUNK_SIZE,
@@ -110,6 +111,7 @@ const phoneOnly = [
   z.strictObject({ t: z.literal('status.get'), re }),
   z.strictObject({ t: z.literal('link.open'), re, url: link }),
   ...devicePhoneMessages,
+  ...directPhoneMessages,
   z.strictObject({ t: z.literal('screen.get'), re }),
   z.strictObject({
     t: z.literal('input.mouse'),
@@ -186,6 +188,7 @@ const agentOnly = [
       .nullable(),
   }),
   ...deviceAgentMessages,
+  ...directAgentMessages,
   ...pushAgentMessages,
   // The picture comes first, in parts, then `screen.image` says it is complete. The parts carry no `re`,
   // so the request is answered only when every part has arrived. `shot` is the `re` of the request.
@@ -228,6 +231,7 @@ const eitherWay = [
   z.strictObject({ t: z.literal('file.ack'), id: idSchema, offset: fileSize }),
   z.strictObject({ t: z.literal('file.done'), id: idSchema }),
   z.strictObject({ t: z.literal('file.cancel'), id: idSchema, reason: z.string() }),
+  ...directEitherMessages,
 ] as const
 
 export const PhoneMessage = z.discriminatedUnion('t', [...phoneOnly, ...eitherWay])

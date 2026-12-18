@@ -5,12 +5,16 @@ import {
   type Assertion,
   answerHello,
   type Channel,
+  createPaths,
   decodeFrame,
   decodeMessage,
   encodeControlFrame,
   encodeMessage,
+  FEATURE_DIRECT,
   FEATURES_HINT,
+  type Fetch,
   type FileChunk,
+  fetchIceServers,
   fromBase64Url,
   type Identity,
   type PhoneMessage,
@@ -28,6 +32,7 @@ import type { Activity } from './activity.ts'
 import type { Clipboard, HistoryText } from './clipboard.ts'
 import { createDesktopControl } from './desktopctl.ts'
 import { createDeviceControl, deviceFeatures, type Roster } from './devicectl.ts'
+import { createDirectControl } from './direct.ts'
 import { fitsMessage } from './fits.ts'
 import type { Inbox } from './inbox.ts'
 import { errorCode, type Logger } from './log.ts'
@@ -35,6 +40,7 @@ import type { openSource } from './outbox.ts'
 import { type Pairing, TOKEN_TTL_MS } from './pairing.ts'
 import type { Power } from './power.ts'
 import { createPushControl, type PushHub, pushFeatures } from './pushctl.ts'
+import type { DirectHost } from './rtc.ts'
 import type { Device, DeviceStore } from './store.ts'
 import type { Laptop } from './system.ts'
 import { createTermControl } from './termctl.ts'
@@ -50,6 +56,7 @@ export const HANDSHAKE_MS = 15_000
 const MAX_QUEUED_FRAMES = 256
 const MAX_QUEUED_BYTES = 5 * 1024 * 1024
 const MAX_UNLOCK_FAILURES = 5
+const ICE_TOKEN_MS = 60_000
 
 const GUARDED = new Set([
   'term.output',
@@ -66,6 +73,8 @@ const GUARDED = new Set([
   'activity.list',
   'file.offer',
   'file.chunk',
+  'direct.answer',
+  'direct.ice',
   'ask.list',
   'ask.new',
 ])
@@ -81,6 +90,10 @@ const PASSIVE = new Set([
   'dev.get',
   'term.who',
   'activity.get',
+  'direct.offer',
+  'direct.ice',
+  'direct.ready',
+  'direct.back',
   'push.get',
   'ask.get',
 ])
@@ -113,6 +126,8 @@ export type SessionCtx = {
   // Absent when the laptop keeps no device list or log, so that the features are not listed.
   roster?: Roster | undefined
   activity?: Activity | undefined
+  // WebRTC for the direct path. Absent when the laptop cannot do it, so that the feature is not listed.
+  direct?: { host: DirectHost; fetch: Fetch } | undefined
   // Absent when the laptop has no push key, so that notifications and approvals are not listed.
   push?: PushHub | undefined
   // Whether this device may unlock the laptop from the Screen tab.
@@ -151,6 +166,13 @@ export function createSession(ctx: SessionCtx, conn: Uint8Array, target: Target)
   let audited: Device | undefined
   let cleanup: () => void = () => undefined
   const cancelTimer = timers.after(HANDSHAKE_MS, () => end('handshake timeout'))
+  // Frames come over the relay and, once the phone has set up a direct path, over that too.
+  const paths = createPaths({
+    relay: (data) => ctx.publish(conn, { event: 'data', data }),
+    deliver: (frame) => enqueue(frame),
+    schedule: (task, ms) => timers.after(ms, task),
+    failed: () => end('direct path failed'),
+  })
   let onFrame: (frame: Uint8Array) => Promise<void> =
     target.kind === 'device'
       ? (frame) => onHello(target.device, frame)
@@ -233,10 +255,7 @@ export function createSession(ctx: SessionCtx, conn: Uint8Array, target: Target)
       if (closed) return Promise.resolve()
       if (GUARDED.has(message.t) && !ctx.windows.isOpen(current.id)) return Promise.resolve()
       const sealed = tail.then(async () => ({
-        published: ctx.publish(conn, {
-          event: 'data',
-          data: await channel.seal(encodeMessage(message)),
-        }),
+        published: Promise.resolve(paths.send(await channel.seal(encodeMessage(message)))),
       }))
       tail = sealed.then(
         () => undefined,
@@ -311,12 +330,33 @@ export function createSession(ctx: SessionCtx, conn: Uint8Array, target: Target)
       audit: (action, detail) => void audit(action, detail),
     })
 
+    const { direct } = ctx
+    const directControl = createDirectControl({
+      direct: direct && {
+        host: direct.host,
+        servers: async () =>
+          fetchIceServers(
+            direct.fetch,
+            ctx.config.origin,
+            await signToken(ctx.config.relaySecret, {
+              sub: `device:${current.id}`,
+              exp: timers.now() + ICE_TOKEN_MS,
+            }),
+          ),
+      },
+      paths,
+      post,
+      log,
+    })
+    paths.onStall(() => directControl.stalled())
+
     // Reading terminal text needs only tmux, so every agent has it.
     const features = (): readonly string[] => [
       ...(ctx.laptop?.features ?? []),
       TERM_TEXT_FEATURE,
       TERM_TYPED_FEATURE,
       ...deviceFeatures(ctx),
+      ...(ctx.direct ? [FEATURE_DIRECT] : []),
       ...pushFeatures(ctx),
     ]
     const desktopControl = createDesktopControl({
@@ -530,6 +570,11 @@ export function createSession(ctx: SessionCtx, conn: Uint8Array, target: Target)
           })
           return
         }
+        case 'direct.offer':
+        case 'direct.ice':
+        case 'direct.ready':
+        case 'direct.back':
+          return directControl.handle(message)
         case 'dev.get':
         case 'dev.disconnect':
         case 'dev.remove':
@@ -567,7 +612,10 @@ export function createSession(ctx: SessionCtx, conn: Uint8Array, target: Target)
     async function dispatch(message: PhoneMessage | FileChunk): Promise<void> {
       if (message.t === 'unlock') return unlock(message)
       const re = 're' in message ? { re: message.re } : {}
+      // The direct path may have to be given up after a lock, and a frame it lost sent again.
+      if (message.t === 'direct.back') return directControl.handle(message)
       if (!ctx.windows.isOpen(current.id)) {
+        if (message.t === 'direct.ice' || message.t === 'direct.ready') return
         return post({ t: 'error', code: 'locked', message: 'unlock first', ...re })
       }
       if (!PASSIVE.has(message.t)) ctx.windows.touch(current.id)
@@ -595,6 +643,7 @@ export function createSession(ctx: SessionCtx, conn: Uint8Array, target: Target)
         desktopControl.forget()
         pushControl.forget()
         void audit(ACTIONS.locked)
+        directControl.lock()
         control.detachAll()
         holdTransfers()
         announce()
@@ -617,12 +666,23 @@ export function createSession(ctx: SessionCtx, conn: Uint8Array, target: Target)
         await dispatch(decodeMessage(plain, 'phone'))
       },
       cleanup() {
+        directControl.dispose()
         desktopControl.forget()
         pushControl.forget()
         control.detachAll()
         holdTransfers()
       },
     }
+  }
+
+  function enqueue(frame: Uint8Array): void {
+    if (queue.length >= MAX_QUEUED_FRAMES || queuedBytes + frame.length > MAX_QUEUED_BYTES) {
+      end('flood')
+      return
+    }
+    queue.push(frame)
+    queuedBytes += frame.length
+    if (!draining) drain()
   }
 
   async function drain(): Promise<void> {
@@ -641,15 +701,7 @@ export function createSession(ctx: SessionCtx, conn: Uint8Array, target: Target)
 
   return {
     finished: () => finished,
-    push(frame) {
-      if (queue.length >= MAX_QUEUED_FRAMES || queuedBytes + frame.length > MAX_QUEUED_BYTES) {
-        end('flood')
-        return
-      }
-      queue.push(frame)
-      queuedBytes += frame.length
-      if (!draining) drain()
-    },
+    push: (frame) => paths.receive(frame),
     end,
   }
 }

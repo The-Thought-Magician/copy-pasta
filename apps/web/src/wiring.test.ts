@@ -5,7 +5,14 @@ import { FakeConnection } from '../test/fake-connection.ts'
 import { makeToken } from '../test/tokens.ts'
 import { openShareStore } from './share.ts'
 import { type Laptop, openStore } from './storage.ts'
-import { buildAppProps, deviceName, rememberHost, schedule, tokenSaver } from './wiring.ts'
+import {
+  buildAppProps,
+  deviceName,
+  laptopCredentials,
+  rememberHost,
+  schedule,
+  tokenSaver,
+} from './wiring.ts'
 
 const TOKEN = makeToken(Date.now() + 3_600_000)
 
@@ -284,6 +291,18 @@ describe('several laptops, saved commands and shares', () => {
     const props = await buildAppProps(e.env)
     const result = await props.pair('https://other.example.org/#pair=abc', () => {}).done
     expect(result).toEqual({ ok: false, reason: 'elsewhere' })
+  })
+})
+
+describe('laptopCredentials', () => {
+  it('reads the credentials of the one laptop asked for, and nothing for one that is gone', async () => {
+    const laptops = [
+      { id: 'a', credentials: { token: 'ta' } },
+      { id: 'b', credentials: { token: 'tb' } },
+    ] as unknown as Laptop[]
+    const store = { list: async () => ({ laptops, selected: 'a' }) }
+    expect((await laptopCredentials(store, 'b').load())?.token).toBe('tb')
+    expect(await laptopCredentials(store, 'c').load()).toBeUndefined()
   })
 })
 

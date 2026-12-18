@@ -367,6 +367,77 @@ copypasta helper uninstall  # remove everything and restore the power settings
 
 The agent needs no restart: it looks again each time a phone connects.
 
+## Optional: faster screen with the direct path
+
+After unlock the phone tries to connect straight to the laptop with WebRTC, then through your own TURN server if you have one, and falls back to the relay when neither works.
+Nothing has to be set up for the direct try: the laptop program installs `node-datachannel` with `pnpm install`, and the phone asks the relay for a public STUN server (`stun:stun.l.google.com:19302`).
+To use a different STUN server, set `ICE_STUN` on Vercel to a comma separated list such as `stun:stun.example.com:3478`, or to `none`.
+The badge in the top bar shows `Direct`, `TURN` or `Relay`.
+
+### WSL2 and the direct path
+
+WSL2 in its default NAT mode sits behind a NAT that Windows runs, so the phone cannot reach the address that the laptop program sees, and a direct link on the same network will usually fail.
+Windows 11 22H2 and later can use mirrored networking: add this to `%UserProfile%\.wslconfig`, then run `wsl --shutdown` and start WSL again.
+
+```ini
+[wsl2]
+networkingMode=mirrored
+```
+
+Mirrored mode changes how WSL shares the network with Windows, so read Microsoft's page on it first.
+Without it, the TURN server (below) or the relay carries the session, and nothing breaks.
+
+## Optional: your own TURN server
+
+A TURN server relays the encrypted bytes when a direct link is not possible, for example when the phone is on mobile data.
+It is faster than the relay because it is not a Vercel function plus Redis, but it sees both IP addresses and the timing (see `SECURITY.md`).
+You run it yourself, on any machine with a public address, with `coturn`.
+This section is generic; replace `turn.example.com` with your host.
+
+1. Install coturn (`sudo apt install coturn`) and choose a long random secret, for example `openssl rand -base64 32`.
+2. In `/etc/turnserver.conf`:
+
+   ```ini
+   listening-port=3478
+   tls-listening-port=5349
+   realm=turn.example.com
+   server-name=turn.example.com
+   fingerprint
+   use-auth-secret
+   static-auth-secret=<the secret>
+   cert=/etc/letsencrypt/live/turn.example.com/fullchain.pem
+   pkey=/etc/letsencrypt/live/turn.example.com/privkey.pem
+   min-port=49152
+   max-port=49999
+   no-multicast-peers
+   denied-peer-ip=10.0.0.0-10.255.255.255
+   denied-peer-ip=172.16.0.0-172.31.255.255
+   denied-peer-ip=192.168.0.0-192.168.255.255
+   denied-peer-ip=127.0.0.0-127.255.255.255
+   no-cli
+   ```
+
+   `use-auth-secret` turns on coturn's time limited logins (the "TURN REST API").
+   The `denied-peer-ip` lines stop the server from being used to reach machines on its own network.
+3. Open the firewall: 3478 UDP and TCP, 5349 TCP (TLS), and the relay range 49152 to 49999 UDP.
+4. Give Vercel the address and the secret, then deploy again:
+
+   ```sh
+   vercel env add TURN_URLS production
+   vercel env add TURN_SECRET production --sensitive
+   ```
+
+   `TURN_URLS` is a comma separated list, for example `turn:turn.example.com:3478?transport=udp,turns:turn.example.com:5349?transport=tcp`.
+   `TURN_SECRET` is the same value as `static-auth-secret`, at least 16 characters.
+5. If either variable is missing, the relay hands out no TURN server and everything works as before.
+
+The relay makes a login of the form `<expiry>:<device id>` with the password `base64(HMAC-SHA1(secret, login))`, valid for about 10 minutes, for each new connection.
+It stores nothing.
+The login goes only to a paired device that holds a valid relay token.
+
+Cost is whatever your host charges for the machine and for the bytes that pass through it.
+Only the phone and laptop traffic of the sessions that cannot connect directly goes through it.
+
 ## Optional: your own TURN server at home
 
 The direct link between a phone and the laptop needs a TURN server when the two cannot reach each other straight away.
@@ -527,6 +598,7 @@ Skip the first command if you used the free address.
 | Certificate error on a custom domain           | Wait a few minutes after the DNS record, then run `vercel certs issue <domain>`.                                          |
 | `copypasta pair` says the agent is not running | `systemctl --user status copypasta` and `journalctl --user -u copypasta`.                                                 |
 | The agent stops with "readable by group"       | `chmod 700 ~/.config/copy-pasta && chmod 600 ~/.config/copy-pasta/*`.                                                     |
+| The badge says Relay on the same Wi-Fi         | WSL2 in NAT mode hides the laptop. See "WSL2 and the direct path" above.                                                  |
 | The phone cannot reach the laptop              | `REDIS_URL`, `RELAY_SECRET` and `APP_ORIGIN` on Vercel must match the laptop config, then deploy again.                   |
 | The phone says the pairing code is not valid   | The code lasts 5 minutes and works once: run `copypasta pair` again.                                                      |
 | It worked, then stopped after you signed out   | Check step 9 and that linger is on: `loginctl show-user "$USER" -p Linger`.                                               |

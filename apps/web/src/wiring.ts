@@ -8,6 +8,7 @@ import { detectPlatform, isStandalone, type Platform, takePairingCode } from './
 import { createCamera, decodeQr } from './camera.ts'
 import { createIntentStore, intentFromMessage, takeIntent } from './intent.ts'
 import { type Connection, createConnection } from './net/connection.ts'
+import { browserDirectDeps, pathsHolder, startDirect } from './net/direct.ts'
 import { startPairing } from './net/pairing.ts'
 import { createPasskeys } from './net/passkey.ts'
 import { browserPush } from './net/push.ts'
@@ -38,6 +39,11 @@ export function deviceName(platform: Platform): string {
 }
 
 // A token the laptop hands out is kept for that laptop only.
+// The stored credentials of one laptop, read fresh so a refreshed token is used.
+export const laptopCredentials = (store: Pick<Store, 'list'>, id: string) => ({
+  load: async () => (await store.list()).laptops.find((entry) => entry.id === id)?.credentials,
+})
+
 export const tokenSaver = (store: Pick<Store, 'saveToken'>, id: string) => (token: string) =>
   store.saveToken(id, token)
 
@@ -116,6 +122,7 @@ export async function buildAppProps(env: Env): Promise<Parameters<typeof App>[0]
     select: (id) => store.select(id),
     clearShare: () => shares.clear().catch(() => {}),
     startSession(laptop: Laptop) {
+      const framePaths = pathsHolder()
       const conn = createConnection({
         credentials: laptop.credentials,
         open,
@@ -125,6 +132,13 @@ export async function buildAppProps(env: Env): Promise<Parameters<typeof App>[0]
         random: Math.random,
         now: Date.now,
         wake: browserWake(win, win.document, Date.now),
+        onPaths: framePaths.set,
+      })
+      startDirect({
+        conn,
+        paths: framePaths.get,
+        schedule,
+        ...browserDirectDeps(win, laptopCredentials(store, laptop.id), laptop.credentials.token),
       })
       rememberHost(conn, laptop, store)
       const saveDeps = browserSaveDeps(

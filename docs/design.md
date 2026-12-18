@@ -177,6 +177,16 @@ The message formats are in [protocol.md](protocol.md).
   `copypasta helper set-pin` opens an administrator window that asks for the PIN hidden and encrypts it with DPAPI in the machine scope, with a random extra secret from the same window, into `pin.dat` and `pin.ent` in `C:\ProgramData\copy-pasta`. Both are new files, with their SYSTEM-only ACL set at creation. The folder allows only SYSTEM and administrators, is refused if anyone else owns it, and no code reads or writes it through a link. The PIN never passes through WSL, the agent, the phone or a command line. `clear-pin` deletes the file.
   Who may unlock: the agent allows `desk.unlock` only for the owner device (see "Owner device"), and the activity log records `laptop.unlocked` with the device that asked and nothing about the PIN. The app refuses others with `forbidden`. This is a guard in the app, not a boundary against a device that has a terminal, because a terminal can run the helper's client itself.
   An elevated "Admin PowerShell" terminal was not built: the shell names are fixed in `sys.info`, `state` and `term.open`, which are strict, so a third shell would end the session of every phone already installed, and an interactive elevated console started by a service in the user's session needs a pseudo-console that tmux on WSL cannot attach to. It is left for a later change with its own compatibility plan.
+- Direct path: after unlock the phone offers a WebRTC data channel to the laptop. It carries the same sealed frames as the relay, so the session keys and counters are the same and DTLS is only an extra layer.
+  The laptop uses `node-datachannel` (libdatachannel with prebuilt binaries), which installed and ran on WSL2 here, so the pure TypeScript `werift` was not needed.
+  If it cannot be loaded the laptop does not list the feature and works over the relay as before.
+  The offer, the answer and the ICE candidates travel as encrypted messages over the relay session, only after unlock, and only when the laptop lists `direct`. The laptop never starts it.
+  Each end also sends the fingerprint of its DTLS certificate inside the session, and the other end refuses a channel whose certificate does not match.
+  ICE tries a direct pair, then your own TURN server (coturn with time limited logins that the relay mints from `TURN_URLS` and `TURN_SECRET`), and the relay session stays up and takes over when the channel ends.
+  The two paths are merged by counter on the receiving side, and what went over the data channel is kept for a while so that it can be sent again over the relay, so a switch in either direction loses and reorders nothing.
+  The phone starts it after unlock and shows `Direct`, `TURN` or `Relay`; `isFastPath()` tells the rest of the app.
+  The code is in `packages/protocol/src/paths.ts` and `direct-link.ts` (shared by both ends), `apps/agent/src/direct.ts` and `rtc.ts`, `apps/web/src/net/direct.ts` and `rtc.ts`, and `apps/web/src/relay/ice.ts`.
+  Details are in `docs/protocol.md`, "Direct path".
 - Notifications (feature `notify`): the laptop sends Web Push messages itself, straight to the push service of each phone (Google, Mozilla or Apple), so the relay and Redis are not involved and Vercel never holds a push key.
   The laptop makes one VAPID key pair (P-256) on first start and keeps it in `~/.config/copy-pasta/vapid.json` (mode 0600).
   The phone asks for the public key with `push.get` after unlock, subscribes in its browser with it, and sends the subscription over the encrypted session; the laptop keeps it per device in `push.json` (mode 0600), with the choice for each kind: sound, quiet or off.
@@ -235,6 +245,6 @@ Tests are written first.
 Vitest fails the build below 100% lines, branches, functions and statements of our own code.
 Tests use fake power commands, and fake programs in a temporary folder where real process behaviour matters, such as the clipboard holder.
 `pnpm test:e2e` runs the real app, relay, Redis and agent together in headless Chrome, with a virtual passkey.
-Its first run uses real WSL and PowerShell terminals; its second uses a fake Windows for the clipboard, files, power, the screen, input and opening paths. The fake screen is a drawn picture, and no input is ever sent to a real desktop.
+Its first run uses real WSL and PowerShell terminals; its second uses a fake Windows for the clipboard, files, power, the screen, input and opening paths, and moves the phone to a direct data channel to the agent on localhost, then closes the channel and checks that the session carries on over the relay. The fake screen is a drawn picture, and no input is ever sent to a real desktop.
 The Linux and macOS screen, input and open-path code has unit tests with a fake `run` only: they check the exact argument lists, the scaling and size steps, and the paths for a missing tool.
 It needs Chrome, `redis-server`, tmux and 3 GB of free memory, and is not part of `pnpm test`.

@@ -61,6 +61,11 @@ Everything between them is encrypted end to end, so the server in the middle can
 - **Your own TURN server at home (optional, Windows only):** a small program on the laptop, `copypasta turn install`, that helps the direct link between phone and laptop get through strict networks while the laptop is at home.
   It needs router ports forwarded by hand and a Namecheap dynamic DNS name, and it fails quietly when it cannot be reached. See `SECURITY.md` and `docs/setup.md`.
 - **Open a folder or file (Windows):** type a path, or tap Documents, Downloads, Desktop or the WSL home folder, and the laptop opens it in File Explorer or its default app.
+- **Direct path:** after unlock the phone tries to open a direct WebRTC data channel to the laptop, for speed.
+  It tries a direct link first, then your own TURN server if you set one up, and the relay always stays as the fallback.
+  A small badge in the top bar says `Direct`, `TURN` or `Relay`.
+  Everything on it is still encrypted end to end with the same session keys.
+  On WSL2 it may need mirrored networking, see `docs/setup.md`.
 - **Power:** shut down, restart, sleep, hibernate and lock, each confirmed first. It cannot turn the laptop on.
   The phone shows only what the laptop can do: macOS has no hibernate.
   Only lock has been tried on a real laptop so far.

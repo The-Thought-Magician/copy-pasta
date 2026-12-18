@@ -2,6 +2,7 @@ import { hostname } from 'node:os'
 import { dirname, join } from 'node:path'
 import { randomBytes, toBase64Url } from '@copy-pasta/protocol'
 import { Redis } from 'ioredis'
+import * as datachannel from 'node-datachannel'
 import { openActivity } from '../apps/agent/src/activity.ts'
 import { createAgent } from '../apps/agent/src/agent.ts'
 import { createBus, retryDelay } from '../apps/agent/src/bus.ts'
@@ -21,6 +22,7 @@ import { openSource } from '../apps/agent/src/outbox.ts'
 import { openOwner } from '../apps/agent/src/owner.ts'
 import { createWindowsPaths } from '../apps/agent/src/paths.ts'
 import { createPower } from '../apps/agent/src/power.ts'
+import { createRtcHost, type DirectHost } from '../apps/agent/src/rtc.ts'
 import type { Run } from '../apps/agent/src/run.ts'
 import { createWindowsStatus } from '../apps/agent/src/status.ts'
 import { loadConfig, loadIdentity, openDevices, rpIdOf } from '../apps/agent/src/store.ts'
@@ -213,6 +215,15 @@ const bus = createBus({
   onMessage: (message) => agent?.onBus(message),
   onDrop: () => agent?.onDrop(),
 })
+// The data channel can be switched off, so that a test of the relay (it dies in the middle of a transfer) uses the relay.
+let directOn = true
+const realHost = createRtcHost(datachannel)
+const directHost: DirectHost = {
+  accept(offer, servers, events) {
+    if (!directOn) throw new Error('the direct path is switched off for this test')
+    return realHost.accept(offer, servers, events)
+  },
+}
 const downloads = createDownloadsFinder(run, [downloadsDir])
 const inbox = createInbox({ downloads, timers: realTimers, log })
 const helper = createHelper(run)
@@ -240,6 +251,7 @@ agent = createAgent({
     paths: createWindowsPaths({ run, home: join(root, 'home'), prefixes: [root] }),
   },
   inbox,
+  direct: { host: directHost, fetch },
   openSource,
   verifier: webauthn,
   timers: realTimers,
@@ -303,6 +315,9 @@ async function handle(request: Request): Promise<unknown> {
       return null
     case 'power':
       return power
+    case 'direct':
+      directOn = request.enabled ?? true
+      return null
     case 'send-file': {
       const job = await agent?.sendFile(request.path ?? '')
       void job?.done.then((result) => send({ event: 'file', name: job.name, result }))
@@ -321,6 +336,7 @@ process.on('message', (request: Request) => {
 })
 const stop = () => {
   agent?.stop()
+  datachannel.cleanup()
   void bus.stop().finally(() => process.exit(0))
 }
 process.once('SIGTERM', stop)

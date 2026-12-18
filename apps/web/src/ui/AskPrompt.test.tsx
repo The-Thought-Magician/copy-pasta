@@ -1,5 +1,5 @@
 import { type Ask, approveChallenge } from '@copy-pasta/protocol'
-import { act, render, screen } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { FakeConnection } from '../../test/fake-connection.ts'
@@ -204,11 +204,13 @@ describe('AskPrompt', () => {
       conn.assertFailure = new PasskeyError('cancelled')
       await user.click(screen.getByRole('button', { name: 'Approve' }))
       await begin(conn, 'r2')
-      expect(await screen.findByRole('status')).toHaveTextContent('cancelled. Nothing was approved')
+      await waitFor(() =>
+        expect(screen.getByRole('status')).toHaveTextContent('cancelled. Nothing was approved'),
+      )
       conn.assertFailure = new PasskeyError('failed')
       await user.click(screen.getByRole('button', { name: 'Approve' }))
       await begin(conn, 'r3')
-      expect(await screen.findByRole('status')).toHaveTextContent('did not work')
+      await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('did not work'))
       expect(conn.waiting.some((entry) => entry.message.t === 'ask.approve')).toBe(false)
     })
 

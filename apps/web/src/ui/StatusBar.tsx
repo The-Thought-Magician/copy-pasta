@@ -1,5 +1,6 @@
 import type { Snapshot } from '../net/connection.ts'
 import { describeStatus, type LaptopInfo } from './laptopStatus.ts'
+import { PathBadge } from './PathBadge.tsx'
 
 const LABELS = {
   connecting: 'Connecting',
@@ -22,6 +23,7 @@ export function StatusBar({ snapshot, laptop, onLock }: Props) {
       <p role="status" className={`status ${snapshot.status}`}>
         {text}
       </p>
+      {connected && <PathBadge />}
       {connected && (
         <button type="button" className="btn" onClick={onLock}>
           Lock

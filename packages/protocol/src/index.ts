@@ -31,6 +31,17 @@ export {
   MAX_DETAIL,
   MAX_DEVICES,
 } from './devices.ts'
+export type { DirectSignal, Fetch, IceServer } from './direct.ts'
+export {
+  createReassembler,
+  FEATURE_DIRECT,
+  fetchIceServers,
+  STUN_DEFAULT,
+  sdpFingerprint,
+  splitFrame,
+} from './direct.ts'
+export type { DirectLink, DirectLinkDeps, PathName, Peer } from './direct-link.ts'
+export { createDirectLink } from './direct-link.ts'
 export { ProtocolError } from './errors.ts'
 export type {
   FileAck,
@@ -101,6 +112,8 @@ export {
   parseOffer,
   phonePairing,
 } from './pairing.ts'
+export type { Paths, PathsDeps } from './paths.ts'
+export { createPaths } from './paths.ts'
 export type { Ask, PushKind, PushModes, PushSubscription } from './push.ts'
 export {
   approveChallenge,

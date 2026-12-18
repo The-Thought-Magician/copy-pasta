@@ -172,9 +172,24 @@ select {
 
 .statusbar {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto auto;
   align-items: center;
   gap: 8px;
+}
+
+.path-badge {
+  padding: 2px 8px;
+  border: 1px solid var(--muted);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 0.8rem;
+  white-space: nowrap;
+}
+
+.path-badge.path-direct,
+.path-badge.path-turn {
+  border-color: var(--accent);
+  color: var(--accent);
 }
 
 .laptop-line {
