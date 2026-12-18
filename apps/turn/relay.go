@@ -4,6 +4,7 @@ import (
 	"errors"
 	"math/rand/v2"
 	"net"
+	"net/netip"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -86,6 +87,42 @@ func (r *Relay) Attach(port int, bucket *Bucket) {
 	}
 }
 
+func (r *Relay) live(port int) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.conns[port] != nil
+}
+
+var loopback4 = net.IPv4(127, 0, 0, 1)
+
+// A phone and the laptop may each have a relay on this server, and then one relay sends to the other's public
+// address. Sent to the router and back that depends on the router's "NAT loopback", and a router that rewrites the
+// source on the way back makes the packet look like a stranger's. Between two relays of this server the packet
+// never needs to leave the machine: it goes over loopback, and is shown to the receiving relay with the public
+// address it would have had. Only a live relay port is treated this way; every other loopback address stays refused.
+func (r *Relay) toLocal(addr net.Addr) net.Addr {
+	udp, ok := addr.(*net.UDPAddr)
+	if !ok {
+		return addr
+	}
+	ip, valid := netip.AddrFromSlice(udp.IP)
+	if _, known := r.Public(); known && valid && r.Policy.own(ip.Unmap()) && r.live(udp.Port) {
+		return &net.UDPAddr{IP: loopback4, Port: udp.Port}
+	}
+	return addr
+}
+
+func (r *Relay) fromLocal(addr net.Addr) net.Addr {
+	udp, ok := addr.(*net.UDPAddr)
+	if !ok || !udp.IP.Equal(loopback4) || !r.live(udp.Port) {
+		return addr
+	}
+	if public, known := r.Public(); known {
+		return &net.UDPAddr{IP: public, Port: udp.Port}
+	}
+	return addr
+}
+
 type relayConn struct {
 	net.PacketConn
 	relay  *Relay
@@ -103,7 +140,7 @@ func (c *relayConn) WriteTo(packet []byte, addr net.Addr) (int, error) {
 		return len(packet), nil
 	}
 	c.relay.Counters.Bytes.Add(uint64(len(packet)))
-	return c.PacketConn.WriteTo(packet, addr)
+	return c.PacketConn.WriteTo(packet, c.relay.toLocal(addr))
 }
 
 func (c *relayConn) ReadFrom(packet []byte) (int, net.Addr, error) {
@@ -112,6 +149,7 @@ func (c *relayConn) ReadFrom(packet []byte) (int, net.Addr, error) {
 		if err != nil {
 			return size, addr, err
 		}
+		addr = c.relay.fromLocal(addr)
 		if !c.relay.Policy.AllowPeer(addr) {
 			c.relay.Counters.PeersDenied.Add(1)
 			continue

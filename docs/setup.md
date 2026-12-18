@@ -293,13 +293,15 @@ You also need a domain at Namecheap, and a router that can forward ports.
 4. Let the agent keep the name current.
 
    ```sh
-   copypasta turn ddns set      # asks for the Namecheap Dynamic DNS password, hidden
+   copypasta turn ddns set      # run this at home: asks for the Namecheap Dynamic DNS password, hidden
    systemctl --user restart copypasta
    ```
 
    The agent then asks a public address service (`https://api.ipify.org`; `--ip-service <https url>` chooses another) every 5 minutes and calls Namecheap only when the address changed.
    The password is kept in `~/.config/copy-pasta/ddns-password`, readable only by you.
-   While the laptop is on another network, the agent points the name at that network; it moves back when you are home.
+   `ddns set` also records which router you are connected to (its hardware address) as your home network.
+   The agent moves the name only while the laptop is on that router, so a café's address never replaces your home one; away from home it leaves the name alone and logs one line.
+   Run `ddns set` again at home if you replace the router.
 5. Give the laptop a fixed address on your network, so that the forwards keep working.
    Run `ipconfig` in Windows and note the IPv4 address of the Wi-Fi or Ethernet adapter (not the WSL one).
    In the router, make a DHCP reservation for that adapter's MAC address, and in Windows turn off "Random hardware addresses" for this network.
@@ -338,7 +340,7 @@ You also need a domain at Namecheap, and a router that can forward ports.
    For `tls`, the first certificate comes from Let's Encrypt a minute or so after port 443 is reachable.
    `login` means the secret differs from the one the server holds, and `allocate` means the server hands out an address other than the name's.
    `relay` and `filter` check that a public peer is accepted and a private one refused.
-   A step can also fail only because your router does not send traffic that comes from inside, to its own public address, back inside.
+   A step can also fail only because your router does not send traffic that comes from the laptop, to its own public address, back to the laptop ("NAT loopback").
    In that case `test` fails here while phones outside still work; check from outside with a port checker site for TCP 3478 and TCP 443.
 
 The certificate for the name comes from Let's Encrypt through the TLS-ALPN-01 challenge on port 443, inside the same program, and is renewed on its own.

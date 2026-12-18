@@ -15,6 +15,7 @@ import { createBus, retryDelay } from './bus.ts'
 import { askYesNo, runCli } from './cli.ts'
 import { callControl, listenControl } from './control.ts'
 import { createDdns, type FetchText } from './ddns.ts'
+import { createGatewayReader } from './gateway.ts'
 import { createHelperCtl } from './helperctl.ts'
 import { createInbox } from './inbox.ts'
 import { readRelaySecret, runInit } from './init.ts'
@@ -131,7 +132,13 @@ async function serve(): Promise<void> {
   const control = await listenControl(socketPath, { agent, qr, log })
   await terminals.load()
   const stopSweeping = inbox.start()
-  const stopDdns = createDdns({ dir, fetchText, timers: realTimers, log }).start()
+  const stopDdns = createDdns({
+    dir,
+    fetchText,
+    timers: realTimers,
+    log,
+    gateway: createGatewayReader(run),
+  }).start()
   bus.start()
   log('agent.started', { os, devices: devices.list().length })
 
@@ -205,6 +212,7 @@ const code = await runCli(process.argv.slice(2), {
       readHidden: () =>
         readHidden(process.stdin as ReadStream, (text) => process.stderr.write(text)),
       readStdin,
+      readGateway: createGatewayReader(run),
     }).perform(request)
   },
   write: (text) => process.stdout.write(text),

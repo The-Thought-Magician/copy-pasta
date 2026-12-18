@@ -18,11 +18,17 @@ const settings = {
 
 type Reply = { status: number; text: string } | Error
 
-async function setup(options: { configured?: boolean; ipService?: string } = {}) {
+const HOME = 'AA-BB-CC-00-11-22'
+
+async function setup(
+  options: { configured?: boolean; ipService?: string; recorded?: boolean } = {},
+) {
   const dir = await scratchDir()
+  const network = { gateway: HOME as string | undefined, asked: 0 }
   if (options.configured !== false) {
     await saveTurn(dir, {
       ...settings,
+      ...(options.recorded === false ? {} : { homeGateway: HOME }),
       ...(options.ipService ? { ipService: options.ipService } : {}),
     })
     await storeDdnsPassword(dir, PASSWORD)
@@ -41,8 +47,12 @@ async function setup(options: { configured?: boolean; ipService?: string } = {})
       return next
     },
     log: (event, fields) => logs.push(`${event} ${JSON.stringify(fields ?? {})}`),
+    gateway: async () => {
+      network.asked++
+      return network.gateway
+    },
   })
-  return { dir, urls, logs, replies, timers, ddns }
+  return { dir, urls, logs, replies, timers, ddns, network }
 }
 
 describe('parseIPv4', () => {
@@ -158,7 +168,7 @@ describe('checkOnce', () => {
   })
 
   it('asks the address service, then updates Namecheap, then remembers the address', async () => {
-    const { ddns, urls, replies, dir, logs } = await setup()
+    const { ddns, urls, replies, dir, logs, network } = await setup()
     replies.push({ status: 200, text: '203.0.113.7\n' }, { status: 200, text: OK_XML })
     expect(await ddns.checkOnce()).toBe('updated')
     expect(urls[0]).toBe(DEFAULT_IP_SERVICE)
@@ -174,6 +184,67 @@ describe('checkOnce', () => {
       ip: '203.0.113.7',
     })
     expect(logs).toEqual(['ddns.updated {}'])
+    expect(network.asked).toBe(1)
+  })
+
+  it('does not ask which network this is while the address has not changed', async () => {
+    const { ddns, replies, network } = await setup()
+    replies.push({ status: 200, text: '203.0.113.7' }, { status: 200, text: OK_XML })
+    await ddns.checkOnce()
+    replies.push({ status: 200, text: '203.0.113.7' })
+    await ddns.checkOnce()
+    expect(network.asked).toBe(1)
+  })
+
+  it('leaves the name alone away from home, says so once, and does not ask again for the same address', async () => {
+    const { ddns, urls, replies, logs, network } = await setup()
+    network.gateway = 'DE-AD-BE-EF-00-01'
+    replies.push(
+      { status: 200, text: '198.51.100.20' },
+      { status: 200, text: '198.51.100.20' },
+      { status: 200, text: '198.51.100.21' },
+    )
+    expect(await ddns.checkOnce()).toBe('away')
+    expect(await ddns.checkOnce()).toBe('away')
+    expect(await ddns.checkOnce()).toBe('away')
+    expect(urls.filter((url) => url.includes('park-your-domain'))).toEqual([])
+    expect(network.asked).toBe(2)
+    expect(logs).toEqual(['ddns.skipped {"reason":"away from the home network"}'])
+  })
+
+  it('moves the name again once the laptop is back at home', async () => {
+    const { ddns, urls, replies, logs, network } = await setup()
+    network.gateway = 'DE-AD-BE-EF-00-01'
+    replies.push({ status: 200, text: '198.51.100.20' })
+    expect(await ddns.checkOnce()).toBe('away')
+    network.gateway = HOME
+    replies.push({ status: 200, text: '203.0.113.7' }, { status: 200, text: OK_XML })
+    expect(await ddns.checkOnce()).toBe('updated')
+    expect(new URL(urls.at(-1) ?? '').searchParams.get('ip')).toBe('203.0.113.7')
+    expect(logs).toEqual([
+      'ddns.skipped {"reason":"away from the home network"}',
+      'ddns.updated {}',
+    ])
+  })
+
+  it('does not move the name when it cannot tell which network this is', async () => {
+    const { ddns, urls, replies, logs, network } = await setup()
+    network.gateway = undefined
+    replies.push({ status: 200, text: '203.0.113.7' })
+    expect(await ddns.checkOnce()).toBe('failed')
+    expect(urls).toHaveLength(1)
+    expect(logs).toEqual([
+      'ddns.failed {"step":"network","reason":"could not tell which network this is"}',
+    ])
+  })
+
+  it('does not move the name when no home network was recorded', async () => {
+    const { ddns, urls, replies, logs, network } = await setup({ recorded: false })
+    replies.push({ status: 200, text: '203.0.113.7' })
+    expect(await ddns.checkOnce()).toBe('failed')
+    expect(urls).toHaveLength(1)
+    expect(network.asked).toBe(0)
+    expect(logs[0]).toContain('run copypasta turn ddns set at home')
   })
 
   it('does not call Namecheap again while the address is the same, even after a restart', async () => {
@@ -311,6 +382,7 @@ describe('start', () => {
       dir,
       timers,
       log: () => undefined,
+      gateway: async () => HOME,
       fetchText: () => {
         calls++
         return new Promise((resolve) => release.push(() => resolve({ status: 500, text: '' })))

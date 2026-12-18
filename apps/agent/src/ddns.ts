@@ -15,8 +15,15 @@ const UPDATE_URL = 'https://dynamicdns.park-your-domain.com/update'
 const MAX_REASON = 80
 
 export type FetchText = (url: string) => Promise<{ status: number; text: string }>
-export type DdnsDeps = { dir: string; fetchText: FetchText; timers: Timers; log: Logger }
-export type DdnsResult = 'skipped' | 'unchanged' | 'updated' | 'failed'
+export type DdnsDeps = {
+  dir: string
+  fetchText: FetchText
+  timers: Timers
+  log: Logger
+  /** The hardware address of the default gateway, or undefined when it cannot be read; see gateway.ts. */
+  gateway(): Promise<string | undefined>
+}
+export type DdnsResult = 'skipped' | 'away' | 'unchanged' | 'updated' | 'failed'
 
 const OCTET = /^(?:0|[1-9]\d{0,2})$/
 
@@ -62,7 +69,7 @@ async function lastAddress(dir: string): Promise<string | undefined> {
   }
 }
 
-export function createDdns({ dir, fetchText, timers, log }: DdnsDeps) {
+export function createDdns({ dir, fetchText, timers, log, gateway }: DdnsDeps) {
   // A laptop that is offline would repeat the same failure all day; one line per change of reason is enough.
   let lastFailure: string | undefined
   const fail = (step: string, reason: string): DdnsResult => {
@@ -70,6 +77,8 @@ export function createDdns({ dir, fetchText, timers, log }: DdnsDeps) {
     lastFailure = `${step}:${reason}`
     return 'failed'
   }
+  // The address of a network that was found not to be home, so that it is not asked about again every 5 minutes.
+  let awayAddress: string | undefined
 
   async function check(): Promise<DdnsResult> {
     const settings = await loadTurn(dir).catch(() => 'broken' as const)
@@ -90,6 +99,25 @@ export function createDdns({ dir, fetchText, timers, log }: DdnsDeps) {
       lastFailure = undefined
       return 'unchanged'
     }
+
+    // The name follows the home address only. Away from home the address is someone else's, and moving the name
+    // there would send the TURN logins of every phone to a stranger's router.
+    if (settings.homeGateway === undefined) {
+      return fail(
+        'settings',
+        'the home network is not recorded; run copypasta turn ddns set at home',
+      )
+    }
+    if (ip === awayAddress) return 'away'
+    const here = await gateway()
+    if (here === undefined) return fail('network', 'could not tell which network this is')
+    if (here !== settings.homeGateway) {
+      awayAddress = ip
+      if (lastFailure !== 'away') log('ddns.skipped', { reason: 'away from the home network' })
+      lastFailure = 'away'
+      return 'away'
+    }
+    awayAddress = undefined
 
     const url = new URL(UPDATE_URL)
     url.searchParams.set('host', settings.host)

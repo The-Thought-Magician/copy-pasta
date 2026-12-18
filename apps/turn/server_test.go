@@ -375,3 +375,107 @@ func TestRelayRefusesWhatItDoesNotOffer(t *testing.T) {
 	}
 	relay.Attach(1, nil)
 }
+
+// With a real home address the relays' packets would go out to the router and back. They must arrive without the
+// router: over loopback, shown to the receiver with the public address, and only between live relay ports.
+func TestRelaysReachEachOtherWithoutTheRouter(t *testing.T) {
+	server := startServer(t, func(cfg *Config) {
+		cfg.Public = func() (net.IP, bool) { return net.IPv4(203, 0, 113, 5), true }
+	})
+	phone, laptop := connect(t, server.UDP, login("phone")), connect(t, server.UDP, login("laptop"))
+	phoneRelay, err := phone.Allocate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	laptopRelay, err := laptop.Allocate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := laptopRelay.LocalAddr().(*net.UDPAddr).IP.String(); got != "203.0.113.5" {
+		t.Fatalf("the relayed address is %s, want the public one", got)
+	}
+	_, _ = laptopRelay.WriteTo([]byte("hello"), phoneRelay.LocalAddr())
+	if _, err := phoneRelay.WriteTo([]byte("ping"), laptopRelay.LocalAddr()); err != nil {
+		t.Fatal(err)
+	}
+	_ = laptopRelay.SetReadDeadline(time.Now().Add(3 * time.Second))
+	buffer := make([]byte, 100)
+	size, from, err := laptopRelay.ReadFrom(buffer)
+	if err != nil || string(buffer[:size]) != "ping" || from.String() != phoneRelay.LocalAddr().String() {
+		t.Fatalf("read %q from %v: %v", buffer[:size], from, err)
+	}
+
+	// A service on the machine, outside the relay range, still hears nothing, by either address.
+	service, _ := net.ListenPacket("udp4", "127.0.0.1:0")
+	defer service.Close()
+	port := service.LocalAddr().(*net.UDPAddr).Port
+	for _, target := range []net.Addr{&net.UDPAddr{IP: net.IPv4(203, 0, 113, 5), Port: port}, service.LocalAddr()} {
+		_, _ = phoneRelay.WriteTo([]byte("probe"), target)
+	}
+	_ = service.SetReadDeadline(time.Now().Add(400 * time.Millisecond))
+	if _, _, err := service.ReadFrom(buffer); err == nil {
+		t.Error("a service outside the relay range heard a relay")
+	}
+	// And nothing on loopback can pose as a relay: a packet from a port that is not a live relay is dropped.
+	outsider, _ := net.ListenPacket("udp4", "127.0.0.1:0")
+	defer outsider.Close()
+	_, _ = outsider.WriteTo([]byte("spoof"), mustUDP("127.0.0.1:"+strconv.Itoa(laptopRelay.LocalAddr().(*net.UDPAddr).Port)))
+	_ = laptopRelay.SetReadDeadline(time.Now().Add(400 * time.Millisecond))
+	if size, _, err := laptopRelay.ReadFrom(buffer); err == nil {
+		t.Errorf("a loopback packet from outside the relays was delivered: %q", buffer[:size])
+	}
+}
+
+func TestRelayTranslatesOnlyLiveRelayPorts(t *testing.T) {
+	min, max := freeRange(t, 2)
+	own := net.IPv4(203, 0, 113, 5)
+	known := true
+	relay := &Relay{
+		Policy:   &Policy{Own: func(a netip.Addr) bool { return a == netip.MustParseAddr("203.0.113.5") }, MinPort: min, MaxPort: max},
+		Counters: &Counters{},
+		Public:   func() (net.IP, bool) { return own, known },
+	}
+	conn, addr, err := relay.AllocatePacketConn("udp4", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := addr.(*net.UDPAddr).Port
+	live := &net.UDPAddr{IP: own, Port: port}
+	if got := relay.toLocal(live).(*net.UDPAddr); !got.IP.Equal(loopback4) || got.Port != port {
+		t.Errorf("toLocal = %v", got)
+	}
+	if got := relay.fromLocal(&net.UDPAddr{IP: loopback4, Port: port}).(*net.UDPAddr); !got.IP.Equal(own) {
+		t.Errorf("fromLocal = %v", got)
+	}
+	for _, addr := range []net.Addr{
+		&net.UDPAddr{IP: own, Port: int(max) + 100},
+		&net.UDPAddr{IP: net.IPv4(8, 8, 8, 8), Port: port},
+		&net.TCPAddr{IP: own, Port: port},
+	} {
+		if relay.toLocal(addr) != addr {
+			t.Errorf("toLocal changed %v", addr)
+		}
+	}
+	for _, addr := range []net.Addr{
+		&net.UDPAddr{IP: loopback4, Port: int(max) + 100},
+		&net.UDPAddr{IP: net.IPv4(8, 8, 8, 8), Port: port},
+		&net.TCPAddr{IP: loopback4, Port: port},
+	} {
+		if relay.fromLocal(addr) != addr {
+			t.Errorf("fromLocal changed %v", addr)
+		}
+	}
+	known = false
+	if relay.toLocal(live) != net.Addr(live) {
+		t.Error("toLocal changed an address with no public address known")
+	}
+	local := &net.UDPAddr{IP: loopback4, Port: port}
+	if relay.fromLocal(local) != net.Addr(local) {
+		t.Error("fromLocal changed an address with no public address known")
+	}
+	_ = conn.Close()
+	known = true
+	if relay.toLocal(live) != net.Addr(live) {
+		t.Error("a closed relay port was still translated")
+	}
+}

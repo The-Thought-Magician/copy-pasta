@@ -69,7 +69,8 @@ Install it only if you accept the following.
   The laptop, in WSL behind Windows, is a TURN client: it logs in to the server and gets a relayed address, and clients are never filtered.
   The phone's packets go to that relayed address, which is the server's own public address on a relay port.
   The one exception is therefore that address, and only on a port in the relay range, so that one relay can send to another; any other port of your public address, which the router may forward to some other service, is refused.
-  Both the laptop's login through the public name and a relay sending to another relay need the router to send traffic from inside to its own public address back inside ("hairpin" or "NAT loopback").
+  When both a phone and the laptop have a relay on the server, the packet between the two relays goes over loopback inside the laptop and is shown to the receiving relay under the public address; only a live relay port is treated this way, and every other loopback address stays refused.
+  What still needs the router to send traffic from the laptop to its own public address back to the laptop ("hairpin" or "NAT loopback") is the laptop's own login through the public name.
   Without it the laptop cannot log in, the server helps nobody, and phones use the direct path or the relay; `copypasta turn test` shows it.
 - Quotas: a login may hold 8 allocations, and relay at most 2 MiB a second; the whole server relays at most 6 MiB a second.
   A packet over the limit is dropped, as on any full link.
@@ -85,6 +86,8 @@ Install it only if you accept the following.
 - The server forwards UDP payloads and does not read them.
 - The certificate name is public in certificate transparency logs, and Let's Encrypt connects to port 443 of your home address to check it.
 - Dynamic DNS: `ddns-password` is a 0600 file.
+  The agent moves the name only while the laptop's default gateway has the hardware address that `ddns set` recorded at home; elsewhere it leaves the name alone, so the name never points at a network that is not yours.
+  A hardware address is not a secret, and someone who copies it could make the laptop believe it is home; the cost is that the name then points at their network, and phones fall back to the direct path or the relay.
   Namecheap's update address carries the password in the query string, over HTTPS, as Namecheap requires; the agent never logs the password or the address.
   The address service you use (`api.ipify.org` by default) sees your home address, as any web site does.
 - It fails quietly: when it cannot start a port or a certificate, it logs that and carries on with the rest, and when the laptop is away or off, nothing answers and phones use the direct path or the relay.

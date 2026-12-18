@@ -36,8 +36,16 @@ const settings = {
 }
 const install: TurnRequest = { action: 'install', name: 'Turn.Example.com' }
 
+const HOME = 'AA-BB-CC-00-11-22'
+
 async function setup(
-  options: { exists?: boolean; tty?: boolean; stdin?: string; hidden?: string } = {},
+  options: {
+    exists?: boolean
+    tty?: boolean
+    stdin?: string
+    hidden?: string
+    gateway?: string | undefined | null
+  } = {},
 ) {
   const fake = new FakeRun()
   const dir = await scratchDir()
@@ -56,6 +64,7 @@ async function setup(
     write: (text) => typed.push(text),
     readHidden: async () => options.hidden,
     readStdin: async () => options.stdin ?? '',
+    readGateway: async () => (options.gateway === null ? undefined : (options.gateway ?? HOME)),
   })
   return { fake, ctl, dir, written, typed }
 }
@@ -201,6 +210,7 @@ describe('install', () => {
       write: () => undefined,
       readHidden: async () => undefined,
       readStdin: async () => '',
+      readGateway: async () => HOME,
     })
     await expect(ctl.perform(install)).rejects.toThrow('pnpm turn:build')
     expect(fake.calls).toHaveLength(0)
@@ -455,6 +465,25 @@ describe('ddns set', () => {
     expect((await stat(join(dir, 'ddns-password'))).mode & 0o777).toBe(0o600)
   })
 
+  it('records the router as the home network, and keeps that when the server is installed again', async () => {
+    const { ctl, dir, fake } = await setup({ hidden: 'abcdef0123456789' })
+    await saveTurn(dir, settings)
+    await ctl.perform({ action: 'ddns-set' })
+    expect((await loadTurn(dir))?.homeGateway).toBe(HOME)
+    fake.results.push(staged, converted, ok, ok)
+    await ctl.perform(install)
+    expect((await loadTurn(dir))?.homeGateway).toBe(HOME)
+  })
+
+  it('refuses when it cannot tell which network this is, before it asks for the password', async () => {
+    const { ctl, dir, typed } = await setup({ hidden: 'abcdef0123456789', gateway: null })
+    await saveTurn(dir, settings)
+    await expect(ctl.perform({ action: 'ddns-set' })).rejects.toThrow('run this at home')
+    expect(typed).toEqual([])
+    expect(await readDdnsPassword(dir)).toBeUndefined()
+    expect((await loadTurn(dir))?.homeGateway).toBeUndefined()
+  })
+
   it('reads the password from standard input when it is piped, and can set the address service', async () => {
     const { ctl, dir } = await setup({ stdin: 'abcdef0123456789\nextra\n' })
     await saveTurn(dir, settings)
@@ -504,6 +533,7 @@ describe('ddns set', () => {
       write: () => undefined,
       readHidden: async () => undefined,
       readStdin: async () => '',
+      readGateway: async () => HOME,
     })
     await expect(ctl.perform({ action: 'ddns-set' })).rejects.toThrow('cancelled')
   })

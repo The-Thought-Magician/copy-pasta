@@ -192,6 +192,8 @@ type CtlDeps = {
   write(text: string): void
   readHidden(): Promise<string | undefined>
   readStdin(): Promise<string>
+  /** The hardware address of the default gateway; see gateway.ts. */
+  readGateway(): Promise<string | undefined>
 }
 
 export function createTurnCtl(deps: CtlDeps) {
@@ -236,7 +238,7 @@ export function createTurnCtl(deps: CtlDeps) {
         `$stage = '${stage}'; $exeHash = '${sha256(exe)}'; $secretHash = '${sha256(secretBytes)}'; ` +
         `$name = '${name}'; $ports = '${relayPorts}'\n`
       if (!(await elevate(installScript(), header))) return problem()
-      await saveTurn(dir, { name, host, domain, relayPorts })
+      await saveTurn(dir, { ...(await loadTurn(dir)), name, host, domain, relayPorts })
       return {
         ok: true,
         text: [
@@ -354,6 +356,13 @@ export function createTurnCtl(deps: CtlDeps) {
       } catch {}
       if (!secure) throw new Error('--ip-service must be an https address')
     }
+    // The name will follow this network only: the router found now is the home one.
+    const homeGateway = await deps.readGateway()
+    if (homeGateway === undefined) {
+      throw new Error(
+        'could not tell which network this is; run this at home, connected to your router',
+      )
+    }
     let password: string | undefined
     if (deps.stdinIsTty) {
       deps.write('Namecheap Dynamic DNS password (not shown as you type): ')
@@ -368,11 +377,14 @@ export function createTurnCtl(deps: CtlDeps) {
       )
     }
     await storeDdnsPassword(dir, password)
-    if (request.ipService !== undefined)
-      await saveTurn(dir, { ...settings, ipService: request.ipService })
+    await saveTurn(dir, {
+      ...settings,
+      homeGateway,
+      ...(request.ipService === undefined ? {} : { ipService: request.ipService }),
+    })
     return {
       ok: true,
-      text: `Stored. The agent now checks your public address every 5 minutes and updates ${settings.host}.${settings.domain} when it changes. Restart the agent for this to start.`,
+      text: `Stored. The agent now checks your public address every 5 minutes and updates ${settings.host}.${settings.domain} when it changes, but only while this laptop is on this network (your router is recorded as home; run this again at home if you replace it). Restart the agent for this to start.`,
     }
   }
 

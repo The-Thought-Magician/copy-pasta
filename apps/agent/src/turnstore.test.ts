@@ -67,8 +67,13 @@ describe('the TURN files', () => {
     await saveTurn(dir, config)
     expect(await loadTurn(dir)).toEqual(config)
     expect((await stat(join(dir, 'turn.json'))).mode & 0o777).toBe(0o600)
-    await saveTurn(dir, { ...config, ipService: 'https://ip.example.com/' })
+    await saveTurn(dir, {
+      ...config,
+      ipService: 'https://ip.example.com/',
+      homeGateway: 'AA-BB-CC-00-11-22',
+    })
     expect((await loadTurn(dir))?.ipService).toBe('https://ip.example.com/')
+    expect((await loadTurn(dir))?.homeGateway).toBe('AA-BB-CC-00-11-22')
   })
 
   it('refuses settings that were edited into something odd', async () => {
@@ -77,6 +82,8 @@ describe('the TURN files', () => {
       { ...config, relayPorts: 'x' },
       { ...config, ipService: 'http://ip.example.com/' },
       { ...config, ipService: 'not a url' },
+      { ...config, homeGateway: 'aa-bb-cc-00-11-22' },
+      { ...config, homeGateway: 'AA-BB-CC-00-11' },
       { ...config, extra: 1 },
       { ...config, name: 'bad name' },
     ]) {

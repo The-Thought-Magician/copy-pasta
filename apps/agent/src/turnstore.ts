@@ -26,6 +26,11 @@ const settingsSchema = z.strictObject({
   host: z.string().regex(new RegExp(`^${LABEL}(?:\\.${LABEL})*$`)),
   domain: z.string().regex(DOMAIN),
   relayPorts: z.string().regex(PORT_RANGE),
+  // The hardware address of the home router, recorded by `ddns set`; see gateway.ts.
+  homeGateway: z
+    .string()
+    .regex(/^[0-9A-F]{2}(?:-[0-9A-F]{2}){5}$/)
+    .optional(),
   ipService: z
     .string()
     .refine((text) => {
