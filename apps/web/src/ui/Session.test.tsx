@@ -51,6 +51,40 @@ function setup(share?: SessionServices['share'], selectedId = 'a') {
   }
 }
 
+describe('waiting questions', () => {
+  const waiting = (id: string) => ({
+    id,
+    tool: 'Bash',
+    term: null,
+    label: 'zsh 1',
+    at: 1,
+    detail: 'ls',
+  })
+
+  it('shows the waiting bar and a count on More while questions wait, and Review opens the sheet', async () => {
+    const { conn, user } = setup()
+    act(() => conn.set({ features: ['approve'] }))
+    await act(async () =>
+      conn.last.resolve({ t: 'ask.list', re: 'r1', asks: [waiting('A'), waiting('B')] }),
+    )
+    expect(screen.getByText('2 requests waiting')).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'More, 2 requests waiting' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Later' }))
+    await user.click(screen.getByRole('button', { name: 'Later' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Review' }))
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+  })
+
+  it('shows no bar or count when nothing waits', async () => {
+    const { conn } = setup()
+    act(() => conn.set({ features: ['approve'] }))
+    await act(async () => conn.last.resolve({ t: 'ask.list', re: 'r1', asks: [] }))
+    expect(screen.queryByRole('button', { name: 'Review' })).toBeNull()
+    expect(screen.getByRole('tab', { name: 'More' })).toBeInTheDocument()
+  })
+})
+
 describe('laptop features', () => {
   it('asks nothing and shows no status or link field from a laptop that lists no features', () => {
     const { conn } = setup()

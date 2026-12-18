@@ -1,11 +1,14 @@
-import { type Ask, approveChallenge } from '@copy-pasta/protocol'
+import { type Ask, approveChallenge, approveSessionChallenge } from '@copy-pasta/protocol'
 import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { useSyncExternalStore } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 import { FakeConnection } from '../../test/fake-connection.ts'
-import { createIntentStore, type Intent } from '../intent.ts'
+import { createIntentStore, type Intent, type IntentStore } from '../intent.ts'
 import { PasskeyError } from '../net/passkey.ts'
-import { AskPrompt } from './AskPrompt.tsx'
+import { AskPrompt, ago } from './AskPrompt.tsx'
+import { useAsks } from './useAsks.ts'
+import { WaitingBanner } from './WaitingBanner.tsx'
 
 const A = 'AAAAAAAAAAAAAAAAAAAAAA'
 const B = 'BBBBBBBBBBBBBBBBBBBBBB'
@@ -19,14 +22,42 @@ const ask = (id: string, over: Partial<Ask> = {}): Ask => ({
   ...over,
 })
 
+function Harness({
+  conn,
+  intent,
+  now,
+}: {
+  conn: FakeConnection
+  intent: IntentStore
+  now?: (() => number) | undefined
+}) {
+  const status = useSyncExternalStore(conn.subscribe, conn.getSnapshot).status
+  const asks = useAsks(conn, intent, status === 'connected')
+  return (
+    <>
+      <WaitingBanner asks={asks.all} onReview={asks.review} />
+      <AskPrompt conn={conn} asks={asks} now={now} />
+    </>
+  )
+}
+
 async function setup(
-  options: { asks?: Ask[]; intent?: Intent; connected?: boolean; verify?: boolean } = {},
+  options: {
+    asks?: Ask[]
+    intent?: Intent
+    connected?: boolean
+    verify?: boolean
+    session?: boolean
+    now?: (() => number) | undefined
+  } = {},
 ) {
   const conn = new FakeConnection()
   if (options.verify) conn.snapshot = { ...conn.snapshot, features: ['approve', 'approve.verify'] }
+  if (options.session)
+    conn.snapshot = { ...conn.snapshot, features: ['approve', 'approve.verify', 'approve.session'] }
   if (options.connected === false) conn.snapshot = { ...conn.snapshot, status: 'locked' }
   const intent = createIntentStore(options.intent)
-  const view = render(<AskPrompt conn={conn} intent={intent} />)
+  const view = render(<Harness conn={conn} intent={intent} now={options.now} />)
   if (options.connected !== false) {
     await act(async () => conn.last.resolve({ t: 'ask.list', re: 'r1', asks: options.asks ?? [] }))
   }
@@ -48,9 +79,62 @@ describe('AskPrompt', () => {
   })
 
   it('shows a question without a terminal or a detail', async () => {
-    await setup({ asks: [ask(A, { label: null, term: null, detail: '' })] })
+    await setup({ asks: [ask(A, { label: null, term: null, detail: '' })], session: true })
     expect(screen.getByRole('heading')).toHaveTextContent(/^Claude Code wants to use Bash$/)
-    expect(document.querySelector('.ask-detail')).toBeNull()
+    expect(document.querySelector('.approve-first')).toBeNull()
+    expect(screen.queryByRole('button', { name: /until it ends/ })).toBeNull()
+  })
+
+  it('shows the laptop, the terminal and how long ago, and folds the rest of a long request', async () => {
+    const now = vi.fn(() => 1 + 2 * 60_000)
+    await setup({ asks: [ask(A, { detail: 'npm test\nline two\nline three' })], now })
+    expect(document.querySelector('.approve-meta')).toHaveTextContent('LAPTOP · zsh 2 · 2 min ago')
+    expect(document.querySelector('.approve-first')).toHaveTextContent(/^npm test$/)
+    expect(document.querySelector('.approve-more')).toBeNull()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Show all' }))
+    expect(document.querySelector('.approve-more')?.textContent).toBe('line two\nline three')
+    await user.click(screen.getByRole('button', { name: 'Hide' }))
+    expect(document.querySelector('.approve-more')).toBeNull()
+  })
+
+  it('updates how long ago while the sheet is open', async () => {
+    vi.useFakeTimers()
+    try {
+      let clock = 1
+      const conn = new FakeConnection()
+      render(<Harness conn={conn} intent={createIntentStore()} now={() => clock} />)
+      await act(async () => conn.last.resolve({ t: 'ask.list', re: 'r1', asks: [ask(A)] }))
+      expect(document.querySelector('.approve-meta')).toHaveTextContent('just now')
+      clock = 1 + 3 * 60_000
+      act(() => vi.advanceTimersByTime(30_000))
+      expect(document.querySelector('.approve-meta')).toHaveTextContent('3 min ago')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('says minutes and hours, never a negative time', () => {
+    expect(ago(-5)).toBe('just now')
+    expect(ago(59_000)).toBe('just now')
+    expect(ago(60_000)).toBe('1 min ago')
+    expect(ago(59 * 60_000)).toBe('59 min ago')
+    expect(ago(150 * 60_000)).toBe('2 h ago')
+  })
+
+  it('shows the waiting bar for put-off questions, and Review brings them back', async () => {
+    const { user } = await setup({ asks: [ask(A)] })
+    expect(screen.getByText('Claude needs you in zsh 2')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Later' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Review' }))
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+  })
+
+  it('closes the sheet like Later when the owner taps outside it', async () => {
+    const { user } = await setup({ asks: [ask(A)] })
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('dialog')).toBeNull()
   })
 
   it('adds a new question and drops one that is gone', async () => {
@@ -58,11 +142,11 @@ describe('AskPrompt', () => {
     act(() => conn.emit({ t: 'ask.new', ask: ask(A) }))
     act(() => conn.emit({ t: 'ask.new', ask: ask(A) }))
     act(() => conn.emit({ t: 'ask.new', ask: ask(B, { tool: 'Edit' }) }))
-    expect(screen.getByText('1 of 2')).toBeInTheDocument()
+    expect(document.querySelector('.approve-meta')).toHaveTextContent('1 of 2')
     expect(screen.getByRole('heading')).toHaveTextContent('Bash')
     act(() => conn.emit({ t: 'ask.gone', id: A }))
     expect(screen.getByRole('heading')).toHaveTextContent('Edit')
-    expect(screen.queryByText(/ of /)).toBeNull()
+    expect(document.querySelector('.approve-meta')).not.toHaveTextContent(' of ')
     act(() => conn.emit({ t: 'ok', re: 'x' }))
     expect(screen.getAllByRole('heading')).toHaveLength(1)
   })
@@ -71,7 +155,7 @@ describe('AskPrompt', () => {
     const { user } = await setup({ asks: [ask(A), ask(B, { tool: 'Edit' })] })
     const dialog = screen.getByRole('dialog')
     expect(dialog).toHaveAttribute('aria-modal', 'true')
-    expect(dialog).toHaveFocus()
+    expect(dialog).toContainElement(document.activeElement as HTMLElement)
     expect(dialog).toHaveAccessibleName(/Bash/)
     await user.click(screen.getByRole('button', { name: 'Later' }))
     expect(screen.getByRole('dialog')).toHaveAccessibleName(/Edit/)
@@ -81,10 +165,10 @@ describe('AskPrompt', () => {
 
   it('keeps a question that arrived before the list', async () => {
     const conn = new FakeConnection()
-    render(<AskPrompt conn={conn} intent={createIntentStore()} />)
+    render(<Harness conn={conn} intent={createIntentStore()} />)
     act(() => conn.emit({ t: 'ask.new', ask: ask(B) }))
     await act(async () => conn.last.resolve({ t: 'ask.list', re: 'r1', asks: [ask(A), ask(B)] }))
-    expect(screen.getByText('1 of 2')).toBeInTheDocument()
+    expect(document.querySelector('.approve-meta')).toHaveTextContent('1 of 2')
   })
 
   it('sends Approve or Deny over the session and says what happened', async () => {
@@ -138,7 +222,7 @@ describe('AskPrompt', () => {
     await user.click(screen.getByRole('button', { name: 'Later' }))
     expect(screen.queryByRole('dialog')).toBeNull()
     act(() => intent.set({ ask: A }))
-    expect(screen.getByRole('dialog')).toHaveFocus()
+    expect(screen.getByRole('dialog')).toContainElement(document.activeElement as HTMLElement)
   })
 
   it('only shows the question when the tap was on the notification itself', async () => {
@@ -157,7 +241,7 @@ describe('AskPrompt', () => {
   it('does not answer before the list has come', async () => {
     const conn = new FakeConnection()
     const intent = createIntentStore({ ask: A, answer: 'allow' })
-    render(<AskPrompt conn={conn} intent={intent} />)
+    render(<Harness conn={conn} intent={intent} />)
     expect(conn.waiting).toHaveLength(1)
     expect(intent.get()).toEqual({ ask: A, answer: 'allow' })
   })
@@ -167,7 +251,7 @@ describe('AskPrompt', () => {
     act(() => conn.set({ status: 'locked' }))
     expect(screen.queryByRole('heading')).toBeNull()
     const late = new FakeConnection()
-    const view = render(<AskPrompt conn={late} intent={createIntentStore()} />)
+    const view = render(<Harness conn={late} intent={createIntentStore()} />)
     view.unmount()
     await act(async () => late.last.resolve({ t: 'ask.list', re: 'r1', asks: [ask(A)] }))
     await act(async () => late.last.resolve({ t: 'ok', re: 'r1' }))
@@ -175,11 +259,11 @@ describe('AskPrompt', () => {
 
   it('stays empty when the laptop does not answer or answers with something else', async () => {
     const conn = new FakeConnection()
-    const view = render(<AskPrompt conn={conn} intent={createIntentStore()} />)
+    const view = render(<Harness conn={conn} intent={createIntentStore()} />)
     await act(async () => conn.last.reject(new Error('timeout')))
     expect(view.container).toBeEmptyDOMElement()
     const other = new FakeConnection()
-    const second = render(<AskPrompt conn={other} intent={createIntentStore()} />)
+    const second = render(<Harness conn={other} intent={createIntentStore()} />)
     await act(async () => other.last.resolve({ t: 'ok', re: 'r1' }))
     expect(second.container).toBeEmptyDOMElement()
   })
@@ -218,6 +302,32 @@ describe('AskPrompt', () => {
       act(() => conn.emit({ t: 'ask.gone', id: A }))
       await user.click(screen.getByRole('button', { name: 'Approve' }))
       await vi.waitFor(() => expect(conn.last.message).toMatchObject({ t: 'ask.begin', id: B }))
+    })
+
+    it('allows the tool in the terminal until it ends, with its own passkey challenge', async () => {
+      const { conn, user } = await setup({ asks: [ask(A)], session: true })
+      await user.click(screen.getByRole('button', { name: 'Allow Bash in zsh 2 until it ends' }))
+      await begin(conn, 'r2')
+      expect(conn.asserted).toEqual([await approveSessionChallenge(A, NONCE)])
+      await vi.waitFor(() => expect(conn.last.message.t).toBe('ask.session'))
+      expect(conn.last.message).toMatchObject({ t: 'ask.session', re: 'r3', id: A })
+      await act(async () => conn.last.resolve({ t: 'ok', re: 'r3' }))
+      expect(await screen.findByRole('status')).toHaveTextContent(
+        'Allowed Bash in zsh 2 until it ends.',
+      )
+    })
+
+    it('names the terminal as this terminal when it has no label', async () => {
+      await setup({ asks: [ask(A, { label: null })], session: true })
+      expect(
+        screen.getByRole('button', { name: 'Allow Bash in this terminal until it ends' }),
+      ).toBeInTheDocument()
+      expect(screen.getByRole('heading')).toHaveTextContent(/^Claude Code wants to use Bash$/)
+    })
+
+    it('hides the session button when the laptop does not list approve.session', async () => {
+      await setup({ asks: [ask(A)], verify: true })
+      expect(screen.queryByRole('button', { name: /until it ends/ })).toBeNull()
     })
 
     it('denies with no passkey', async () => {
