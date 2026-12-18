@@ -69,6 +69,7 @@ function rig(
     relaySecret: async () => '',
     helper: async () => ({ ok: true, text: '' }),
     write: () => undefined,
+    turn: async () => ({ ok: true, text: '' }),
   }
   return { env, out, err, requests, reads: () => reads }
 }

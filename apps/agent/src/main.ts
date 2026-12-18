@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { existsSync } from 'node:fs'
-import { readFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
 import { homedir, hostname, release } from 'node:os'
 import { join } from 'node:path'
 import type { ReadStream } from 'node:tty'
@@ -14,6 +14,8 @@ import { type Agent, createAgent } from './agent.ts'
 import { createBus, retryDelay } from './bus.ts'
 import { askYesNo, runCli } from './cli.ts'
 import { callControl, listenControl } from './control.ts'
+import { createDdns, type FetchText } from './ddns.ts'
+import { createGatewayReader } from './gateway.ts'
 import { createHelperCtl } from './helperctl.ts'
 import { createInbox } from './inbox.ts'
 import { readRelaySecret, runInit } from './init.ts'
@@ -28,6 +30,7 @@ import { ensureDir, loadConfig, loadIdentity, openDevices, rpIdOf } from './stor
 import { buildSystem, detectOs } from './system.ts'
 import { createTerminals, type SpawnPty } from './terminals.ts'
 import { realTimers } from './timers.ts'
+import { createTurnCtl } from './turnctl.ts'
 import { webauthn } from './webauthn.ts'
 import { fetchPost, loadVapid } from './webpush.ts'
 
@@ -49,6 +52,15 @@ function qr(text: string): string {
     drawing = code
   })
   return drawing
+}
+
+const FETCH_MS = 15_000
+const MAX_REPLY = 4096
+
+// One plain GET, no redirects, a short reply: for the address service and for Namecheap's dynamic DNS.
+const fetchText: FetchText = async (url) => {
+  const response = await fetch(url, { signal: AbortSignal.timeout(FETCH_MS), redirect: 'error' })
+  return { status: response.status, text: (await response.text()).slice(0, MAX_REPLY) }
 }
 
 const spawnPty: SpawnPty = (file, args, options) => spawn(file, args, options)
@@ -125,6 +137,13 @@ async function serve(): Promise<void> {
   const control = await listenControl(socketPath, { agent, qr, log })
   await terminals.load()
   const stopSweeping = inbox.start()
+  const stopDdns = createDdns({
+    dir,
+    fetchText,
+    timers: realTimers,
+    log,
+    gateway: createGatewayReader(run),
+  }).start()
   bus.start()
   log('agent.started', { os, devices: devices.list().length })
 
@@ -136,6 +155,7 @@ async function serve(): Promise<void> {
   log('agent.stopping')
   agent.stop()
   stopSweeping()
+  stopDdns()
   await bus.stop()
   await control.close()
 }
@@ -175,6 +195,32 @@ const code = await runCli(process.argv.slice(2), {
         readFile(fileURLToPath(new URL('../helper/CopyPastaHelper.cs', import.meta.url))),
       exists: existsSync,
     }).perform(action)
+  },
+  turn: async (request) => {
+    const windows = ['install', 'uninstall', 'status', 'test'].includes(request.action)
+    if (windows && detectOs({ platform: process.platform, release: release() }) !== 'wsl') {
+      throw new Error('the TURN server runs as a Windows program and needs Windows with WSL')
+    }
+    await ensureDir(dir)
+    return createTurnCtl({
+      run,
+      dir,
+      readExe: () =>
+        readFile(
+          fileURLToPath(new URL('../../turn/dist/copypasta-turn.exe', import.meta.url)),
+        ).catch(() => {
+          throw new Error('The TURN server program is not built. Run: pnpm turn:build')
+        }),
+      exists: existsSync,
+      writeFile: (path, bytes) => writeFile(path, bytes),
+      stdoutIsTty: process.stdout.isTTY === true,
+      stdinIsTty: process.stdin.isTTY === true,
+      write: (text) => process.stderr.write(text),
+      readHidden: () =>
+        readHidden(process.stdin as ReadStream, (text) => process.stderr.write(text)),
+      readStdin,
+      readGateway: createGatewayReader(run),
+    }).perform(request)
   },
   write: (text) => process.stdout.write(text),
 })

@@ -351,6 +351,106 @@ copypasta helper uninstall  # remove everything and restore the power settings
 
 The agent needs no restart: it looks again each time a phone connects.
 
+## Optional: your own TURN server at home
+
+The direct link between a phone and the laptop needs a TURN server when the two cannot reach each other straight away.
+This runs one on the laptop, as a small Windows program (not inside WSL, and WSL's networking stays as it is).
+Use it only if the laptop is on your home network and you can forward ports on the router by hand.
+It is optional and fails quietly: when the laptop is away from home, off, or the ports are not forwarded, phones use the direct path or the relay and nothing breaks.
+Read "The home TURN server" in `SECURITY.md` first.
+
+Run the `copypasta` commands in WSL.
+You also need a domain at Namecheap, and a router that can forward ports.
+`example.com` and `turn.example.com` below stand for yours.
+
+1. Build the program.
+   `pnpm turn:build` writes `apps/turn/dist/copypasta-turn.exe`.
+   It needs no Go beforehand: `apps/turn/toolchain.sh` downloads the pinned Go version into `~/.cache/copy-pasta/go`, checks the download against a hash, and cross-compiles for Windows.
+   The same source gives the same file.
+2. Give the server a name that follows your home address.
+   In Namecheap, open the domain, then Advanced DNS, switch Dynamic DNS on and copy the password it shows.
+   Add an `A + Dynamic DNS Record` for the host `turn` with any address as its value, such as `192.0.2.1`; the agent replaces it.
+3. Install it. This asks for one UAC prompt.
+
+   ```sh
+   copypasta turn install --name turn.example.com
+   ```
+
+   The name is split at its first dot: `turn` is the host and `example.com` the domain.
+   For a host with a dot, such as `a.b.example.com`, add `--domain example.com`.
+   `--relay-ports 49160-49199` is the default: the UDP ports for relayed traffic, at most 1000, from 1024 up and not 3478.
+   Fewer ports mean fewer to forward and fewer people at once; 40 ports suit one person.
+4. Let the agent keep the name current.
+
+   ```sh
+   copypasta turn ddns set      # run this at home: asks for the Namecheap Dynamic DNS password, hidden
+   systemctl --user restart copypasta
+   ```
+
+   The agent then asks a public address service (`https://api.ipify.org`; `--ip-service <https url>` chooses another) every 5 minutes and calls Namecheap only when the address changed.
+   The password is kept in `~/.config/copy-pasta/ddns-password`, readable only by you.
+   `ddns set` also records which router you are connected to (its hardware address) as your home network.
+   The agent moves the name only while the laptop is on that router, so a café's address never replaces your home one; away from home it leaves the name alone and logs one line.
+   Run `ddns set` again at home if you replace the router.
+5. Give the laptop a fixed address on your network, so that the forwards keep working.
+   Run `ipconfig` in Windows and note the IPv4 address of the Wi-Fi or Ethernet adapter (not the WSL one).
+   In the router, make a DHCP reservation for that adapter's MAC address, and in Windows turn off "Random hardware addresses" for this network.
+6. Forward these ports on the router to that address:
+
+   | Port        | Protocol    | What for                                          |
+   | ----------- | ----------- | ------------------------------------------------- |
+   | 3478        | UDP and TCP | TURN                                              |
+   | 443         | TCP         | TURN over TLS, which gets through strict networks |
+   | 49160-49199 | UDP         | relayed traffic (your `--relay-ports`)            |
+
+   The install opens the same ports in the Windows firewall, for this program only, on Private and Public networks.
+   Windows files a home network as Public more often than you would think, and a rule for Private alone would then do nothing.
+   Domain networks are left out.
+7. Tell the relay.
+
+   ```sh
+   copypasta turn secret    # prints nothing secret, only the commands below with your name filled in
+   copypasta turn secret --print-for-vercel | vercel env add TURN_SECRET production --sensitive
+   echo 'turn:turn.example.com:3478?transport=udp,turn:turn.example.com:3478?transport=tcp,turns:turn.example.com:443?transport=tcp' | vercel env add TURN_URLS production
+   ```
+
+   Then deploy again.
+   The relay uses the secret to make a login that lasts 10 minutes for each phone and laptop (the "TURN REST API" scheme that coturn also uses), and hands it out with the server addresses.
+   Treat `TURN_SECRET` like `RELAY_SECRET`: whoever has it can make logins for the server.
+8. Check it.
+
+   ```sh
+   copypasta turn status    # installed, service running, firewall rules, what is set
+   copypasta turn test      # a real TURN login and allocation against the public name
+   ```
+
+   `test` runs on the laptop, against the public name, over UDP, TCP and TLS, and prints one line per step.
+   `dns` means the name does not resolve yet, so check the Namecheap record and wait a minute.
+   `connect` means the port does not reach the program: check the router forward and the firewall rules.
+   For `tls`, the first certificate comes from Let's Encrypt a minute or so after port 443 is reachable.
+   `login` means the secret differs from the one the server holds, and `allocate` means the server hands out an address other than the name's.
+   `relay` and `filter` check that a public peer is accepted and a private one refused.
+   A step can also fail only because your router does not send traffic that comes from the laptop, to its own public address, back to the laptop ("NAT loopback").
+   In that case `test` fails here while phones outside still work; check from outside with a port checker site for TCP 3478 and TCP 443.
+
+The certificate for the name comes from Let's Encrypt through the TLS-ALPN-01 challenge on port 443, inside the same program, and is renewed on its own.
+By running the server you accept the Let's Encrypt subscriber agreement.
+Without a certificate, TLS fails and UDP and TCP on 3478 keep working.
+Certificate names are public (certificate transparency logs), so the name you choose becomes public.
+
+Where things are:
+
+| What                                | Where                                                                           |
+| ----------------------------------- | ------------------------------------------------------------------------------- |
+| program                             | `C:\Program Files\copy-pasta-turn\`                                             |
+| service                             | `copypasta-turn`, automatic start, runs as LocalService                         |
+| secret, certificate cache, log      | `C:\ProgramData\copy-pasta-turn\` (SYSTEM, administrators and the service only) |
+| settings, secret copy, DNS password | `~/.config/copy-pasta/turn.json`, `turn-secret`, `ddns-password`                |
+
+Update it after a `git pull` with `pnpm turn:build`, then `copypasta turn install --name turn.example.com` again.
+`copypasta turn uninstall` removes the service, the firewall rules, the program, its data folder and the three files in `~/.config/copy-pasta`; remove the router forwards and the Vercel variables yourself.
+`pnpm turn:test` runs `gofmt`, `go vet` (for Linux and Windows) and `go test` on the server if Go is installed.
+
 ## Update
 
 ```sh
@@ -376,6 +476,7 @@ tmux -L copypasta kill-server
 ```
 
 If you installed the Windows helper, run `copypasta helper uninstall` first.
+If you installed the home TURN server, run `copypasta turn uninstall` first.
 
 In PowerShell on Windows:
 

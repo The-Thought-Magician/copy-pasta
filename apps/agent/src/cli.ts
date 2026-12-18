@@ -5,6 +5,7 @@ import type { ControlIo, ControlRequest, ControlResult } from './control.ts'
 import { MAX_ASK_SECONDS } from './control.ts'
 import { HELPER_ACTIONS, type HelperAction, type HelperOutcome, WARNING } from './helperctl.ts'
 import { DEFAULT_ASK_SECONDS, decisionJson, hooksJson, readAskInput, terminalRef } from './hooks.ts'
+import { NOTICE, type TurnOutcome, type TurnRequest } from './turnctl.ts'
 
 export const HELP = [
   'usage: copypasta <command>',
@@ -29,6 +30,8 @@ export const HELP = [
   '                     --terminal <id or pane>  --wait <seconds>',
   '  hooks print        print the Claude Code hooks for ~/.claude/settings.json; it writes nothing',
   '  helper <action>    the optional Windows helper: install, uninstall, status, set-pin, clear-pin',
+  '  turn <action>      your own TURN server at home: install --name <host> [--relay-ports a-b] [--domain d],',
+  '                     uninstall, status, test, secret [--print-for-vercel], ddns set [--ip-service <https url>]',
   '  help               show this text',
 ].join('\n')
 
@@ -44,6 +47,7 @@ export type Parsed =
   | { kind: 'notify'; push: PushKind; terminal: string | undefined }
   | { kind: 'ask'; terminal: string | undefined; seconds: number }
   | { kind: 'hooks' }
+  | { kind: 'turn'; request: TurnRequest }
   | { kind: 'error'; message: string }
 
 const fail = (message: string): Parsed => ({ kind: 'error', message })
@@ -137,8 +141,69 @@ export function parseArgs(argv: readonly string[]): Parsed {
         ? { kind: 'helper', action }
         : fail(`helper needs one of: ${HELPER_ACTIONS.join(', ')}`)
     }
+    case 'turn':
+      return parseTurn(rest)
     default:
       return fail(`unknown command: ${command}`)
+  }
+}
+
+const TURN_USAGE =
+  'turn needs one of: install --name <host> [--relay-ports a-b] [--domain d], uninstall, status, test, secret [--print-for-vercel], ddns set [--ip-service <https url>]'
+
+// Flags with one value each, in any order; anything else is an error.
+function flagValues(
+  args: readonly string[],
+  allowed: readonly string[],
+): Map<string, string> | undefined {
+  const found = new Map<string, string>()
+  for (let i = 0; i < args.length; i += 2) {
+    const [flag, value] = [args[i], args[i + 1]]
+    if (flag === undefined || value === undefined || !allowed.includes(flag) || found.has(flag)) {
+      return undefined
+    }
+    found.set(flag, value)
+  }
+  return found
+}
+
+function parseTurn(args: readonly string[]): Parsed {
+  const [action, ...rest] = args
+  const bare = (request: TurnRequest): Parsed =>
+    rest.length === 0 ? { kind: 'turn', request } : fail(TURN_USAGE)
+  switch (action) {
+    case 'install': {
+      const flags = flagValues(rest, ['--name', '--relay-ports', '--domain'])
+      const name = flags?.get('--name')
+      return flags && name !== undefined
+        ? {
+            kind: 'turn',
+            request: {
+              action: 'install',
+              name,
+              relayPorts: flags.get('--relay-ports'),
+              domain: flags.get('--domain'),
+            },
+          }
+        : fail(TURN_USAGE)
+    }
+    case 'uninstall':
+    case 'status':
+    case 'test':
+      return bare({ action })
+    case 'secret':
+      if (rest.length === 0) return bare({ action: 'secret', print: false })
+      return rest.length === 1 && rest[0] === '--print-for-vercel'
+        ? { kind: 'turn', request: { action: 'secret', print: true } }
+        : fail(TURN_USAGE)
+    case 'ddns': {
+      const flags = rest[0] === 'set' ? flagValues(rest.slice(1), ['--ip-service']) : undefined
+      return flags
+        ? { kind: 'turn', request: { action: 'ddns-set', ipService: flags.get('--ip-service') } }
+        : fail(TURN_USAGE)
+    }
+    default:
+      return fail(TURN_USAGE)
   }
 }
 
@@ -165,6 +230,7 @@ export type CliEnv = {
   init(): Promise<void>
   relaySecret(): Promise<string>
   helper(action: HelperAction): Promise<HelperOutcome>
+  turn(request: TurnRequest): Promise<TurnOutcome>
   write(text: string): void
 }
 
@@ -202,6 +268,13 @@ export async function runCli(argv: readonly string[], env: CliEnv): Promise<numb
       return 0
     }
     if (parsed.kind === 'ask') return await runAsk(parsed, env)
+    if (parsed.kind === 'turn') {
+      if (parsed.request.action === 'install') env.out(NOTICE)
+      const outcome = await env.turn(parsed.request)
+      if (outcome.raw) env.write(outcome.text)
+      else (outcome.ok ? env.out : env.err)(outcome.text)
+      return outcome.ok ? 0 : 1
+    }
     const request: ControlRequest =
       parsed.kind === 'send'
         ? { cmd: 'send-file', path: resolve(env.cwd, parsed.path) }

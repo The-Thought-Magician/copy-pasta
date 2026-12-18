@@ -24,7 +24,14 @@ jobs:
         with:
           node-version: 24
           cache: pnpm
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: apps/turn/go.mod
+          cache-dependency-path: apps/turn/go.sum
       - run: pnpm install --frozen-lockfile
       - run: pnpm coverage
       - run: pnpm typecheck
       - run: pnpm lint
+      - run: pnpm turn:test
+        env:
+          REQUIRE_GO: "1"
