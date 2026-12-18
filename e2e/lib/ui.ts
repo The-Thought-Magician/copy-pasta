@@ -37,7 +37,8 @@ async function layout(phone: Phone, name: string): Promise<void> {
     [390, undefined],
     [320, undefined],
   ]
-  if (name.startsWith('clipboard') || name.startsWith('screen')) checks.push([320, '24px'])
+  if (name.startsWith('clipboard') || name.startsWith('screen') || name.startsWith('path-badge'))
+    checks.push([320, '24px'])
   for (const [width, size] of checks) {
     await page.setViewportSize({ width, height: 844 })
     if (size)
@@ -63,7 +64,10 @@ export async function shot(phone: Phone, name: string, scrollTo?: string): Promi
   // The screen tab is also kept at the narrowest width, where the keys and buttons wrap the most.
   // The screens of the devices feature are kept at the narrowest width too.
   const widths =
-    name.startsWith('screen') || name.startsWith('devices') || name === 'terminals-two'
+    name.startsWith('screen') ||
+    name.startsWith('devices') ||
+    name.startsWith('path-badge') ||
+    name === 'terminals-two'
       ? [390, 320]
       : [390]
   for (const width of widths) {

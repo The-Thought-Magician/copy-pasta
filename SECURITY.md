@@ -17,6 +17,23 @@ Before the unlock it can do none of this, and the laptop sends no screen picture
 Windows does not let injected input reach the lock screen, User Account Control prompts or Ctrl+Alt+Del, and the program does not try to get around that, unless you install the optional Windows helper described below.
 If a paired phone is lost, run `copypasta revoke <id>`.
 
+## The direct path
+
+After unlock the phone can open a WebRTC data channel to the laptop.
+It carries the same encrypted frames as the relay, under the same session keys and counters, so the channel's own encryption (DTLS) is an extra layer and not what protects you.
+Each end also sends the fingerprint of its DTLS certificate inside the encrypted session, and the other end refuses the channel unless it matches what it saw, so a channel set up by someone else is not used.
+Nothing is offered before the unlock, the laptop never starts a direct path, and a locked phone gets no laptop content over it.
+
+What others can see:
+
+- Anyone on the path (and the STUN server) sees the IP addresses of both ends, the time and the size of the packets, and nothing else: the frames are ciphertext.
+  The public STUN server is `stun.l.google.com` by default; set `ICE_STUN` to use another, or `none`.
+- Your own TURN server, if you set one up, sees the same: both IP addresses, timing, sizes and encrypted bytes, and the device id, which is part of the login name and ends up in the server's logs.
+  It cannot read or change them, because it never has a session key.
+- The TURN login is made by the relay with `TURN_SECRET`, lasts about 10 minutes, and goes only to a paired device that holds a valid relay token (the phone, and the laptop on its behalf).
+  The relay does not know whether a phone is unlocked, so a locked phone can also get a login. It still cannot read anything, because it has no session key.
+  The relay never stores it. Anyone who holds `TURN_SECRET` can use your TURN server, so keep it as secret as `RELAY_SECRET`.
+
 ## The Windows helper (optional)
 
 `copypasta helper install` puts a small service on Windows that runs as LocalSystem.

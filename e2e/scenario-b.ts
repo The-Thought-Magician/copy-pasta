@@ -72,6 +72,47 @@ export async function scenarioB(chrome: Chrome): Promise<void> {
     await shot(phone, 'clipboard-top-bar', '.statusbar')
     step('top bar: battery, charging and Windows uptime from the fake PowerShell')
 
+    // The direct path: the phone offers a WebRTC data channel to the agent on this machine, and the session moves to it.
+    const badge = page.locator('.path-badge')
+    const pathNow = async () => (await badge.innerText().catch(() => '')).trim()
+    const wsFrames = { count: 0 }
+    await phone.cdp.send('Network.enable')
+    phone.cdp.on('Network.webSocketFrameSent', () => wsFrames.count++)
+    phone.cdp.on('Network.webSocketFrameReceived', () => wsFrames.count++)
+    const roundTrip = async (text: string) => {
+      await ask('clip.set', { text, secret: false })
+      await page.getByRole('button', { name: 'Get from laptop' }).click()
+      await until(
+        `"${text}" on the phone`,
+        10_000,
+        async () =>
+          (await page
+            .locator('.received pre')
+            .innerText()
+            .catch(() => '')) === text,
+      )
+    }
+    await until('the Direct badge', 30_000, async () => (await pathNow()) === 'Direct')
+    await shot(phone, 'path-badge-direct', '.statusbar')
+    const framesBefore = wsFrames.count
+    await roundTrip('over the data channel')
+    assert.equal(
+      wsFrames.count,
+      framesBefore,
+      'no relay frames while the data channel carries the session',
+    )
+    step('direct path: the badge says Direct and a clipboard round trip uses no relay frames')
+
+    await page.evaluate(() =>
+      (window as unknown as { __channels: RTCDataChannel[] }).__channels[0]?.close(),
+    )
+    await until('the Relay badge', 30_000, async () => (await pathNow()) === 'Relay')
+    await roundTrip('back on the relay')
+    assert.ok(wsFrames.count > framesBefore, 'the relay carries the session again')
+    assert.match(await page.getByRole('status').first().innerText(), /^Connected to /)
+    await shot(phone, 'path-badge-relay', '.statusbar')
+    step('the data channel closes: the session carries on over the relay, same session')
+
     const link = page.getByLabel('Link to open')
     const openLink = page.getByRole('button', { name: 'Open on laptop' })
     const target = 'https://example.com/a?b=1&c=2%20d#frag'
@@ -385,6 +426,12 @@ export async function scenarioB(chrome: Chrome): Promise<void> {
     await shot(phone, 'files-transfers')
     step('a 5 MB file each way, hashes equal')
 
+    // The next two tests kill the relay in the middle of a transfer, so they must run on the relay.
+    await ask('direct', { enabled: false })
+    await page.evaluate(() =>
+      (window as unknown as { __channels: RTCDataChannel[] }).__channels.at(-1)?.close(),
+    )
+    await until('the Relay badge', 30_000, async () => (await pathNow()) === 'Relay')
     phone.outage.open = true
     const resumeUp = makeFile(work, 'resume-up.bin', 5 * MB + 7)
     await stack.web.armDeath(2 * MB)
@@ -415,6 +462,14 @@ export async function scenarioB(chrome: Chrome): Promise<void> {
     await connected(page, hostname())
     phone.outage.open = false
     step('laptop to phone file resumes after the relay died in the middle')
+
+    await ask('direct', { enabled: true })
+    await until(
+      'the Direct badge after the reconnect',
+      60_000,
+      async () => (await pathNow()) === 'Direct',
+    )
+    step('the data channel comes back on its own with the new session')
 
     const pair = [makeFile(work, 'two-a.bin', 2 * MB), makeFile(work, 'two-b.bin', 2 * MB + 5)]
     await input.setInputFiles(pair)

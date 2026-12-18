@@ -42,6 +42,11 @@ Everything between them is encrypted end to end, so the server in the middle can
   **Read this before you install it:** any program that runs as your Windows user can then ask the helper to click "Yes" on a UAC prompt or to unlock the screen, so UAC no longer protects you from programs you run, and an unlocked paired phone can do anything an administrator can. See `SECURITY.md` and `docs/setup.md`.
   An Admin PowerShell terminal is not part of it yet.
 - **Open a folder or file (Windows):** type a path, or tap Documents, Downloads, Desktop or the WSL home folder, and the laptop opens it in File Explorer or its default app.
+- **Direct path:** after unlock the phone tries to open a direct WebRTC data channel to the laptop, for speed.
+  It tries a direct link first, then your own TURN server if you set one up, and the relay always stays as the fallback.
+  A small badge in the top bar says `Direct`, `TURN` or `Relay`.
+  Everything on it is still encrypted end to end with the same session keys.
+  On WSL2 it may need mirrored networking, see `docs/setup.md`.
 - **Power:** shut down, restart, sleep, hibernate and lock, each confirmed first. It cannot turn the laptop on.
   The phone shows only what the laptop can do: macOS has no hibernate.
   Only lock has been tried on a real laptop so far.

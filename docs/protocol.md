@@ -138,6 +138,7 @@ Phone to agent:
 | `dev.remove`               | `re`, `id`                                                             |
 | `term.who`                 | `re`                                                                   |
 | `activity.get`             | `re`, and `device` (a device id) to see only that device               |
+| `direct.offer`             | `re`, `sdp` (a WebRTC offer, see "Direct path")                        |
 
 Agent to phone:
 
@@ -187,15 +188,19 @@ Agent to phone:
 | `status.info`   | `re`, `uptime` (seconds), `battery` (`{ percent, charging }` or `null`)                   |
 | `screen.part`   | `shot`, `index` (0 to 7), `data` (1 byte to 160 KiB of the picture, base64url)            |
 | `screen.image`  | `re`, `parts`, `bytes`, `width`, `height`, `left`, `top`, `desktopWidth`, `desktopHeight` |
+| `direct.answer` | `re`, `sdp` (the answer to `direct.offer`)                                                |
 
 Either way:
 
-| `t`           | Fields                                                               |
-| ------------- | -------------------------------------------------------------------- |
-| `file.offer`  | `id`, `name` (1 to 255 characters), `size` (up to 100 MiB), `sha256` |
-| `file.ack`    | `id`, `offset`                                                       |
-| `file.done`   | `id`                                                                 |
-| `file.cancel` | `id`, `reason`                                                       |
+| `t`            | Fields                                                               |
+| -------------- | -------------------------------------------------------------------- |
+| `file.offer`   | `id`, `name` (1 to 255 characters), `size` (up to 100 MiB), `sha256` |
+| `file.ack`     | `id`, `offset`                                                       |
+| `file.done`    | `id`                                                                 |
+| `file.cancel`  | `id`, `reason`                                                       |
+| `direct.ice`   | `candidate` (an ICE candidate line, up to 1024 characters), `mid`    |
+| `direct.ready` | `fp` (SHA-256 fingerprint of the sender's DTLS certificate)          |
+| `direct.back`  | `next` (the counter the sender expects next)                         |
 
 `clip.list` answers `clip.history` with the clipboard history of Windows (what Win+V shows), newest first.
 `state` is `available`, `off` (turned off in Windows) or `unsupported`, and `items` is empty unless it is `available`.
@@ -294,6 +299,7 @@ Features today:
 | `devices.manage` | `dev.disconnect`, `dev.remove`                                          | `ok`, or `error` with code `forbidden` or `unknown`                      |
 | `term.owner`     | `term.who`                                                              | `term.owners`                                                            |
 | `activity`       | `activity.get`                                                          | `activity.list`                                                          |
+| `direct`         | `direct.offer`, then `direct.ice`, `direct.ready`, `direct.back`        | `direct.answer`, then the same three (see "Direct path")                 |
 
 `status.info` has the seconds since Windows (or the laptop) started, and the battery of the first battery, or `null` for a desktop.
 The phone asks when it connects and then every 60 seconds while the app is open and visible.
@@ -302,6 +308,57 @@ The phone asks when it connects and then every 60 seconds while the app is open 
 Both ends check it, and both use the serialized form (`URL.href`) from then on, so the agent never opens the text it was sent.
 A request that does not pass ends the session like any invalid message.
 The agent starts the default browser with the link as a single argument, never through a shell, and logs that a link was opened with its host only.
+
+## Direct path
+
+The feature `direct` lets the phone and the laptop move the session from the relay to a WebRTC data channel, for speed.
+The relay session stays up the whole time.
+It carries the signalling, it is where everything goes when the channel is gone, and it is the only path of an older phone or laptop.
+
+What goes over the data channel is the same sealed frames that go over the relay, made by the same channel with the same keys and counters.
+DTLS is an extra layer and is not the security boundary.
+There is one counter per direction, so a frame sent over either path is a frame of the same session.
+
+Rules:
+
+- The laptop lists `direct` only when its WebRTC library loaded.
+  The phone never sends a `direct.*` message before it saw the name, and the laptop never starts a path: it only answers an offer.
+- Every `direct.*` message travels over the encrypted relay session, and only after the unlock. The laptop answers an offer from a locked phone with `error` code `locked`, and silently ignores a `direct.ice` or `direct.ready` from one.
+  None of them extends the unlock.
+- The phone starts about 1.5 seconds after it is connected and unlocked, whatever tab is open.
+  It was chosen over starting when the Screen tab or a terminal opens because that would tie the network code to the tabs, and an idle data channel costs little.
+- ICE servers: the phone and the laptop each ask the relay, `GET /api/ice` with `Authorization: Bearer <relay token>`, which must be a `device:` token. The answer is `{ "iceServers": [{ "urls": [...], "username"?, "credential"? }] }`.
+  The relay returns the STUN server (`stun:stun.l.google.com:19302` unless `ICE_STUN` says otherwise) and, when `TURN_URLS` and `TURN_SECRET` are both set, a TURN entry with a login for about 10 minutes: username `<unix expiry>:<device id>`, credential `base64(HMAC-SHA1(TURN_SECRET, username))`, which is what coturn accepts with `use-auth-secret`.
+  The laptop signs a one minute token for the device it serves. If the request fails, both use the public STUN server alone.
+  ICE itself tries a direct pair first and a TURN relay candidate after that.
+
+Setting up:
+
+1. The phone sends `direct.offer` with its SDP, and the laptop answers `direct.answer` with its SDP.
+   An SDP is at most 16 KiB.
+2. Each end sends `direct.ice` for every candidate it finds, and adds those it receives. A `direct.ice` that comes before the remote description is held until it is set.
+3. When its data channel is open, each end sends `direct.ready` with the SHA-256 fingerprint of its own DTLS certificate.
+   The receiver compares it with the certificate fingerprint of the connection (on the laptop what libdatachannel reports for the remote certificate, on the phone what `getRemoteCertificates()` gives, and the SDP's fingerprint where the browser cannot say) and ends the attempt on a mismatch.
+4. An end starts sending frames over the data channel once its own channel is open and the other end's `direct.ready` matched. Each end switches by itself, at a frame boundary.
+
+A frame over the data channel is cut into pieces of at most 16 KiB, because a data channel message may be limited to 64 KiB and a frame may be 300 KiB.
+The first byte of a piece is `1` when more follow and `0` for the last; the pieces of one frame are sent one after the other on an ordered, reliable channel.
+
+Ordering:
+
+- Once an offer has been sent or received, each end puts the frames that arrive over either path in order by counter before it opens them, drops a counter it has already seen, and holds at most 256 frames or 8 MiB for a missing one.
+  Before that, frames go straight to the channel as always, so a phone or laptop without the feature behaves as before.
+- Frames that went over the data channel are kept (the newest 4 MiB). The other end can ask for them again.
+- When the data channel closes or fails, when the phone locks, when a piece is bad, or when a frame is missing for 3 seconds, an end switches its own sending to the relay and sends `direct.back` with `next`, the counter it expects next.
+  The one that gets `direct.back` sends again over the relay every kept frame from `next` on, switches to the relay too (answering with its own `direct.back` if it had not), and carries on.
+  A `direct.back` is handled even when the phone is locked.
+- If a frame is still missing after 12 seconds, or the kept frames no longer reach back to `next`, the end closes the session, and the phone reconnects as it does after any lost connection. A file transfer then resumes and terminals are still in tmux.
+
+File transfer and terminal output use the same frames, so they follow all of this without knowing which path they are on.
+The phone tries again 30 seconds after a failure, up to 3 times for each connection, and not at all for a laptop that did not list `direct`.
+
+The phone shows the path in its top bar: `Direct`, `TURN` (the connection goes through a TURN server) or `Relay`.
+The rest of the app reads `isFastPath()` from `apps/web/src/net/path.ts`, which is true on the first two, to pick a frame rate.
 
 ## Devices and activity
 

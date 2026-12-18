@@ -28,6 +28,7 @@ import { createInbox, type Inbox } from '../src/inbox.ts'
 import { makeLogger } from '../src/log.ts'
 import { openSource } from '../src/outbox.ts'
 import { openOwner } from '../src/owner.ts'
+import type { SessionCtx } from '../src/session.ts'
 import type { LaptopStatus } from '../src/status.ts'
 import { type Device, type DeviceStore, openDevices } from '../src/store.ts'
 import { type Verifier, webauthn } from '../src/webauthn.ts'
@@ -186,6 +187,8 @@ export async function makeRig(
     activity?: boolean
     // Leaves the owner to the agent's memory, as a laptop without an owner file would.
     memoryOwner?: boolean
+    // WebRTC for the direct path; without it the laptop does not list the feature.
+    direct?: SessionCtx['direct']
   } = {},
 ) {
   const dir = await scratchDir()
@@ -233,6 +236,7 @@ export async function makeRig(
     newId: () => toBase64Url(randomBytes(16)),
     maxConnections: options.maxConnections ?? 16,
     ...(options.system ? { system: options.system } : {}),
+    ...(options.direct ? { direct: options.direct } : {}),
     ...(options.features ? { laptop } : {}),
   })
 

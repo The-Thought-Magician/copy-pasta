@@ -44,6 +44,8 @@ export type AgentDeps = {
   system?: SystemInfo
   laptop?: Laptop
   inbox: Inbox
+  // WebRTC, for the direct path. Absent when it cannot be loaded.
+  direct?: SessionCtx['direct']
   openSource: typeof openSource
   verifier: Verifier
   timers: Timers

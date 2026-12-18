@@ -69,41 +69,47 @@ await build({
   },
 })
 
-// 4. The relay as one self-contained file: the protocol package is raw TypeScript, so everything but node's
-// own modules (and ws's optional native helpers) is bundled in.
-await build({
-  root,
-  configFile: false,
-  logLevel: 'warn',
-  publicDir: false,
-  ssr: { noExternal: true },
-  build: {
-    ssr: join(root, 'api/ws.ts'),
-    outDir: func,
-    emptyOutDir: true,
-    target: 'node24',
-    minify: false,
-    rollupOptions: {
-      external: ['bufferutil', 'utf-8-validate'],
-      output: { format: 'es', entryFileNames: 'index.mjs', codeSplitting: false },
+// 4. The relay and the ICE helper, each as one self-contained file: the protocol package is raw TypeScript, so
+// everything but node's own modules (and ws's optional native helpers) is bundled in.
+const iceFunc = join(output, 'functions', 'api', 'ice.func')
+for (const [entry, outDir, limit] of [
+  ['api/ws.ts', func, maxDuration],
+  ['api/ice.ts', iceFunc, 10],
+]) {
+  await build({
+    root,
+    configFile: false,
+    logLevel: 'warn',
+    publicDir: false,
+    ssr: { noExternal: true },
+    build: {
+      ssr: join(root, entry),
+      outDir,
+      emptyOutDir: true,
+      target: 'node24',
+      minify: false,
+      rollupOptions: {
+        external: ['bufferutil', 'utf-8-validate'],
+        output: { format: 'es', entryFileNames: 'index.mjs', codeSplitting: false },
+      },
     },
-  },
-})
-await writeFile(
-  join(func, '.vc-config.json'),
-  `${JSON.stringify(
-    {
-      runtime: 'nodejs24.x',
-      handler: 'index.mjs',
-      launcherType: 'Nodejs',
-      shouldAddHelpers: false,
-      maxDuration,
-      regions: [region],
-    },
-    null,
-    2,
-  )}\n`,
-)
+  })
+  await writeFile(
+    join(outDir, '.vc-config.json'),
+    `${JSON.stringify(
+      {
+        runtime: 'nodejs24.x',
+        handler: 'index.mjs',
+        launcherType: 'Nodejs',
+        shouldAddHelpers: false,
+        maxDuration: limit,
+        regions: [region],
+      },
+      null,
+      2,
+    )}\n`,
+  )
+}
 
 // 5. Build Output API layout: static files, the function, and the headers from vercel.json.
 const config = JSON.parse(await readFile(join(root, 'vercel.json'), 'utf8'))
@@ -119,7 +125,12 @@ await writeFile(
   `${JSON.stringify(
     {
       version: 3,
-      routes: [...headerRoutes, { handle: 'filesystem' }, { src: '/api/ws', dest: '/api/ws' }],
+      routes: [
+        ...headerRoutes,
+        { handle: 'filesystem' },
+        { src: '/api/ws', dest: '/api/ws' },
+        { src: '/api/ice', dest: '/api/ice' },
+      ],
     },
     null,
     2,
@@ -134,3 +145,4 @@ console.log(
   `app: ${assets.length} files in dist/assets, ${total} bytes, service worker ${await size(join(dist, 'sw.js'))} bytes`,
 )
 console.log(`relay: ${await size(join(func, 'index.mjs'))} bytes in one file`)
+console.log(`ice: ${await size(join(iceFunc, 'index.mjs'))} bytes in one file`)

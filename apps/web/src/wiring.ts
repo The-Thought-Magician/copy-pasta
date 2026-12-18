@@ -7,6 +7,7 @@ import {
 import { detectPlatform, isStandalone, type Platform, takePairingCode } from './boot.ts'
 import { createCamera, decodeQr } from './camera.ts'
 import { createConnection } from './net/connection.ts'
+import { browserDirectDeps, pathsHolder, startDirect } from './net/direct.ts'
 import { startPairing } from './net/pairing.ts'
 import { createPasskeys } from './net/passkey.ts'
 import { createTransfers } from './net/transfers.ts'
@@ -73,6 +74,7 @@ export async function buildAppProps(env: Env): Promise<Parameters<typeof App>[0]
       }),
     loadCredentials: () => store.load(),
     startSession(credentials: Credentials) {
+      const framePaths = pathsHolder()
       const conn = createConnection({
         credentials,
         open,
@@ -82,6 +84,13 @@ export async function buildAppProps(env: Env): Promise<Parameters<typeof App>[0]
         random: Math.random,
         now: Date.now,
         wake: browserWake(win, win.document, Date.now),
+        onPaths: framePaths.set,
+      })
+      startDirect({
+        conn,
+        paths: framePaths.get,
+        schedule,
+        ...browserDirectDeps(win, store, credentials.token),
       })
       const saveDeps = browserSaveDeps(
         win.document,

@@ -17,11 +17,12 @@ import { callControl, listenControl } from './control.ts'
 import { createHelperCtl } from './helperctl.ts'
 import { createInbox } from './inbox.ts'
 import { readRelaySecret, runInit } from './init.ts'
-import { makeLogger } from './log.ts'
+import { errorCode, makeLogger } from './log.ts'
 import { openSource } from './outbox.ts'
 import { openOwner } from './owner.ts'
 import { readHidden } from './prompt.ts'
 import { readLine } from './readline.ts'
+import { createRtcHost, type RtcLib } from './rtc.ts'
 import { run } from './run.ts'
 import { ensureDir, loadConfig, loadIdentity, openDevices, rpIdOf } from './store.ts'
 import { buildSystem, detectOs } from './system.ts'
@@ -51,7 +52,18 @@ function qr(text: string): string {
 
 const spawnPty: SpawnPty = (file, args, options) => spawn(file, args, options)
 
+// node-datachannel is a native module with a prebuilt binary; without it the laptop works as before, over the relay.
+async function loadRtc(): Promise<(RtcLib & { cleanup(): void }) | undefined> {
+  try {
+    return (await import('node-datachannel')) as unknown as RtcLib & { cleanup(): void }
+  } catch (error) {
+    log('direct.unavailable', { code: errorCode(error) })
+    return undefined
+  }
+}
+
 async function serve(): Promise<void> {
+  const rtc = await loadRtc()
   const os = detectOs({ platform: process.platform, release: release() })
   const system = buildSystem(os, {
     run,
@@ -109,6 +121,7 @@ async function serve(): Promise<void> {
     system: system.info,
     laptop: system.laptop,
     inbox,
+    direct: rtc && { host: createRtcHost(rtc), fetch },
     openSource,
     verifier: webauthn,
     timers: realTimers,
@@ -133,6 +146,7 @@ async function serve(): Promise<void> {
   stopSweeping()
   await bus.stop()
   await control.close()
+  rtc?.cleanup()
 }
 
 const code = await runCli(process.argv.slice(2), {
