@@ -16,6 +16,7 @@ using System.Runtime.InteropServices;
 using System.Security.AccessControl;
 using System.Security.Cryptography;
 using System.Security.Principal;
+using Microsoft.Win32.SafeHandles;
 using System.ServiceProcess;
 using System.Text;
 using System.Threading;
@@ -139,8 +140,98 @@ namespace CopyPasta
     public static readonly string Data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "copy-pasta");
     public static readonly string Jobs = Path.Combine(Data, "jobs");
     public static readonly string Pin = Path.Combine(Data, "pin.dat");
-    // The same bytes are in the PowerShell that stores the PIN.
-    public static readonly byte[] PinEntropy = Encoding.UTF8.GetBytes("copy-pasta helper pin v1");
+    // Random bytes made by set-pin, in a file only SYSTEM can read: a copy of pin.dat alone does not give the PIN.
+    public static readonly string PinEntropy = Path.Combine(Data, "pin.ent");
+    public static readonly string ProgramExe = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "copy-pasta", "copypasta-helper.exe");
+  }
+
+  // Nothing here follows a link, and nothing trusts a folder or file that someone else owns.
+  static class Secure
+  {
+    static readonly SecurityIdentifier SystemSid = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
+    static readonly SecurityIdentifier AdminsSid = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+
+    public static bool IsLink(string path)
+    {
+      return (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0;
+    }
+
+    public static bool TrustedOwner(SecurityIdentifier owner)
+    {
+      return owner != null && (owner.Equals(SystemSid) || owner.Equals(AdminsSid));
+    }
+
+    // SYSTEM and administrators only, no inherited rights.
+    public static DirectorySecurity Locked()
+    {
+      DirectorySecurity security = new DirectorySecurity();
+      security.SetAccessRuleProtection(true, false);
+      InheritanceFlags both = InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit;
+      security.AddAccessRule(new FileSystemAccessRule(SystemSid, FileSystemRights.FullControl, both, PropagationFlags.None, AccessControlType.Allow));
+      security.AddAccessRule(new FileSystemAccessRule(AdminsSid, FileSystemRights.FullControl, both, PropagationFlags.None, AccessControlType.Allow));
+      return security;
+    }
+
+    // Throws unless the folder exists, is not a link, and belongs to SYSTEM or the administrators.
+    public static void CheckFolder(string path)
+    {
+      if (!Directory.Exists(path)) throw new IOException("folder missing");
+      if (IsLink(path)) throw new IOException("folder is a link");
+      DirectorySecurity security = Directory.GetAccessControl(path, AccessControlSections.Owner);
+      if (!TrustedOwner(security.GetOwner(typeof(SecurityIdentifier)) as SecurityIdentifier)) throw new IOException("folder owner");
+    }
+
+    // A pre-made link is removed (the link only); a folder that someone else made is refused, never used.
+    public static void PrepareFolder(string path)
+    {
+      if (Directory.Exists(path) && IsLink(path)) Directory.Delete(path);
+      Directory.CreateDirectory(path, Locked());
+      CheckFolder(path);
+      Directory.SetAccessControl(path, Locked());
+    }
+
+    // Reads a file of the data folder if the folder is trusted and the file is a plain file, not a link.
+    public static byte[] ReadPlain(string path)
+    {
+      CheckFolder(Path.GetDirectoryName(path));
+      if (!File.Exists(path) || IsLink(path)) throw new IOException("not a plain file");
+      using (FileStream stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+      {
+        byte[] bytes = new byte[stream.Length];
+        int done = 0;
+        while (done < bytes.Length)
+        {
+          int got = stream.Read(bytes, done, bytes.Length - done);
+          if (got <= 0) throw new IOException("short read");
+          done += got;
+        }
+        return bytes;
+      }
+    }
+
+    public static bool HasPlain(string path)
+    {
+      try { CheckFolder(Path.GetDirectoryName(path)); return File.Exists(path) && !IsLink(path); }
+      catch (Exception) { return false; }
+    }
+
+    // A new file, never an existing one, that nobody else has been able to open.
+    public static void WriteNew(string path, string text)
+    {
+      using (FileStream stream = new FileStream(path, FileMode.CreateNew, FileSystemRights.Write, FileShare.None, 4096, FileOptions.None, Owned()))
+      {
+        byte[] bytes = new UTF8Encoding(false).GetBytes(text);
+        stream.Write(bytes, 0, bytes.Length);
+      }
+    }
+
+    static FileSecurity Owned()
+    {
+      FileSecurity security = new FileSecurity();
+      security.SetAccessRuleProtection(true, false);
+      security.AddAccessRule(new FileSystemAccessRule(SystemSid, FileSystemRights.FullControl, AccessControlType.Allow));
+      return security;
+    }
   }
 
   static class Json
@@ -205,6 +296,59 @@ namespace CopyPasta
     static extern bool CreateProcessAsUser(IntPtr token, string application, string command, IntPtr processAttributes,
       IntPtr threadAttributes, bool inherit, uint flags, IntPtr environment, string directory,
       ref STARTUPINFO startup, out PROCESS_INFORMATION info);
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct SECURITY_ATTRIBUTES { public int length; public IntPtr descriptor; public bool inherit; }
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern SafePipeHandle CreateNamedPipe(string name, uint openMode, uint pipeMode, uint maxInstances, uint outSize, uint inSize, uint timeout, ref SECURITY_ATTRIBUTES attributes);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool GetNamedPipeServerProcessId(SafePipeHandle pipe, out uint pid);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern bool QueryFullProcessImageName(IntPtr process, uint flags, StringBuilder name, ref int size);
+
+    // One more instance of the pipe. The first one is made with FILE_FLAG_FIRST_PIPE_INSTANCE, so it fails if the name is taken;
+    // the later ones need the right to create instances, which the pipe ACL gives to SYSTEM only.
+    public static NamedPipeServerStream MakePipe(PipeSecurity security, bool first)
+    {
+      byte[] descriptor = security.GetSecurityDescriptorBinaryForm();
+      IntPtr memory = Marshal.AllocHGlobal(descriptor.Length);
+      try
+      {
+        Marshal.Copy(descriptor, 0, memory, descriptor.Length);
+        SECURITY_ATTRIBUTES attributes = new SECURITY_ATTRIBUTES();
+        attributes.length = Marshal.SizeOf(typeof(SECURITY_ATTRIBUTES));
+        attributes.descriptor = memory;
+        uint mode = 0x3 | (first ? 0x00080000u : 0u);
+        // byte stream, blocking, remote clients refused
+        SafePipeHandle handle = CreateNamedPipe("\\\\.\\pipe\\" + Paths.PipeName, mode, 0x8, 8, 4096, 4096, 0, ref attributes);
+        if (handle.IsInvalid) throw new Win32Exception(Marshal.GetLastWin32Error());
+        return new NamedPipeServerStream(PipeDirection.InOut, false, false, handle);
+      }
+      finally { Marshal.FreeHGlobal(memory); }
+    }
+
+    // True when the process that serves this pipe runs the installed helper exe, which only administrators can write,
+    // and, if its token can be read, runs as SYSTEM. A program of the user cannot be that process.
+    public static bool ServerIsHelper(NamedPipeClientStream pipe)
+    {
+      uint pid;
+      if (!GetNamedPipeServerProcessId(pipe.SafePipeHandle, out pid)) return false;
+      IntPtr process = OpenProcess(0x1000, false, pid);
+      if (process == IntPtr.Zero) return false;
+      try
+      {
+        StringBuilder name = new StringBuilder(1024);
+        int size = name.Capacity;
+        if (!QueryFullProcessImageName(process, 0, name, ref size)) return false;
+        if (!string.Equals(name.ToString(), Paths.ProgramExe, StringComparison.OrdinalIgnoreCase)) return false;
+        // A user normally cannot open the token of a SYSTEM process; if it can, it must be SYSTEM's.
+        IntPtr token;
+        if (!OpenProcessToken(process, 0x8, out token)) return true;
+        try { return new WindowsIdentity(token).User.Equals(new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null)); }
+        finally { CloseHandle(token); }
+      }
+      finally { CloseHandle(process); }
+    }
 
     static bool Send(INPUT[] inputs) { return SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(INPUT))) == inputs.Length; }
     static INPUT Mouse(int dx, int dy, int data, uint flags) { INPUT i = new INPUT(); i.type = 0; i.u.mi.dx = dx; i.u.mi.dy = dy; i.u.mi.data = data; i.u.mi.flags = flags; return i; }
@@ -328,13 +472,13 @@ namespace CopyPasta
       string answer;
       try
       {
-        Request request = Rules.Parse(File.ReadAllText(input, Encoding.UTF8));
+        Request request = Rules.Parse(Encoding.UTF8.GetString(Secure.ReadPlain(input)));
         Native.Aware();
         answer = Run(request);
       }
       catch (BadRequest) { answer = Json.Fail("bad_request"); }
       catch (Exception) { answer = Json.Fail("failed"); }
-      File.WriteAllText(output, answer, new UTF8Encoding(false));
+      Secure.WriteNew(output, answer);
       return 0;
     }
 
@@ -413,11 +557,11 @@ namespace CopyPasta
       if (desktop != "Winlogon") return Json.Fail("no_desktop");
       if (Running("consent")) return Json.Fail("uac_prompt");
       if (!Running("LogonUI")) return Json.Fail("no_desktop");
-      if (!File.Exists(Paths.Pin)) return Json.Fail("no_pin");
+      if (!Secure.HasPlain(Paths.Pin) || !Secure.HasPlain(Paths.PinEntropy)) return Json.Fail("no_pin");
       byte[] pin = null;
       try
       {
-        pin = ProtectedData.Unprotect(File.ReadAllBytes(Paths.Pin), Paths.PinEntropy, DataProtectionScope.LocalMachine);
+        pin = ProtectedData.Unprotect(Secure.ReadPlain(Paths.Pin), Secure.ReadPlain(Paths.PinEntropy), DataProtectionScope.LocalMachine);
         Native.Nudge();
         Thread.Sleep(300);
         Native.Tap(0x20);
@@ -448,6 +592,9 @@ namespace CopyPasta
     readonly object turn = new object();
     Thread listener;
     volatile bool stopping;
+    PipeSecurity security;
+    NamedPipeServerStream next;
+    int busy;
 
     public HelperService(string sid)
     {
@@ -458,7 +605,10 @@ namespace CopyPasta
 
     protected override void OnStart(string[] args)
     {
+      // Both fail loudly, so the service does not start: a data folder that someone else made, or a pipe name that is taken.
       PrepareData();
+      security = Security();
+      next = Native.MakePipe(security, true);
       listener = new Thread(Listen);
       listener.IsBackground = true;
       listener.Start();
@@ -471,47 +621,65 @@ namespace CopyPasta
       catch (Exception) { }
     }
 
-    // The folder holds the PIN file and the job files, so only SYSTEM and administrators may enter it.
+    // The folder holds the PIN files and the job files, so only SYSTEM and administrators may enter it.
+    // A folder or link that a user made first is never used: a link is removed, a folder of someone else stops the service.
     static void PrepareData()
     {
-      Directory.CreateDirectory(Paths.Jobs);
-      DirectorySecurity security = new DirectorySecurity();
-      security.SetAccessRuleProtection(true, false);
-      InheritanceFlags both = InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit;
-      security.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null),
-        FileSystemRights.FullControl, both, PropagationFlags.None, AccessControlType.Allow));
-      security.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null),
-        FileSystemRights.FullControl, both, PropagationFlags.None, AccessControlType.Allow));
-      Directory.SetAccessControl(Paths.Data, security);
-      foreach (string stale in Directory.GetFiles(Paths.Jobs)) { try { File.Delete(stale); } catch (Exception) { } }
+      Secure.PrepareFolder(Paths.Data);
+      Secure.PrepareFolder(Paths.Jobs);
+      foreach (string stale in Directory.GetFileSystemEntries(Paths.Jobs))
+      {
+        try
+        {
+          // Delete removes a link itself and never what it points to.
+          if (Directory.Exists(stale) && !Secure.IsLink(stale)) continue;
+          if (Secure.IsLink(stale) && Directory.Exists(stale)) Directory.Delete(stale);
+          else File.Delete(stale);
+        }
+        catch (Exception) { }
+      }
     }
 
-    // Only SYSTEM and the user who installed it may open the pipe.
+    // SYSTEM may do everything. The installing user may read and write, and may not make another instance of the pipe,
+    // so nobody but SYSTEM can take the name while an instance exists.
     PipeSecurity Security()
     {
-      PipeSecurity security = new PipeSecurity();
-      security.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null),
+      PipeSecurity result = new PipeSecurity();
+      SecurityIdentifier user = new SecurityIdentifier(sid);
+      result.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null),
         PipeAccessRights.FullControl, AccessControlType.Allow));
-      security.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(sid),
-        PipeAccessRights.ReadWrite, AccessControlType.Allow));
-      return security;
+      result.AddAccessRule(new PipeAccessRule(user, PipeAccessRights.ReadWrite | PipeAccessRights.Synchronize, AccessControlType.Allow));
+      result.AddAccessRule(new PipeAccessRule(user, PipeAccessRights.CreateNewInstance, AccessControlType.Deny));
+      return result;
     }
 
+    // There is always an instance waiting. The next one is made before the connected one is served.
     void Listen()
     {
       while (!stopping)
       {
-        try
+        NamedPipeServerStream current = next;
+        try { current.WaitForConnection(); }
+        catch (Exception) { current.Dispose(); next = Reopen(); continue; }
+        if (stopping) { current.Dispose(); return; }
+        next = Reopen();
+        if (Interlocked.Increment(ref busy) > 6) { Interlocked.Decrement(ref busy); current.Dispose(); continue; }
+        ThreadPool.QueueUserWorkItem(delegate
         {
-          using (NamedPipeServerStream pipe = new NamedPipeServerStream(Paths.PipeName, PipeDirection.InOut, 4,
-            PipeTransmissionMode.Byte, PipeOptions.None, 4096, 4096, Security()))
-          {
-            pipe.WaitForConnection();
-            if (stopping) return;
-            Serve(pipe);
-          }
-        }
-        catch (Exception) { Thread.Sleep(200); }
+          try { using (current) Serve(current); }
+          catch (Exception) { }
+          finally { Interlocked.Decrement(ref busy); }
+        });
+      }
+    }
+
+    // Retries until it has an instance: while the connected one is open the name is still ours.
+    NamedPipeServerStream Reopen()
+    {
+      for (;;)
+      {
+        try { return Native.MakePipe(security, false); }
+        catch (Exception) { if (stopping) return null; Thread.Sleep(100); }
       }
     }
 
@@ -546,7 +714,7 @@ namespace CopyPasta
     string Answer(Request request)
     {
       if (request.Op == "status")
-        return Json.Ok(new Dictionary<string, object> { { "pin", File.Exists(Paths.Pin) } });
+        return Json.Ok(new Dictionary<string, object> { { "pin", Secure.HasPlain(Paths.Pin) && Secure.HasPlain(Paths.PinEntropy) } });
       // One job at a time: two would fight over the pointer and the keyboard.
       lock (turn)
       {
@@ -555,12 +723,12 @@ namespace CopyPasta
         string output = Path.Combine(Paths.Jobs, job + ".out");
         try
         {
-          File.WriteAllText(input, Request2Json(request), new UTF8Encoding(false));
+          Secure.WriteNew(input, Request2Json(request));
           uint limit = request.Op == "unlock" ? 13000u : 25000u;
           int code = Native.RunWorker(Process.GetCurrentProcess().MainModule.FileName, job, limit);
           if (code == -2) return Json.Fail("no_session");
-          if (code != 0 || !File.Exists(output)) return Json.Fail("failed");
-          return File.ReadAllText(output, Encoding.UTF8).Trim();
+          if (code != 0 || !Secure.HasPlain(output)) return Json.Fail("failed");
+          return Encoding.UTF8.GetString(Secure.ReadPlain(output)).Trim();
         }
         finally
         {
@@ -618,9 +786,12 @@ namespace CopyPasta
       string reply;
       try
       {
-        using (NamedPipeClientStream pipe = new NamedPipeClientStream(".", Paths.PipeName, PipeDirection.InOut))
+        // Identification: the server can read who we are but cannot act as us.
+        using (NamedPipeClientStream pipe = new NamedPipeClientStream(".", Paths.PipeName, PipeDirection.InOut, PipeOptions.None, TokenImpersonationLevel.Identification))
         {
           pipe.Connect(3000);
+          // Nothing is sent before we know who is on the other end.
+          if (!Native.ServerIsHelper(pipe)) throw new IOException("the pipe is not served by the helper");
           byte[] bytes = Encoding.UTF8.GetBytes(line + "\n");
           pipe.Write(bytes, 0, bytes.Length);
           pipe.Flush();
