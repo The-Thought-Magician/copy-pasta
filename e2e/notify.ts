@@ -235,7 +235,7 @@ export async function notifyChecks(phone: Phone, stack: Stack): Promise<void> {
       [320, 568],
     ] as const) {
       await page.setViewportSize({ width, height })
-      for (const name of ['Approve', 'Deny']) {
+      for (const name of ['Approve', 'Deny', 'Later']) {
         const box = await card.getByRole('button', { name }).boundingBox()
         assert.ok(
           box &&
@@ -348,6 +348,8 @@ export async function notifyChecks(phone: Phone, stack: Stack): Promise<void> {
     assert.equal(await again.exited, 0)
     assert.match(again.output(), /"behavior":"allow"/)
     await page.getByRole('tab', { name: /More/ }).click()
+    // The Approvals page opened earlier is still the page open in More.
+    await page.getByRole('button', { name: '‹ More' }).click()
     await page.getByRole('button', { name: /^Approvals/ }).click()
     await page.getByRole('button', { name: 'Revoke' }).click()
     await page.getByRole('button', { name: 'Revoke' }).waitFor({ state: 'detached' })

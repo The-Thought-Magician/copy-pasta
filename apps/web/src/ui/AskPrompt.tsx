@@ -103,32 +103,34 @@ export function AskPrompt({ conn, asks, now = Date.now }: Props) {
       onClose={() => asks.later(current.id)}
     >
       <div ref={body} className="approve-body">
-        <p className="approve-meta">
-          {[
-            snapshot.host,
-            current.label,
-            shown.length > 1 ? `1 of ${shown.length}` : '',
-            ago(clock - current.at),
-          ]
-            .filter(Boolean)
-            .join(' · ')}
-        </p>
-        {first && <p className="approve-first">{first}</p>}
-        {more && (
-          <>
-            {open && <pre className="approve-more">{more}</pre>}
-            <button
-              type="button"
-              className="approve-fold"
-              aria-expanded={open}
-              onClick={() => setExpanded(open ? undefined : current.id)}
-            >
-              {open ? 'Hide' : 'Show all'}
-            </button>
-          </>
-        )}
-        {verified && <p className="approve-hint">Approve asks for your passkey.</p>}
-        {status}
+        <div className="approve-scroll">
+          <p className="approve-meta">
+            {[
+              snapshot.host,
+              current.label,
+              shown.length > 1 ? `1 of ${shown.length}` : '',
+              ago(clock - current.at),
+            ]
+              .filter(Boolean)
+              .join(' · ')}
+          </p>
+          {first && <p className="approve-first">{first}</p>}
+          {more && (
+            <>
+              {open && <pre className="approve-more">{more}</pre>}
+              <button
+                type="button"
+                className="approve-fold"
+                aria-expanded={open}
+                onClick={() => setExpanded(open ? undefined : current.id)}
+              >
+                {open ? 'Hide' : 'Show all'}
+              </button>
+            </>
+          )}
+          {verified && <p className="approve-hint">Approve asks for your passkey.</p>}
+          {status}
+        </div>
         <div className="approve-actions">
           <button
             type="button"
