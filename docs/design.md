@@ -197,7 +197,7 @@ The message formats are in [protocol.md](protocol.md).
   If it cannot be loaded the laptop does not list the feature and works over the relay as before.
   The offer, the answer and the ICE candidates travel as encrypted messages over the relay session, only after unlock, and only when the laptop lists `direct`. The laptop never starts it.
   Each end also sends the fingerprint of its DTLS certificate inside the session, and the other end refuses a channel whose certificate does not match.
-  ICE tries a direct pair, then your own TURN server (coturn with time limited logins that the relay mints from `TURN_URLS` and `TURN_SECRET`), and the relay session stays up and takes over when the channel ends.
+  ICE tries a direct pair, then your own TURN server (coturn or the home TURN server, with time limited logins: the laptop makes the phone's login itself, only while the phone is unlocked, so a removed phone gets none), and the relay session stays up and takes over when the channel ends.
   The two paths are merged by counter on the receiving side, and what went over the data channel is kept for a while so that it can be sent again over the relay, so a switch in either direction loses and reorders nothing.
   The phone starts it after unlock and shows `Direct`, `TURN` or `Relay`; `isFastPath()` tells the rest of the app.
   The code is in `packages/protocol/src/paths.ts` and `direct-link.ts` (shared by both ends), `apps/agent/src/direct.ts` and `rtc.ts`, `apps/web/src/net/direct.ts` and `rtc.ts`, and `apps/web/src/relay/ice.ts`.

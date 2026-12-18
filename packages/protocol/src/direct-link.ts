@@ -49,6 +49,7 @@ export function createDirectLink(deps: DirectLinkDeps): DirectLink {
   let open = false
   let peerReady: string | undefined
   let switched = false
+  let backed = false
   let candidates: { candidate: string; mid: string }[] = []
 
   function fall(tell: boolean): void {
@@ -91,6 +92,7 @@ export function createDirectLink(deps: DirectLinkDeps): DirectLink {
       open = false
       peerReady = undefined
       switched = false
+      backed = false
       candidates = []
     },
     remoteSet() {
@@ -129,6 +131,9 @@ export function createDirectLink(deps: DirectLinkDeps): DirectLink {
     },
     handle(message) {
       if (message.t === 'direct.back') {
+        // One request to send frames again is enough for an attempt; more would only make the laptop send them again and again.
+        if (backed) return
+        backed = true
         paths.resend(BigInt(message.next))
         if (peer) fall(true)
       } else if (!peer) {

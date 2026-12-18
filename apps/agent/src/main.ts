@@ -32,6 +32,7 @@ import { buildSystem, detectOs } from './system.ts'
 import { createTerminals, type SpawnPty } from './terminals.ts'
 import { realTimers } from './timers.ts'
 import { createTurnCtl } from './turnctl.ts'
+import { ownTurn } from './turnlogin.ts'
 import { webauthn } from './webauthn.ts'
 import { fetchPost, loadVapid } from './webpush.ts'
 
@@ -143,7 +144,7 @@ async function serve(): Promise<void> {
     system: system.info,
     laptop: system.laptop,
     inbox,
-    direct: rtc && { host: createRtcHost(rtc), fetch },
+    direct: rtc && { host: createRtcHost(rtc), fetch, turn: () => ownTurn(dir) },
     openSource,
     verifier: webauthn,
     timers: realTimers,

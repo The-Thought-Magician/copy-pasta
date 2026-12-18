@@ -140,6 +140,7 @@ Phone to agent:
 | `term.who`                 | `re`                                                                   |
 | `activity.get`             | `re`, and `device` (a device id) to see only that device               |
 | `direct.offer`             | `re`, `sdp` (a WebRTC offer, see "Direct path")                        |
+| `ice.get`                  | `re`                                                                   |
 
 Agent to phone:
 
@@ -172,24 +173,25 @@ Agent to phone:
 
 Agent to phone:
 
-| `t`             | Fields                                                                                    |
-| --------------- | ----------------------------------------------------------------------------------------- |
-| `state`         | `unlocked`, `host`, `terms` (list of `{ id, shell }`), and `token` when unlocked          |
-| `ok`            | `re`                                                                                      |
-| `error`         | `code`, `message`, and `re` when it answers a request                                     |
-| `clip.value`    | `text`, `secret`, and `re` when it answers `clip.get`                                     |
-| `clip.list`     | `re`, `state`, `items`                                                                    |
-| `clip.text`     | `re`, `text` (up to 64 KiB)                                                               |
-| `term.opened`   | `re`, `id`                                                                                |
-| `term.output`   | `id`, `data`                                                                              |
-| `term.exit`     | `id`                                                                                      |
-| `term.text`     | `re`, `text` (up to 64 KiB)                                                               |
-| `sys.info`      | `re`, `os` (`wsl`, `linux` or `darwin`), `power` (actions), `shells`                      |
-| `features.info` | `re`, `features` (up to 64 names)                                                         |
-| `status.info`   | `re`, `uptime` (seconds), `battery` (`{ percent, charging }` or `null`)                   |
-| `screen.part`   | `shot`, `index` (0 to 7), `data` (1 byte to 160 KiB of the picture, base64url)            |
-| `screen.image`  | `re`, `parts`, `bytes`, `width`, `height`, `left`, `top`, `desktopWidth`, `desktopHeight` |
-| `direct.answer` | `re`, `sdp` (the answer to `direct.offer`)                                                |
+| `t`             | Fields                                                                                     |
+| --------------- | ------------------------------------------------------------------------------------------ |
+| `state`         | `unlocked`, `host`, `terms` (list of `{ id, shell }`), and `token` when unlocked           |
+| `ok`            | `re`                                                                                       |
+| `error`         | `code`, `message`, and `re` when it answers a request                                      |
+| `clip.value`    | `text`, `secret`, and `re` when it answers `clip.get`                                      |
+| `clip.list`     | `re`, `state`, `items`                                                                     |
+| `clip.text`     | `re`, `text` (up to 64 KiB)                                                                |
+| `term.opened`   | `re`, `id`                                                                                 |
+| `term.output`   | `id`, `data`                                                                               |
+| `term.exit`     | `id`                                                                                       |
+| `term.text`     | `re`, `text` (up to 64 KiB)                                                                |
+| `sys.info`      | `re`, `os` (`wsl`, `linux` or `darwin`), `power` (actions), `shells`                       |
+| `features.info` | `re`, `features` (up to 64 names)                                                          |
+| `status.info`   | `re`, `uptime` (seconds), `battery` (`{ percent, charging }` or `null`)                    |
+| `screen.part`   | `shot`, `index` (0 to 7), `data` (1 byte to 160 KiB of the picture, base64url)             |
+| `screen.image`  | `re`, `parts`, `bytes`, `width`, `height`, `left`, `top`, `desktopWidth`, `desktopHeight`  |
+| `direct.answer` | `re`, `sdp` (the answer to `direct.offer`)                                                 |
+| `ice.list`      | `re`, `iceServers` (at most 4, each with `urls`, and `username` and `credential` for TURN) |
 
 Either way:
 
@@ -337,9 +339,14 @@ Rules:
   None of them extends the unlock.
 - The phone starts about 1.5 seconds after it is connected and unlocked, whatever tab is open.
   It was chosen over starting when the Screen tab or a terminal opens because that would tie the network code to the tabs, and an idle data channel costs little.
-- ICE servers: the phone and the laptop each ask the relay, `GET /api/ice` with `Authorization: Bearer <relay token>`, which must be a `device:` token. The answer is `{ "iceServers": [{ "urls": [...], "username"?, "credential"? }] }`.
-  The relay returns the STUN server (`stun:stun.l.google.com:19302` unless `ICE_STUN` says otherwise) and, when `TURN_URLS` and `TURN_SECRET` are both set, a TURN entry with a login for about 10 minutes: username `<unix expiry>:<device id>`, credential `base64(HMAC-SHA1(TURN_SECRET, username))`, which is what coturn accepts with `use-auth-secret`.
-  The laptop signs a one minute token for the device it serves. If the request fails, both use the public STUN server alone.
+- ICE servers: `GET /api/ice` with `Authorization: Bearer <relay token>`. The answer is `{ "iceServers": [{ "urls": [...], "username"?, "credential"? }] }`.
+  A phone's `device:` token gets the STUN server only (`stun:stun.l.google.com:19302` unless `ICE_STUN` says otherwise, or none), because a relay token lives for months and the relay cannot know that a phone was removed.
+  The laptop asks with its own one minute token (`device:laptop`, which no phone can have). When `TURN_URLS` and `TURN_SECRET` are both set it also gets a TURN entry with a login for about 10 minutes: username `<unix expiry>:<id>`, credential `base64(HMAC-SHA1(TURN_SECRET, username))`, which is what coturn and the home TURN server accept.
+  If the request fails, the laptop uses the public STUN server alone.
+  The phone gets its list from the laptop, in the feature `ice`: the phone sends `ice.get` (`re`) and the laptop answers `ice.list` (`re`, `iceServers`, at most 4), only while the phone is unlocked. A locked phone gets `locked`, and a laptop without WebRTC `unsupported`.
+  With the home TURN server (`turn.json` and `turn-secret` in `~/.config/copy-pasta`) the list is the STUN servers and a login that the laptop makes itself for that phone, with the phone's device id, so a phone the laptop has removed gets none. Without it the list is what the relay gave the laptop.
+  A phone without the feature, or one the laptop does not answer, uses `/api/ice` and has STUN only.
+  Both ends leave out a server whose address is written out and is on this machine or a private, link-local, shared (100.64.0.0/10), multicast or reserved range. A name is not looked up.
   ICE itself tries a direct pair first and a TURN relay candidate after that.
 
 Setting up:
@@ -361,7 +368,7 @@ Ordering:
 - Frames that went over the data channel are kept (the newest 4 MiB). The other end can ask for them again.
 - When the data channel closes or fails, when the phone locks, when a piece is bad, or when a frame is missing for 3 seconds, an end switches its own sending to the relay and sends `direct.back` with `next`, the counter it expects next.
   The one that gets `direct.back` sends again over the relay every kept frame from `next` on, switches to the relay too (answering with its own `direct.back` if it had not), and carries on.
-  A `direct.back` is handled even when the phone is locked.
+  A `direct.back` is handled even when the phone is locked, but an end acts on only one for each direct attempt, sends each kept frame again once (the kept frames are dropped after that, and when the phone locks), so a phone cannot make the laptop send the same frames again and again.
 - If a frame is still missing after 12 seconds, or the kept frames no longer reach back to `next`, the end closes the session, and the phone reconnects as it does after any lost connection. A file transfer then resumes and terminals are still in tmux.
 
 File transfer and terminal output use the same frames, so they follow all of this without knowing which path they are on.

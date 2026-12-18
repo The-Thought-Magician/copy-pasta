@@ -434,9 +434,8 @@ This section is generic; replace `turn.example.com` with your host.
    `TURN_SECRET` is the same value as `static-auth-secret`, at least 16 characters.
 5. If either variable is missing, the relay hands out no TURN server and everything works as before.
 
-The relay makes a login of the form `<expiry>:<device id>` with the password `base64(HMAC-SHA1(secret, login))`, valid for about 10 minutes, for each new connection.
-It stores nothing.
-The login goes only to a paired device that holds a valid relay token.
+The relay makes a login of the form `<expiry>:<id>` with the password `base64(HMAC-SHA1(secret, login))`, valid for about 10 minutes, and stores nothing.
+The relay gives it only to the laptop, which passes it on to a phone that is unlocked. The relay never gives a TURN login to a phone's own token, because it cannot know that a phone was removed.
 
 Cost is whatever your host charges for the machine and for the bytes that pass through it.
 Only the phone and laptop traffic of the sessions that cannot connect directly goes through it.
@@ -507,7 +506,7 @@ You also need a domain at Namecheap, and a router that can forward ports.
    ```
 
    Then deploy again.
-   The relay uses the secret to make a login that lasts 10 minutes for each phone and laptop (the "TURN REST API" scheme that coturn also uses), and hands it out with the server addresses.
+   The laptop uses the secret in `turn-secret` to make a login that lasts 10 minutes for each unlocked phone (the "TURN REST API" scheme that coturn also uses), and sends it to the phone inside the encrypted session with the server addresses, so Vercel needs no TURN variables for phones. The relay's copy only makes the laptop's own login.
    Treat `TURN_SECRET` like `RELAY_SECRET`: whoever has it can make logins for the server.
 8. Check it.
 

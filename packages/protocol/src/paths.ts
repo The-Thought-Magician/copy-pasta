@@ -22,6 +22,8 @@ export type Paths = {
   next(): bigint
   // Sends again over the relay what went over the direct path from `from` on.
   resend(from: bigint): void
+  // Drops the kept frames: nobody can ask for them again.
+  forget(): void
   close(): void
 }
 
@@ -81,6 +83,11 @@ export function createPaths(deps: PathsDeps): Paths {
     }
     if (held.size === 0) disarm()
     else arm()
+  }
+
+  function forget(): void {
+    ring = []
+    ringBytes = 0
   }
 
   return {
@@ -149,7 +156,10 @@ export function createPaths(deps: PathsDeps): Paths {
           Promise.resolve(deps.relay(entry.frame)).catch(() => undefined)
         }
       }
+      // Whatever the other end asked for is on its way over the relay, so the same frames cannot be asked for again.
+      forget()
     },
+    forget,
     close() {
       disarm()
       held.clear()

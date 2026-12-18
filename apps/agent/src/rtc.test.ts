@@ -4,6 +4,25 @@ import { describe, expect, it, vi } from 'vitest'
 import { createRtcHost, type PeerEvents, type RtcLib, toRtcServers } from './rtc.ts'
 
 describe('toRtcServers', () => {
+  it('leaves out a server on this machine or this network', () => {
+    const login = { username: 'u', credential: 'c' }
+    expect(
+      toRtcServers([
+        { urls: ['stun:192.168.1.2:3478'] },
+        { urls: ['turn:127.0.0.1:3478'], ...login },
+        { urls: ['turn:turn.example.com:3478?transport=udp', 'turn:10.0.0.5'], ...login },
+      ]),
+    ).toEqual([
+      {
+        hostname: 'turn.example.com',
+        port: 3478,
+        username: 'u',
+        password: 'c',
+        relayType: 'TurnUdp',
+      },
+    ])
+  })
+
   it('keeps STUN as it is and splits TURN into parts, so a colon in the user name is safe', () => {
     const servers: IceServer[] = [
       { urls: ['stun:stun.example.com:19302'] },
@@ -14,6 +33,7 @@ describe('toRtcServers', () => {
           'turns:[2001:db8::1]:5349?transport=tcp',
           'turns:turn.example.com',
           'http://not-a-server',
+          'turn:turn.example.com:3478?transport=sctp',
         ],
         username: '1700000000:dev',
         credential: 'secret',

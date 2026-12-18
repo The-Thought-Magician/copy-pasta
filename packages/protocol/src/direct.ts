@@ -4,6 +4,8 @@ import { MAX_FRAME } from './limits.ts'
 
 // The messages of the feature `direct`. See docs/protocol.md, "Direct path".
 export const FEATURE_DIRECT = 'direct'
+// The laptop hands out the ICE servers itself, inside the encrypted session, and only while the phone is unlocked.
+export const FEATURE_ICE = 'ice'
 export const MAX_SDP = 16 * 1024
 export const MAX_CANDIDATE = 1024
 export const STUN_DEFAULT = 'stun:stun.l.google.com:19302'
@@ -13,11 +15,19 @@ const sdp = z.string().min(1).max(MAX_SDP)
 // SHA-256 of the DTLS certificate, as SDP writes it: 32 upper case hex pairs.
 export const fingerprintSchema = z.string().regex(/^[0-9A-F]{2}(:[0-9A-F]{2}){31}$/)
 
+const iceServer = z.strictObject({
+  urls: z.array(z.string().min(1).max(256)).min(1).max(8),
+  username: z.string().max(256).optional(),
+  credential: z.string().max(256).optional(),
+})
+
 export const directPhoneMessages = [
+  z.strictObject({ t: z.literal('ice.get'), re }),
   z.strictObject({ t: z.literal('direct.offer'), re, sdp }),
 ] as const
 
 export const directAgentMessages = [
+  z.strictObject({ t: z.literal('ice.list'), re, iceServers: z.array(iceServer).max(4) }),
   z.strictObject({ t: z.literal('direct.answer'), re, sdp }),
 ] as const
 
@@ -39,11 +49,6 @@ export function sdpFingerprint(text: string): string | undefined {
   return found !== undefined && fingerprintSchema.safeParse(found).success ? found : undefined
 }
 
-const iceServer = z.strictObject({
-  urls: z.array(z.string().min(1).max(256)).min(1).max(8),
-  username: z.string().max(256).optional(),
-  credential: z.string().max(256).optional(),
-})
 export const iceServersSchema = z.strictObject({ iceServers: z.array(iceServer).max(4) })
 export type IceServer = z.infer<typeof iceServer>
 
@@ -110,4 +115,50 @@ export function createReassembler(): (piece: Uint8Array) => Uint8Array<ArrayBuff
     size = 0
     return frame
   }
+}
+
+const V4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/
+
+// Addresses a phone or laptop must not be sent to by a list it did not write itself: its own machine, its own
+// network, link-local, shared (carrier NAT), multicast and reserved ranges.
+function blockedV4(a: number, b: number): boolean {
+  return (
+    a === 0 ||
+    a === 10 ||
+    a === 127 ||
+    a >= 224 ||
+    (a === 100 && b >= 64 && b <= 127) ||
+    (a === 169 && b === 254) ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168)
+  )
+}
+
+function blockedHost(host: string): boolean {
+  const name = host.toLowerCase().replace(/\.$/, '')
+  if (name === 'localhost' || name.endsWith('.localhost')) return true
+  const v4 = V4.exec(name)
+  if (v4) return blockedV4(Number(v4[1]), Number(v4[2]))
+  if (!name.startsWith('[')) return false
+  const v6 = name.slice(1, -1)
+  const mapped = /^::ffff:(\d{1,3})\.(\d{1,3})\./.exec(v6)
+  if (mapped) return blockedV4(Number(mapped[1]), Number(mapped[2]))
+  // Loopback and unspecified, unique local (fc00::/7), link-local (fe80::/10), multicast (ff00::/8).
+  return /^(::1?|f[cd][0-9a-f]{2}:.*|fe[89ab][0-9a-f]:.*|ff[0-9a-f]{2}:.*)$/.test(v6)
+}
+
+const SERVER_HOST = /^(?:stun|turn|turns):(\[[^\]]+\]|[^:/?]+)/
+
+// The servers that are fine to use: a url whose host is an address in a blocked range is dropped, and a server
+// left with no url goes with it. A name is not looked up: only an address that is written out can be judged here.
+export function usableServers(servers: IceServer[]): IceServer[] {
+  const out: IceServer[] = []
+  for (const server of servers) {
+    const urls = server.urls.filter((url) => {
+      const host = SERVER_HOST.exec(url)?.[1]
+      return host !== undefined && !blockedHost(host)
+    })
+    if (urls.length > 0) out.push({ ...server, urls })
+  }
+  return out
 }

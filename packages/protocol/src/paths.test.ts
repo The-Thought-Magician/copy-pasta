@@ -165,6 +165,23 @@ describe('resend', () => {
     expect(counters(relayed)).toEqual([2, 3])
   })
 
+  it('sends a frame again only once, and forget drops what is kept', () => {
+    const { paths, relayed } = setup()
+    paths.useDirect(() => undefined)
+    paths.send(frame(0))
+    paths.send(frame(1))
+    relayed.length = 0
+    paths.resend(0n)
+    paths.resend(0n)
+    expect(counters(relayed)).toEqual([0, 1])
+    paths.send(frame(2))
+    paths.forget()
+    paths.forget()
+    relayed.length = 0
+    paths.resend(2n)
+    expect(relayed).toHaveLength(0)
+  })
+
   it('ignores a rejected relay send', async () => {
     const paths = createPaths({
       relay: () => Promise.reject(new Error('gone')),
