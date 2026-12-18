@@ -236,6 +236,8 @@ On Android, the phone's share menu lists copy-pasta only when the app is on the 
 After an update, open the app once so the new service worker takes over; if the menu still does not list it, remove the app from the home screen and add it again, because Android reads the manifest when the app is installed.
 A share that arrives before the new service worker is in control is not received.
 Shared items are kept on the phone for at most 10 minutes and deleted when sent or cancelled.
+At most 10 files and 100 MB together are kept.
+A website cannot plant a share: a form posted from another site is refused.
 
 ## 11. Check that it works
 
@@ -259,6 +261,7 @@ On first start the agent makes a push key and keeps it in `~/.config/copy-pasta/
 1. Update and restart the agent (see Update below), then open the app on the phone.
 2. Under Settings, choose "Turn notifications on" and allow notifications when the phone asks.
    On an iPhone the app must be on the home screen first (iOS 16.4 or later).
+   With several laptops, each one has its own switch, and turning one on or off does not change the others.
    Each kind can be set to sound, quiet or off: "Claude Code needs you", "Claude Code finished" and "A command finished".
 3. Print the hooks and add them to `~/.claude/settings.json` yourself, merged with what is already there.
    Nothing in this project edits that file.

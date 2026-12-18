@@ -122,6 +122,11 @@ The message formats are in [protocol.md](protocol.md).
   The item is deleted when it is sent, when the sheet is cancelled, and after 10 minutes.
   What a share sends uses the existing messages, so the activity log shows `clip.written`, `link.opened` or `file.received` as for any other send.
   A share that arrives while no laptop is paired is dropped and the app says so.
+  Any web page can submit a form to `/share`, so the service worker refuses a request whose `Sec-Fetch-Site` is `cross-site` or `same-site`.
+  A share from the phone's share menu is a navigation with no web page behind it, which the browser marks `none`; that reading of Fetch Metadata is from its specification and is not verified on every phone, so a phone that marks it otherwise gets no share.
+  At most 10 files and 100 MB together are kept, the same limit as a file send, and the sheet says how many were left out.
+  A new share replaces an unsent one, and the sheet then says "This replaced an earlier share that was not sent."
+  The sheet always says "Shared from another app", because the browser does not tell which app it was.
   The Content-Security-Policy is unchanged: `form-action` only covers forms in the page, not a share from the system.
 - Devices: the Devices screen lists every paired phone with its name, whether it is online, unlocked or locked, and when it was last seen.
   The list comes from the device store (`devices.json`) and the live sessions in the agent.
@@ -197,6 +202,10 @@ The message formats are in [protocol.md](protocol.md).
   The phone starts it after unlock and shows `Direct`, `TURN` or `Relay`; `isFastPath()` tells the rest of the app.
   The code is in `packages/protocol/src/paths.ts` and `direct-link.ts` (shared by both ends), `apps/agent/src/direct.ts` and `rtc.ts`, `apps/web/src/net/direct.ts` and `rtc.ts`, and `apps/web/src/relay/ice.ts`.
   Details are in `docs/protocol.md`, "Direct path".
+- Push with several laptops: a browser keeps one push subscription per service worker scope, and each laptop has its own push key.
+  So each laptop gets a scope of its own, `/l/<tag>/`, with the same `sw.js`; no page lives there and the scope only holds the subscription.
+  Turning notifications on for one laptop never ends them for another.
+  A subscription made before this change sits in the root scope and keeps working until the phone turns notifications on or off for that laptop again; it is then left behind unused.
 - Notifications (feature `notify`): the laptop sends Web Push messages itself, straight to the push service of each phone (Google, Mozilla or Apple), so the relay and Redis are not involved and Vercel never holds a push key.
   The laptop makes one VAPID key pair (P-256) on first start and keeps it in `~/.config/copy-pasta/vapid.json` (mode 0600).
   The phone asks for the public key with `push.get` after unlock, subscribes in its browser with it, and sends the subscription over the encrypted session; the laptop keeps it per device in `push.json` (mode 0600), with the choice for each kind: sound, quiet or off.

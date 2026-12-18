@@ -74,11 +74,11 @@ export async function buildAppProps(env: Env): Promise<Parameters<typeof App>[0]
     const opened = intentFromMessage(event.data)
     if (opened) intent.set(opened)
   })
-  const push = browserPush({
-    Notification: win.Notification,
-    PushManager: win.PushManager,
-    navigator: nav,
-  })
+  const pushFor = (laptop: Laptop) =>
+    browserPush(
+      { Notification: win.Notification, PushManager: win.PushManager, navigator: nav },
+      laptopTag(laptop.credentials.agentKey),
+    )
   const platform = detectPlatform(nav.userAgent)
   const protocol = win.location.protocol === 'https:' ? 'wss' : 'ws'
   const open = webSocketTransport(`${protocol}://${win.location.host}/api/ws`, env.WebSocket)
@@ -164,7 +164,7 @@ export async function buildAppProps(env: Env): Promise<Parameters<typeof App>[0]
           save: (commands) => store.saveCommands(laptop.id, commands),
         },
         schedule,
-        push,
+        push: pushFor(laptop),
         intent,
       }
     },

@@ -76,7 +76,12 @@ function setup(
   }
   const request = (
     url: string,
-    init: { method?: string; mode?: string; form?: () => Promise<FormData> } = {},
+    init: {
+      method?: string
+      mode?: string
+      site?: string
+      form?: () => Promise<FormData>
+    } = {},
   ) => {
     let response: Promise<Response> | undefined
     const event = {
@@ -84,6 +89,9 @@ function setup(
         url: `https://paste.example.com${url}`,
         method: init.method ?? 'GET',
         mode: init.mode ?? 'no-cors',
+        headers: {
+          get: (name: string) => (name === 'Sec-Fetch-Site' ? (init.site ?? null) : null),
+        },
         formData: init.form ?? (async () => new FormData()),
       },
       respondWith: (p: Promise<Response>) => (response = p),
@@ -176,6 +184,24 @@ describe('installWorker', () => {
       expect(kept[0]).toMatchObject({ text: 'hello', at: 42 })
       expect(kept[0]?.files[0]?.name).toBe('x.txt')
       expect(fetchMock).not.toHaveBeenCalled()
+    })
+
+    it('keeps a share from the share menu, which has no site behind it', async () => {
+      for (const site of ['none', 'same-origin', undefined]) {
+        const { request, kept } = setup()
+        await request('/share', { method: 'POST', form: form(), ...(site ? { site } : {}) })
+        expect(kept).toHaveLength(1)
+      }
+    })
+
+    it('refuses a form posted by a web page on another site, and still opens the app', async () => {
+      for (const site of ['cross-site', 'same-site']) {
+        const { request, kept, shares } = setup()
+        const response = await request('/share', { method: 'POST', form: form(), site })
+        expect(response?.status).toBe(303)
+        expect(shares.put).not.toHaveBeenCalled()
+        expect(kept).toHaveLength(0)
+      }
     })
 
     it('opens the app even when the share held nothing, or could not be read or kept', async () => {

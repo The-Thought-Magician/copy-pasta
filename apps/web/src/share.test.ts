@@ -41,6 +41,20 @@ describe('the share store', () => {
     expect((await store.load(NOW))?.text).toBe('second')
   })
 
+  it('tells that a share replaced one that was not sent, but not after ten minutes', async () => {
+    const store = openShareStore(new IDBFactory())
+    await store.put(item())
+    expect((await store.load(NOW))?.replaced).toBeUndefined()
+    await store.put({ ...item(NOW + 5000), text: 'second' })
+    expect(await store.load(NOW + 5000)).toMatchObject({ text: 'second', replaced: true })
+    await store.put(item(NOW + 5000 + SHARE_TTL_MS + 1))
+    expect((await store.load(NOW + 5000 + SHARE_TTL_MS + 1))?.replaced).toBeUndefined()
+    await store.clear()
+    await store.put(item())
+    await store.put(item(NOW - 1))
+    expect((await store.load(NOW))?.replaced).toBeUndefined()
+  })
+
   it('drops an item after ten minutes, and deletes it', async () => {
     const store = openShareStore(new IDBFactory())
     await store.put(item())
@@ -90,12 +104,28 @@ describe('sharedFromForm', () => {
     expect(sharedFromForm(form, NOW)).toBeUndefined()
   })
 
+  it('keeps files only up to 100 MB together, and says how many were left out', () => {
+    const big = (name: string, size: number) =>
+      Object.defineProperty(new File(['x'], name), 'size', { value: size })
+    const form = new FormData()
+    form.append('files', big('a', 60 * 1024 * 1024))
+    form.append('files', big('b', 60 * 1024 * 1024))
+    form.append('files', big('c', 1))
+    const shared = sharedFromForm(form, NOW)
+    expect(shared?.files.map((f) => f.name)).toEqual(['a'])
+    expect(shared?.left).toBe(2)
+    const fits = new FormData()
+    fits.append('files', big('a', 100 * 1024 * 1024))
+    expect(sharedFromForm(fits, NOW)?.left).toBeUndefined()
+  })
+
   it('keeps at most ten files and cuts a huge text', () => {
     const form = new FormData()
     for (let i = 0; i < MAX_SHARED_FILES + 3; i += 1) form.append('files', new File(['x'], `${i}`))
     form.set('text', 'x'.repeat(200_000))
     const shared = sharedFromForm(form, NOW)
     expect(shared?.files).toHaveLength(MAX_SHARED_FILES)
+    expect(shared?.left).toBe(3)
     expect(shared?.text).toHaveLength(100_000)
   })
 })

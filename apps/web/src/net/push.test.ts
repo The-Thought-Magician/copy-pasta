@@ -3,7 +3,13 @@ import { describe, expect, it, vi } from 'vitest'
 import { browserPush, type PushEnv } from './push.ts'
 
 function setup(
-  options: { keys?: boolean; existing?: boolean; noWorker?: boolean; noApi?: boolean } = {},
+  options: {
+    keys?: boolean
+    existing?: boolean
+    noWorker?: boolean
+    noApi?: boolean
+    state?: 'installing' | 'redundant'
+  } = {},
 ) {
   const unsubscribed = vi.fn(async () => true)
   const subscribe = vi.fn(
@@ -17,16 +23,39 @@ function setup(
   const getSubscription = vi.fn(async () =>
     options.existing ? { endpoint: 'old', getKey: () => null, unsubscribe: unsubscribed } : null,
   )
-  const ready = Promise.resolve({ pushManager: { getSubscription, subscribe } })
+  const listeners: (() => void)[] = []
+  const worker = {
+    state: options.state ? 'installing' : 'activated',
+    addEventListener: (_type: 'statechange', handler: () => void) => listeners.push(handler),
+  }
+  const finish = (state: string) => {
+    worker.state = state
+    for (const handler of listeners) handler()
+  }
+  const pushManager = { getSubscription, subscribe }
+  const register = vi.fn(async (_url: string, _options: { scope: string }) => ({
+    active: options.state ? null : worker,
+    waiting: null,
+    installing: options.state ? worker : null,
+    pushManager,
+  }))
   const notification = {
     permission: 'default' as const,
     requestPermission: vi.fn(async () => 'granted' as const),
   }
   const env: PushEnv = {
     ...(options.noApi ? {} : { Notification: notification, PushManager: class {} }),
-    navigator: options.noWorker ? {} : { serviceWorker: { ready } },
+    navigator: options.noWorker ? {} : { serviceWorker: { register } },
   }
-  return { push: browserPush(env), subscribe, unsubscribed, notification }
+  return {
+    push: browserPush(env, Promise.resolve('ab12cd34')),
+    subscribe,
+    unsubscribed,
+    notification,
+    register,
+    finish,
+    listeners,
+  }
 }
 
 describe('browserPush', () => {
@@ -87,5 +116,31 @@ describe('browserPush', () => {
   it('fails to subscribe without a service worker', async () => {
     const { push } = setup({ noWorker: true })
     await expect(push.subscribe('x')).rejects.toThrow('no service worker')
+  })
+
+  it('uses a scope of its own for each laptop, so that laptops do not end each other', async () => {
+    const { push, register } = setup()
+    await push.subscribe(toBase64Url(new Uint8Array(65)))
+    await push.unsubscribe()
+    expect(register).toHaveBeenCalledWith('/sw.js', { scope: '/l/ab12cd34/' })
+  })
+
+  it('waits for the worker of the scope to be active before it subscribes', async () => {
+    const { push, subscribe, finish, listeners } = setup({ state: 'installing' })
+    const done = push.subscribe(toBase64Url(new Uint8Array(65)))
+    await vi.waitFor(() => expect(listeners).toHaveLength(1))
+    expect(subscribe).not.toHaveBeenCalled()
+    finish('installing')
+    finish('activated')
+    await done
+    expect(subscribe).toHaveBeenCalledOnce()
+  })
+
+  it('stops waiting when the worker becomes redundant', async () => {
+    const { push, finish, listeners } = setup({ state: 'installing' })
+    const done = push.unsubscribe()
+    await vi.waitFor(() => expect(listeners).toHaveLength(1))
+    finish('redundant')
+    await done
   })
 })

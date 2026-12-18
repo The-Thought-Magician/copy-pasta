@@ -1,5 +1,5 @@
 import { MAX_TEXT } from '@copy-pasta/protocol'
-import { act, render, screen } from '@testing-library/react'
+import { act, cleanup, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { FakeConnection } from '../../test/fake-connection.ts'
@@ -72,6 +72,20 @@ describe('ShareSheet with text', () => {
     expect(s.conn.waiting).toHaveLength(0)
     expect(s.conn.sent).toHaveLength(0)
     expect(screen.queryByRole('button', { name: 'Open on laptop' })).toBeNull()
+  })
+
+  it('says it came from another app, and notes a replaced share and files left out', () => {
+    setup(text('hi'))
+    expect(screen.getByText('Shared from another app')).toBeTruthy()
+    expect(screen.queryByText(/replaced an earlier share/)).toBeNull()
+    expect(screen.queryByText(/left out/)).toBeNull()
+    cleanup()
+    setup(text('hi', { replaced: true, left: 1 }))
+    expect(screen.getByText('This replaced an earlier share that was not sent.')).toBeTruthy()
+    expect(screen.getByText(/1 file was left out/)).toBeTruthy()
+    cleanup()
+    setup(text('hi', { left: 3 }))
+    expect(screen.getByText(/3 files were left out/)).toBeTruthy()
   })
 
   it('cuts a long preview but sends all of the text', async () => {
