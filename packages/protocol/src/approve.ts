@@ -11,11 +11,15 @@ const re = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/)
 // Rules and their edits, session rules and the Claude sessions list, and the history of answers.
 export const FEATURE_APPROVE_RULES = 'approve.rules'
 export const FEATURE_APPROVE_SESSIONS = 'approve.sessions'
+// `ask.session`: allow a tool in a terminal until it ends, with a passkey.
+export const FEATURE_APPROVE_SESSION = 'approve.session'
+// `ask.where`: the working folder of each waiting question.
+export const FEATURE_APPROVE_WHERE = 'approve.where'
 export const FEATURE_APPROVE_HISTORY = 'approve.history'
 
 export const MAX_RULE_TEXT = 300
 export const MAX_RULES = 50
-export const MAX_HISTORY = 50
+export const MAX_APPROVAL_HISTORY = 50
 export const MAX_UNTIL = 64
 export const MAX_CLAUDE_SESSIONS = 16
 
@@ -78,87 +82,85 @@ function cleanPath(prefix: string): string | { error: string } {
 }
 
 // What the passkey signs to allow a tool in a terminal until it ends: bound to the question and a single-use nonce.
-export function approveUntilChallenge(
+// A different label from an Approve, so that an Approve assertion cannot start a rule.
+export function approveSessionChallenge(
   askId: string,
   nonce: string,
 ): Promise<Uint8Array<ArrayBuffer>> {
-  return sha256(
-    lengthPrefixed(utf8('copypasta approve-until v1'), fromBase64Url(askId), fromBase64Url(nonce)),
-  )
+  return sha256(lengthPrefixed(utf8('cp-ask-session'), fromBase64Url(askId), fromBase64Url(nonce)))
 }
 
-// What the passkey signs to add a rule, or to change `old` into `rule`: bound to both texts and a single-use nonce.
-export function ruleChallenge(
-  rule: string,
-  old: string | undefined,
-  nonce: string,
-): Promise<Uint8Array<ArrayBuffer>> {
-  return sha256(
-    lengthPrefixed(utf8('copypasta rule v1'), utf8(rule), utf8(old ?? ''), fromBase64Url(nonce)),
-  )
+// What the passkey signs to add a default rule: bound to the rule text and a single-use nonce.
+export function ruleChallenge(rule: string, nonce: string): Promise<Uint8Array<ArrayBuffer>> {
+  return sha256(lengthPrefixed(utf8('cp-rule-add'), utf8(rule), fromBase64Url(nonce)))
 }
 
 const text = (max: number) => z.string().max(max)
 const ruleText = z.string().min(1).max(MAX_RULE_TEXT)
+const at = z.number().int().min(0)
 
 export const CLAUDE_STATES = ['working', 'waiting', 'done'] as const
 
-export const approvalsState = z.strictObject({
-  // Where each waiting question runs, which the question itself does not say.
-  waiting: z.array(z.strictObject({ id: idSchema, cwd: text(1000).nullable() })).max(MAX_ASKS),
-  sessions: z
-    .array(
-      z.strictObject({
-        term: idSchema,
-        label: text(64),
-        state: z.enum(CLAUDE_STATES),
-        at: z.number().int().min(0),
-      }),
-    )
-    .max(MAX_CLAUDE_SESSIONS),
-  until: z
-    .array(
-      z.strictObject({
-        id: idSchema,
-        tool: text(64),
-        term: idSchema,
-        label: text(64),
-        at: z.number().int().min(0),
-      }),
-    )
-    .max(MAX_UNTIL),
-  rules: z.array(ruleText).max(MAX_RULES),
-  history: z
-    .array(
-      z.strictObject({
-        at: z.number().int().min(0),
-        tool: text(64),
-        label: text(64).nullable(),
-        allow: z.boolean(),
-        by: text(64),
-      }),
-    )
-    .max(MAX_HISTORY),
+export const claudeSessionSchema = z.strictObject({
+  terminal: idSchema,
+  label: text(64),
+  state: z.enum(CLAUDE_STATES),
+  since: at,
 })
-export type ApprovalsState = z.infer<typeof approvalsState>
+export const sessionRuleSchema = z.strictObject({
+  id: idSchema,
+  tool: text(64),
+  terminal: idSchema,
+  label: text(64),
+  at,
+})
+export const answerSchema = z.strictObject({
+  at,
+  tool: text(64),
+  label: text(64).nullable(),
+  allow: z.boolean(),
+  by: text(64),
+})
+export type ClaudeSession = z.infer<typeof claudeSessionSchema>
+export type SessionRule = z.infer<typeof sessionRuleSchema>
+export type Answer = z.infer<typeof answerSchema>
 
 export const approvePhoneMessages = [
-  z.strictObject({ t: z.literal('appr.get'), re }),
-  z.strictObject({ t: z.literal('ask.until'), re, id: idSchema, assertion: assertionSchema }),
-  z.strictObject({ t: z.literal('until.revoke'), re, id: idSchema }),
-  z.strictObject({ t: z.literal('rule.begin'), re, rule: ruleText, old: ruleText.optional() }),
-  z.strictObject({
-    t: z.literal('rule.set'),
-    re,
-    rule: ruleText,
-    old: ruleText.optional(),
-    assertion: assertionSchema,
-  }),
+  z.strictObject({ t: z.literal('ask.session'), re, id: idSchema, assertion: assertionSchema }),
+  z.strictObject({ t: z.literal('rules.get'), re }),
+  z.strictObject({ t: z.literal('rule.begin'), re, rule: ruleText }),
+  z.strictObject({ t: z.literal('rule.add'), re, rule: ruleText, assertion: assertionSchema }),
   z.strictObject({ t: z.literal('rule.remove'), re, rule: ruleText }),
+  z.strictObject({ t: z.literal('rule.revoke'), re, id: idSchema }),
+  z.strictObject({ t: z.literal('claude.get'), re }),
+  z.strictObject({ t: z.literal('answers.get'), re }),
+  z.strictObject({ t: z.literal('ask.where'), re }),
 ] as const
 
+// After a `.get`, the laptop sends the same list again, without `re`, whenever it changes.
+const again = re.optional()
 export const approveAgentMessages = [
-  // The answer to `appr.get`, and after it, unasked, every time something in it changes.
-  z.strictObject({ t: z.literal('appr.state'), re: re.optional(), ...approvalsState.shape }),
+  z.strictObject({
+    t: z.literal('rules.list'),
+    re: again,
+    defaults: z.array(ruleText).max(MAX_RULES),
+    sessions: z.array(sessionRuleSchema).max(MAX_UNTIL),
+  }),
   z.strictObject({ t: z.literal('rule.challenge'), re, nonce: b64uSchema(32) }),
+  z.strictObject({
+    t: z.literal('claude.list'),
+    re: again,
+    sessions: z.array(claudeSessionSchema).max(MAX_CLAUDE_SESSIONS),
+  }),
+  z.strictObject({
+    t: z.literal('answers.list'),
+    re: again,
+    items: z.array(answerSchema).max(MAX_APPROVAL_HISTORY),
+  }),
+  // Where each waiting question runs, which the question itself does not say.
+  z.strictObject({
+    t: z.literal('ask.wheres'),
+    re: again,
+    items: z.array(z.strictObject({ id: idSchema, cwd: text(1000).nullable() })).max(MAX_ASKS),
+  }),
 ] as const

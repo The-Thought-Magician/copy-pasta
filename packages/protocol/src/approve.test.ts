@@ -1,11 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import {
-  approvalsState,
-  approveUntilChallenge,
-  MAX_RULE_TEXT,
-  parseRule,
-  ruleChallenge,
-} from './approve.ts'
+import { approveSessionChallenge, MAX_RULE_TEXT, parseRule, ruleChallenge } from './approve.ts'
 import { randomId, toBase64Url } from './bytes.ts'
 import { assertion } from './fixtures.ts'
 import { AgentMessage, PhoneMessage } from './messages.ts'
@@ -66,65 +60,70 @@ describe('parseRule', () => {
 
 describe('challenges', () => {
   it('are bound to what they approve', async () => {
-    const a = await ruleChallenge('Read', undefined, nonce)
-    expect(await ruleChallenge('Read', undefined, nonce)).toEqual(a)
-    expect(await ruleChallenge('Write', undefined, nonce)).not.toEqual(a)
-    expect(await ruleChallenge('Read', 'Write', nonce)).not.toEqual(a)
-    expect(await ruleChallenge('Read', undefined, toBase64Url(new Uint8Array(32)))).not.toEqual(a)
-    // "ab" + "" is not "a" + "b".
-    expect(await ruleChallenge('ab', '', nonce)).not.toEqual(await ruleChallenge('a', 'b', nonce))
+    const a = await ruleChallenge('Read', nonce)
+    expect(await ruleChallenge('Read', nonce)).toEqual(a)
+    expect(await ruleChallenge('Write', nonce)).not.toEqual(a)
+    expect(await ruleChallenge('Read', toBase64Url(new Uint8Array(32)))).not.toEqual(a)
   })
 
   it('make an Approve assertion useless for a longer approval', async () => {
-    expect(await approveUntilChallenge(id, nonce)).not.toEqual(await approveChallenge(id, nonce))
+    expect(await approveSessionChallenge(id, nonce)).not.toEqual(await approveChallenge(id, nonce))
   })
 })
 
 describe('messages', () => {
-  const empty = { waiting: [], sessions: [], until: [], rules: [], history: [] }
-
   it('accept the phone requests', () => {
     for (const message of [
-      { t: 'appr.get', re: 'a' },
-      { t: 'ask.until', re: 'a', id, assertion },
-      { t: 'until.revoke', re: 'a', id },
+      { t: 'ask.session', re: 'a', id, assertion },
+      { t: 'rules.get', re: 'a' },
       { t: 'rule.begin', re: 'a', rule: 'Read' },
-      { t: 'rule.begin', re: 'a', rule: 'Read', old: 'Write' },
-      { t: 'rule.set', re: 'a', rule: 'Read', assertion },
-      { t: 'rule.set', re: 'a', rule: 'Read', old: 'Write', assertion },
+      { t: 'rule.add', re: 'a', rule: 'Read', assertion },
       { t: 'rule.remove', re: 'a', rule: 'Read' },
+      { t: 'rule.revoke', re: 'a', id },
+      { t: 'claude.get', re: 'a' },
+      { t: 'answers.get', re: 'a' },
+      { t: 'ask.where', re: 'a' },
     ]) {
       expect(PhoneMessage.parse(message)).toEqual(message)
     }
   })
 
-  it('accept the laptop answers', () => {
-    const full = {
-      waiting: [{ id, cwd: '/home/me/app' }],
-      sessions: [{ term: id, label: 'zsh 1', state: 'working', at: 1 }],
-      until: [{ id, tool: 'Bash', term: id, label: 'zsh 1', at: 2 }],
-      rules: ['Read', 'Bash: git status'],
-      history: [{ at: 3, tool: 'Bash', label: null, allow: true, by: 'default rule' }],
-    }
+  it('accept the laptop answers, with or without re', () => {
+    const session = { id, tool: 'Bash', terminal: id, label: 'zsh 1', at: 2 }
+    const item = { at: 3, tool: 'Bash', label: null, allow: true, by: 'default rule' }
     for (const message of [
-      { t: 'appr.state', re: 'a', ...full },
-      { t: 'appr.state', ...empty },
+      { t: 'rules.list', re: 'a', defaults: ['Read'], sessions: [session] },
+      { t: 'rules.list', defaults: [], sessions: [] },
       { t: 'rule.challenge', re: 'a', nonce },
+      {
+        t: 'claude.list',
+        re: 'a',
+        sessions: [{ terminal: id, label: 'zsh 1', state: 'working', since: 1 }],
+      },
+      { t: 'claude.list', sessions: [] },
+      { t: 'answers.list', re: 'a', items: [item] },
+      {
+        t: 'ask.wheres',
+        items: [
+          { id, cwd: '/home/me/app' },
+          { id, cwd: null },
+        ],
+      },
     ]) {
       expect(AgentMessage.parse(message)).toEqual(message)
     }
-    expect(approvalsState.parse(full)).toEqual(full)
   })
 
   it('refuse extra fields and bad values', () => {
-    expect(() => PhoneMessage.parse({ t: 'appr.get', re: 'a', extra: 1 })).toThrow()
+    expect(() => PhoneMessage.parse({ t: 'rules.get', re: 'a', extra: 1 })).toThrow()
     expect(() => PhoneMessage.parse({ t: 'rule.remove', re: 'a', rule: '' })).toThrow()
-    expect(() => AgentMessage.parse({ t: 'appr.state', ...empty, command: 'ls' })).toThrow()
+    expect(() =>
+      AgentMessage.parse({ t: 'rules.list', defaults: [], sessions: [], command: 'ls' }),
+    ).toThrow()
     expect(() =>
       AgentMessage.parse({
-        t: 'appr.state',
-        ...empty,
-        sessions: [{ term: id, label: 'x', state: 'idle', at: 1 }],
+        t: 'claude.list',
+        sessions: [{ terminal: id, label: 'x', state: 'idle', since: 1 }],
       }),
     ).toThrow()
   })
