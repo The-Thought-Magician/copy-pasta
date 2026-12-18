@@ -139,7 +139,7 @@ export function setPinScript(): string {
       // A new file each time, with its ACL given at creation, so no older file or link is ever written through.
       'function Put($path, $content) { [IO.File]::Delete($path); $lock = New-Object Security.AccessControl.FileSecurity; $lock.SetAccessRuleProtection($true, $false); ' +
         "$lock.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule((New-Object Security.Principal.SecurityIdentifier 'S-1-5-18'), 'FullControl', 'Allow'))); " +
-        '$stream = New-Object IO.FileStream($path, [IO.FileMode]::CreateNew, [IO.FileSystemRights]::Write, [IO.FileShare]::None, 4096, [IO.FileOptions]::None, $lock); ' +
+        '$stream = New-Object IO.FileStream($path, [IO.FileMode]::CreateNew, [Security.AccessControl.FileSystemRights]::Write, [IO.FileShare]::None, 4096, [IO.FileOptions]::None, $lock); ' +
         'try { $stream.Write($content, 0, $content.Length) } finally { $stream.Dispose() } }',
       "Put (Join-Path $data 'pin.ent') $entropy",
       "Put (Join-Path $data 'pin.dat') $blob",

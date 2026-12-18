@@ -92,7 +92,7 @@ const DATA_FOLDER = [
 const PUT_SECRET =
   'function Put($path, $content) { [IO.File]::Delete($path); $lock = New-Object Security.AccessControl.FileSecurity; $lock.SetAccessRuleProtection($true, $false); ' +
   "foreach ($rule in @(@('S-1-5-18', 'FullControl'), @('S-1-5-32-544', 'FullControl'), @($svc, 'Read'))) { $lock.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule((New-Object Security.Principal.SecurityIdentifier $rule[0]), $rule[1], 'Allow'))) }; " +
-  '$stream = New-Object IO.FileStream($path, [IO.FileMode]::CreateNew, [IO.FileSystemRights]::Write, [IO.FileShare]::None, 4096, [IO.FileOptions]::None, $lock); ' +
+  '$stream = New-Object IO.FileStream($path, [IO.FileMode]::CreateNew, [Security.AccessControl.FileSystemRights]::Write, [IO.FileShare]::None, 4096, [IO.FileOptions]::None, $lock); ' +
   'try { $stream.Write($content, 0, $content.Length) } finally { $stream.Dispose() } }'
 
 const STOP_SERVICE = [
