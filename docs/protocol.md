@@ -458,11 +458,15 @@ The laptop lists `approve.verify` next to `approve` when it takes this.
 A phone that sees `approve` without `approve.verify` (an older laptop) approves with `ask.answer`, as before.
 An older phone sends `ask.answer` with `allow: true` to a newer laptop and gets `passkey_required`, so it can Deny but not Approve until it is updated; the web app updates on each load.
 
-The push itself is a Web Push message (RFC 8030, encrypted as RFC 8291 `aes128gcm`, signed as RFC 8292 VAPID), whose decrypted body is the JSON `{ k, host, term, label, tool?, ask?, quiet }`.
+The push itself is a Web Push message (RFC 8030, encrypted as RFC 8291 `aes128gcm`, signed as RFC 8292 VAPID), whose decrypted body is the JSON `{ k, host, laptop, term, label, tool?, ask?, quiet }`.
+`laptop` is the laptop's tag, the first 8 hex digits of the SHA-256 of its public key, which the phone has stored for it; it holds nothing secret and tells a phone with several laptops which one sent the push.
+A phone that does not know `laptop` ignores it, because it reads only the fields it knows.
 `k` is `needs`, `done` or `command`, `host` the laptop name, `term` and `label` the terminal or `null`, `tool` the tool name and `ask` the question id (only for a question), and `quiet` whether the phone chose a silent one.
 The service worker builds the fixed title from `k` and `host`.
 It reads nothing else into a notification, and shows a plain message for a body it cannot read.
 Tapping the notification, or Approve or Deny on it, opens `/?term=<id>`, `/?ask=<id>` or `/?ask=<id>&answer=allow|deny`, or tells a running app the same through `postMessage`.
+The address starts with `laptop=<tag>` when the push had one, as in `/?laptop=<tag>&term=<id>`.
+The app opens the laptop with that tag before it unlocks or shows anything, and stays on the current laptop when no paired laptop has the tag.
 Approve and Deny only open the app: Deny is `ask.answer`, and Approve starts the passkey check above, once the app is unlocked and shows the request.
 
 ## Saved commands

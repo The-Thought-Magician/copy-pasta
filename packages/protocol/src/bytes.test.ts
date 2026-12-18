@@ -4,6 +4,7 @@ import {
   concat,
   fromBase64Url,
   fromUtf8,
+  laptopTag,
   lengthPrefixed,
   randomBytes,
   randomId,
@@ -79,6 +80,15 @@ describe('concat and lengthPrefixed', () => {
     const a = lengthPrefixed(utf8('ab'), utf8('c'))
     const b = lengthPrefixed(utf8('a'), utf8('bc'))
     expect(bytesEqual(a, b)).toBe(false)
+  })
+})
+
+describe('laptopTag', () => {
+  it('is the first 8 hex digits of the SHA-256 of the key, and differs per key', async () => {
+    const tag = await laptopTag(utf8('abc'))
+    expect(tag).toBe('ba7816bf')
+    expect(tag).toMatch(/^[0-9a-f]{8}$/)
+    expect(await laptopTag(utf8('abd'))).not.toBe(tag)
   })
 })
 

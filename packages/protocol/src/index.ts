@@ -11,6 +11,7 @@ export {
   bytesEqual,
   fromBase64Url,
   fromUtf8,
+  laptopTag,
   randomBytes,
   randomId,
   sha256,

@@ -10,6 +10,7 @@ type Parsed = {
   label: string | undefined
   tool: string | undefined
   ask: string | undefined
+  laptop: string | undefined
   quiet: boolean
 }
 
@@ -47,6 +48,7 @@ const TITLES: Record<PushKind, string> = {
 }
 const KINDS = Object.keys(TITLES)
 const ID = /^[A-Za-z0-9_-]{22}$/
+const TAG = /^[0-9a-f]{8}$/
 
 function text(value: unknown, max: number): string | undefined {
   return typeof value === 'string' && value.length > 0 && value.length <= max ? value : undefined
@@ -62,6 +64,7 @@ function parse(data: unknown): Parsed {
     label: text(value.label, 64),
     tool: text(value.tool, 64),
     ask: id(value.ask),
+    laptop: typeof value.laptop === 'string' && TAG.test(value.laptop) ? value.laptop : undefined,
     quiet: value.quiet === true,
   }
 }
@@ -87,7 +90,7 @@ export function showPush(scope: NotifyScope, event: PushEventLike): void {
     tag: push.ask ? `ask-${push.ask}` : `${push.kind ?? 'other'}-${push.term ?? 'any'}`,
     renotify: true,
     silent: push.quiet,
-    data: { term: push.term, ask: push.ask },
+    data: { term: push.term, ask: push.ask, laptop: push.laptop },
     // Approve and Deny only open the app, which asks for the passkey before anything is sent.
     actions: push.ask
       ? [
@@ -107,8 +110,9 @@ function addressOf(intent: Record<string, string>): string {
 // Opens the app on what the notification was about. A running app is told, so that it keeps its connection.
 export function openFromNotification(scope: NotifyScope, event: ClickEventLike): void {
   event.notification.close()
-  const data = (event.notification.data ?? {}) as { term?: string; ask?: string }
+  const data = (event.notification.data ?? {}) as { term?: string; ask?: string; laptop?: string }
   const intent: Record<string, string> = {}
+  if (data.laptop && TAG.test(data.laptop)) intent.laptop = data.laptop
   if (data.term && ID.test(data.term)) intent.term = data.term
   if (data.ask && ID.test(data.ask)) {
     intent.ask = data.ask

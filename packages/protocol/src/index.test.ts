@@ -66,6 +66,7 @@ describe('public API', () => {
         'createReassembler',
         'decodeFrame',
         'decodeMessage',
+        'laptopTag',
         'decodeToAgent',
         'decodeToConn',
         'describeAction',

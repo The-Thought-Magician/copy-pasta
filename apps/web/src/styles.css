@@ -285,11 +285,6 @@ textarea:not(.xterm-helper-textarea) {
   border: 0;
 }
 
-.visually-hidden:focus-visible + .btn {
-  outline: 3px solid var(--accent);
-  outline-offset: 2px;
-}
-
 .code {
   font-size: 2rem;
   font-weight: 700;
@@ -840,4 +835,10 @@ textarea:not(.xterm-helper-textarea) {
 .saved-commands-note {
   color: var(--muted);
   font-size: 0.9rem;
+}
+
+/* After the rules for .btn inside other classes, so that the focus ring is the more specific last word. */
+.visually-hidden:focus-visible + .btn {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
 }

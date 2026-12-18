@@ -1,5 +1,5 @@
 import { generateKeyPairSync } from 'node:crypto'
-import { DEFAULT_MODES, type PushModes, toBase64Url } from '@copy-pasta/protocol'
+import { DEFAULT_MODES, laptopTag, type PushModes, toBase64Url } from '@copy-pasta/protocol'
 import { describe, expect, it } from 'vitest'
 import { FakeTerminals } from '../test/fakes.ts'
 import { decrypt, phone } from '../test/webpush.ts'
@@ -41,6 +41,7 @@ async function setup(
     devices,
     terminals,
     host: 'LAPTOP-EXAMPLE',
+    agentKey: AGENT_KEY,
     unixShell: options.os ?? 'zsh',
     subject: 'https://paste.example.com',
     now: () => 1_700_000_000_000,
@@ -50,6 +51,8 @@ async function setup(
 }
 
 const modes = (change: Partial<PushModes>): PushModes => ({ ...DEFAULT_MODES, ...change })
+
+const AGENT_KEY = new Uint8Array([4, 9, 8, 7, 6])
 
 describe('subscriptions', () => {
   it('turns on, changes the kinds and turns off, per device', async () => {
@@ -106,6 +109,7 @@ describe('notify', () => {
     expect(JSON.parse(decrypt(posted[0]?.body as Uint8Array, ua))).toEqual({
       k: 'needs',
       host: 'LAPTOP-EXAMPLE',
+      laptop: await laptopTag(AGENT_KEY),
       term: A,
       label: 'zsh 1',
       tool: 'Bash',

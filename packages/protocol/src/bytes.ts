@@ -87,6 +87,12 @@ export function randomId(): string {
   return toBase64Url(randomBytes(16))
 }
 
+// A short public tag of a laptop, from its public key: the first 8 hex digits of the key's SHA-256.
+// A push carries it so that the phone knows which laptop sent it; it holds nothing secret.
+export async function laptopTag(agentKey: Uint8Array): Promise<string> {
+  return toHex((await sha256(agentKey)).subarray(0, 4))
+}
+
 export async function sha256(...parts: Uint8Array[]): Promise<Uint8Array<ArrayBuffer>> {
   return new Uint8Array(await crypto.subtle.digest('SHA-256', concat(...parts)))
 }

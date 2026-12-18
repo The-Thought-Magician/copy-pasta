@@ -114,6 +114,36 @@ describe('push', () => {
   })
 })
 
+describe('the laptop tag', () => {
+  it('is kept from the push for the tap, and a malformed one is dropped', async () => {
+    const { shown, push } = setup()
+    await push({ k: 'done', host: 'H', laptop: 'ab12cd34', term: A, label: 'zsh 1', quiet: false })
+    await push({ k: 'done', host: 'H', laptop: 'AB12CD34', term: A, label: 'zsh 1', quiet: false })
+    await push({ k: 'done', host: 'H', laptop: 5, term: A, label: 'zsh 1', quiet: false })
+    expect(shown[0]?.options).toMatchObject({ data: { laptop: 'ab12cd34', term: A } })
+    expect(shown[1]?.options).toMatchObject({ data: { laptop: undefined } })
+    expect(shown[2]?.options).toMatchObject({ data: { laptop: undefined } })
+  })
+
+  it('goes in the address first, so the app opens that laptop', async () => {
+    const { click, opened } = setup()
+    await click('', { laptop: 'ab12cd34', term: A })
+    await click('', { laptop: 'nope', term: A })
+    await click('', { laptop: 'ab12cd34' })
+    expect(opened).toEqual([`/?laptop=ab12cd34&term=${A}`, `/?term=${A}`, '/?laptop=ab12cd34'])
+  })
+
+  it('goes to an app that is already open', async () => {
+    const postMessage = vi.fn()
+    const { click } = setup([{ focus: async () => undefined, postMessage }])
+    await click('', { laptop: 'ab12cd34', term: A })
+    expect(postMessage).toHaveBeenCalledWith({
+      copypasta: 'open',
+      intent: { laptop: 'ab12cd34', term: A },
+    })
+  })
+})
+
 describe('notificationclick', () => {
   it('opens the app on the terminal when it is not open', async () => {
     const { click, opened } = setup()

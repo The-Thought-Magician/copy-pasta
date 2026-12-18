@@ -1,4 +1,4 @@
-import { generateIdentity } from '@copy-pasta/protocol'
+import { generateIdentity, laptopTag } from '@copy-pasta/protocol'
 import { IDBFactory } from 'fake-indexeddb'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { FakeConnection } from '../test/fake-connection.ts'
@@ -113,6 +113,7 @@ describe('buildAppProps', () => {
     const props = await buildAppProps(e.env)
     expect(props.laptops[0]?.credentials.deviceId).toBe('dev1')
     expect(props.selectedId).toBe(props.laptops[0]?.id)
+    expect(await props.tagOf(props.laptops[0] as Laptop)).toBe(await laptopTag(identity.publicKey))
     const services = props.startSession(props.laptops[0] as Laptop)
     services.conn.start()
     await vi.waitFor(() => expect(FakeSocket.instances).toHaveLength(1))

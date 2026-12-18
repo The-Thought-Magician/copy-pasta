@@ -1,5 +1,6 @@
 import {
   DEFAULT_MODES,
+  laptopTag,
   type PushKind,
   type PushModes,
   type PushSubscription,
@@ -16,6 +17,8 @@ export type TerminalRef = { pane: string } | { id: string }
 export type PushPayload = {
   k: PushKind
   host: string
+  // The laptop's public tag, so that a phone with several laptops opens the right one.
+  laptop: string
   term: string | null
   label: string | null
   // The tool name only, never its input.
@@ -31,6 +34,8 @@ type NotifierDeps = {
   devices: DeviceStore
   terminals: Terminals
   host: string
+  // The agent's public key, which the phone has stored for this laptop.
+  agentKey: Uint8Array
   // The wire name `zsh` is shown as `shell` on Linux and macOS, as the phone does.
   unixShell: string
   subject: string
@@ -121,7 +126,15 @@ export function createNotifier(deps: NotifierDeps): Notifier {
       return { term: found.id, label: `${name} ${index + 1}` }
     },
     async notify(kind, where, extra = {}) {
-      const payload: PushPayload = { k: kind, host: deps.host, ...where, ...extra, quiet: false }
+      const laptop = await laptopTag(deps.agentKey)
+      const payload: PushPayload = {
+        k: kind,
+        host: deps.host,
+        laptop,
+        ...where,
+        ...extra,
+        quiet: false,
+      }
       const results = await Promise.all(store.ids().map((id) => sendTo(id, kind, payload)))
       return results.filter(Boolean).length
     },

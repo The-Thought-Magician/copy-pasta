@@ -1,4 +1,4 @@
-import { generateIdentity } from '@copy-pasta/protocol'
+import { generateIdentity, laptopTag } from '@copy-pasta/protocol'
 import {
   browserSupportsWebAuthn,
   startAuthentication,
@@ -105,6 +105,8 @@ export async function buildAppProps(env: Env): Promise<Parameters<typeof App>[0]
     selectedId: selected,
     share,
     now: Date.now,
+    intent,
+    tagOf: (laptop) => laptopTag(laptop.credentials.agentKey),
     camera: createCamera({ mediaDevices: nav.mediaDevices, decode: decodeQr, doc: win.document }),
     pair: (text, onCode) =>
       startPairing(text, {

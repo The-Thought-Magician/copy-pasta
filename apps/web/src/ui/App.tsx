@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { Platform } from '../boot.ts'
 import type { Camera } from '../camera.ts'
+import type { IntentStore } from '../intent.ts'
 import type { PairResult } from '../net/pairing.ts'
 import type { Shared } from '../share.ts'
 import type { Laptop } from '../storage.ts'
@@ -17,6 +18,10 @@ type Props = {
   // What the phone's share menu left for the app, if anything.
   share: Shared | undefined
   now(): number
+  // What a tap on a notification asked for; its laptop tag is handled here, the rest by the session.
+  intent: IntentStore
+  // The public tag of a laptop, as a push carries it.
+  tagOf(laptop: Laptop): Promise<string>
   camera: Camera
   pair(text: string, onCode: (code: string) => void): { done: Promise<PairResult>; cancel(): void }
   loadLaptops(): Promise<{ laptops: Laptop[]; selected: string | undefined }>
@@ -35,7 +40,8 @@ export function App(props: Props) {
   const unpaired = props.laptops.length === 0
   const [shared, setShared] = useState(unpaired ? undefined : props.share)
   const [lostShare] = useState(unpaired && props.share !== undefined)
-  const { startSession, forget, clearShare } = props
+  const { startSession, forget, clearShare, intent, tagOf } = props
+  const tapped = useSyncExternalStore(intent.subscribe, intent.get)?.laptop
   const latest = useRef(laptops)
   latest.current = laptops
   const running = adding ? undefined : selectedId
@@ -54,15 +60,38 @@ export function App(props: Props) {
     return () => session?.conn.stop()
   }, [session])
 
-  async function reload() {
-    const loaded = await props.loadLaptops()
+  const { loadLaptops, select } = props
+  const reload = useCallback(async () => {
+    const loaded = await loadLaptops()
     setLaptops(loaded.laptops)
     setSelectedId(loaded.selected)
-  }
+  }, [loadLaptops])
+
+  // A tap on a notification opens the laptop that sent it, before anything else; an unknown tag changes nothing.
+  useEffect(() => {
+    if (!tapped) return
+    let current = true
+    void (async () => {
+      for (const laptop of latest.current) {
+        if ((await tagOf(laptop)) !== tapped) continue
+        if (current && laptop.id !== selectedId) {
+          await select(laptop.id)
+          await reload()
+        }
+        break
+      }
+      intent.done('laptop')
+    })()
+    return () => {
+      current = false
+    }
+  }, [tapped, selectedId, tagOf, select, reload, intent])
 
   if (session && selectedId) {
     const services: SessionServices = {
       ...session,
+      // The question or terminal waits until the right laptop is open.
+      intent: tapped ? undefined : session.intent,
       laptops: {
         choices: laptops.map((laptop, index) => ({
           id: laptop.id,
