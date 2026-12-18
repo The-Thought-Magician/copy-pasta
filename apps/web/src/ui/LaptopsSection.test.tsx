@@ -33,7 +33,7 @@ describe('LaptopsSection', () => {
 
   it('adds a laptop, and says it must use this same address', async () => {
     const { onAdd, user } = setup()
-    expect(screen.getByText('Only laptops on this copy-pasta address can be added.')).toBeVisible()
+    expect(screen.getByText(/Only laptops on this copy-pasta address can be added\./)).toBeVisible()
     await user.click(screen.getByRole('button', { name: 'Add a laptop' }))
     expect(onAdd).toHaveBeenCalledOnce()
   })
