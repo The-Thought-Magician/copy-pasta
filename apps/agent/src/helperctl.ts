@@ -11,15 +11,15 @@ export const HELPER_ACTIONS = ['install', 'uninstall', 'status', 'set-pin', 'cle
 export type HelperAction = (typeof HELPER_ACTIONS)[number]
 export type HelperOutcome = { ok: boolean; text: string }
 
-const SC = '/mnt/c/Windows/System32/sc.exe'
+export const SC = '/mnt/c/Windows/System32/sc.exe'
 const SERVICE = 'copypasta-helper'
-const ARGS = ['-NoProfile', '-NonInteractive', '-Command', '-']
-const QUICK_MS = 30_000
+export const ARGS = ['-NoProfile', '-NonInteractive', '-Command', '-']
+export const QUICK_MS = 30_000
 // The person has to answer the UAC prompt and, for set-pin, type.
-const ELEVATED_MS = 10 * 60_000
-const DECLINED = 3
+export const ELEVATED_MS = 10 * 60_000
+export const DECLINED = 3
 const SID = /^S-1-[0-9-]{1,180}$/
-const STAGE = /^[A-Za-z]:\\[^'"`$\r\n]{1,200}$/
+export const STAGE = /^[A-Za-z]:\\[^'"`$\r\n]{1,200}$/
 
 export const WARNING = [
   'With the helper installed, any program that runs as your Windows user can ask it to click "Yes" on a',
@@ -43,13 +43,13 @@ const DATA_FOLDER = [
 ]
 
 // Removes a folder without ever following a link: a link is removed itself, never what it points to.
-const WIPE =
+export const WIPE =
   'function Wipe($path) { if (-not [IO.Directory]::Exists($path)) { return }; if (([IO.File]::GetAttributes($path) -band 0x400) -ne 0) { [IO.Directory]::Delete($path); return }; ' +
   'foreach ($entry in [IO.Directory]::GetFileSystemEntries($path)) { $kind = [IO.File]::GetAttributes($entry); $isDir = ($kind -band 0x10) -ne 0; $isLink = ($kind -band 0x400) -ne 0; ' +
   'if ($isDir -and -not $isLink) { Wipe $entry } elseif ($isDir) { [IO.Directory]::Delete($entry) } else { [IO.File]::Delete($entry) } }; [IO.Directory]::Delete($path) }'
 
 // The elevated scripts report in plain words in their own window, and wait so that the person can read it.
-function elevatedScript(steps: readonly string[], done: string): string {
+export function elevatedScript(steps: readonly string[], done: string): string {
   return [
     "$ErrorActionPreference = 'Stop'",
     '$code = 0',

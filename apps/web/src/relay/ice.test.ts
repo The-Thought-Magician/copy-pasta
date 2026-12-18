@@ -45,6 +45,13 @@ describe('loadIceConfig', () => {
 })
 
 describe('turnLogin', () => {
+  it('gives the login that the home TURN server checks (same vector as apps/turn/creds_test.go)', async () => {
+    expect(await turnLogin('0123456789abcdef0123', 'phone', 1_800_000_000_000)).toEqual({
+      username: '1800000600:phone',
+      credential: 'pCds8yoxxZ+JCxKKav+GvAZce28=',
+    })
+  })
+
   it('is the login coturn checks: expiry and name, then base64 HMAC-SHA1', async () => {
     const login = await turnLogin(TURN_SECRET, 'dev1', NOW)
     expect(login.username).toBe(`${NOW / 1000 + TURN_TTL_SECONDS}:dev1`)

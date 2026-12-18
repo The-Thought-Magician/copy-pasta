@@ -51,6 +51,8 @@ Everything between them is encrypted end to end, so the server in the middle can
   Tapping one opens the app, which asks for the passkey if it is locked and shows the whole request read from the laptop.
   Approve always asks for a fresh passkey check, even when the app is already unlocked; Deny does not.
   Nothing is approved by the notification alone.
+- **Your own TURN server at home (optional, Windows only):** a small program on the laptop, `copypasta turn install`, that helps the direct link between phone and laptop get through strict networks while the laptop is at home.
+  It needs router ports forwarded by hand and a Namecheap dynamic DNS name, and it fails quietly when it cannot be reached. See `SECURITY.md` and `docs/setup.md`.
 - **Open a folder or file (Windows):** type a path, or tap Documents, Downloads, Desktop or the WSL home folder, and the laptop opens it in File Explorer or its default app.
 - **Direct path:** after unlock the phone tries to open a direct WebRTC data channel to the laptop, for speed.
   It tries a direct link first, then your own TURN server if you set one up, and the relay always stays as the fallback.
@@ -104,6 +106,7 @@ Be careful with `--dangerously-skip-permissions`, above all in the home folder.
 | `copypasta ask`                    | a Claude Code hook that asks the phone   |
 | `copypasta hooks print`            | prints the Claude Code hooks to add      |
 | `copypasta helper <action>`        | manages the optional Windows helper      |
+| `copypasta turn <action>`          | manages the optional home TURN server    |
 
 The owner rule only guards the app: a phone with a terminal can run `copypasta revoke` on the laptop too, so it is not a security boundary against a phone that has a shell.
 If a paired phone is lost, run `copypasta revoke <id>`: an unlocked phone has full control of the laptop, including its screen, mouse and keyboard.
@@ -122,6 +125,7 @@ pnpm coverage   # unit tests; fails below 100%
 pnpm typecheck
 pnpm lint
 pnpm test:e2e   # real app, relay, Redis and laptop program in headless Chrome
+pnpm turn:test  # the home TURN server (Go): gofmt, vet, tests; skipped without Go
 ```
 
 The design and trust model are in [docs/design.md](docs/design.md), and the message formats in [docs/protocol.md](docs/protocol.md).

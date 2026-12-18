@@ -195,6 +195,21 @@ The message formats are in [protocol.md](protocol.md).
   The log records `approval` with `approved` or `denied` and the terminal, and never the tool input.
 - Features: the phone learns what the laptop can do from a hint and a list (see "Features" in `docs/protocol.md`), so a feature the laptop lacks is hidden, not broken, and any mix of old and new phone and laptop keeps working.
 
+## Home TURN server
+
+An optional TURN server for the direct phone-to-laptop link, in `apps/turn` (Go, pion/turn v4), built for Windows with `pnpm turn:build` and run as the service `copypasta-turn` under LocalService.
+It is a separate program from the agent and shares nothing with it but a secret: the relay (Vercel) holds `TURN_URLS` and `TURN_SECRET` and makes logins from them, the laptop keeps the same secret in `~/.config/copy-pasta/turn-secret`, and the service reads it from its protected data folder.
+
+- Logins are the TURN REST scheme: user name `<unix expiry>:<id>`, password `base64(HMAC-SHA1(secret, user name))`. `creds.go` checks the shape and the expiry (at most 48 hours ahead); the id keys the quotas.
+- Listeners: UDP and TCP 3478, and TLS on TCP 443 whose certificate comes from Let's Encrypt (`autocert`, TLS-ALPN-01, cached in the data folder). A connection that negotiated `acme-tls/1` is closed once the handshake is done and never reaches TURN. A listener that cannot open is logged and skipped.
+- Relays: a fixed UDP port range, IPv4 only, advertised under the server's public address. That address is the IPv4 address of the server's own name, looked up again every 2 minutes, so it follows the dynamic DNS record.
+- Peer filter (`filter.go`): a public IPv4 address is allowed, any other is refused (private, loopback, link-local, CGNAT, multicast, reserved, and every IPv6 address). The server's own public address is allowed on relay ports only. The check runs at permission time (address only) and on every packet (address and port) in a wrapper around the relay socket, which also holds the per-login and total bandwidth buckets (`relay.go`, `limits.go`). Between two relays of this server a packet goes over loopback and arrives under the public address (`relay.go`), so it does not depend on the router's NAT loopback.
+- The laptop's peer in WSL is a TURN client behind Windows and is never filtered; only peers are. See `SECURITY.md`.
+- The agent keeps the name current (`ddns.ts`): every 5 minutes it asks an address service for the public IPv4 address, and when that differs from the last stored one and the laptop's default gateway has the hardware address recorded by `ddns set` at home (`gateway.ts`, one PowerShell call), it calls Namecheap's dynamic DNS. Away from home it does nothing. In steady state the cost is one HTTPS GET.
+- `copypasta turn install` follows `copypasta helper install`: the built program and the secret are staged in the Windows temp folder, one UAC prompt starts an administrator window with a fixed `-EncodedCommand` script that checks both against hashes, self-tests the new program, makes the service and the locked data folder, and adds four inbound firewall rules for the program.
+- `copypasta turn test` runs the program's own client mode on Windows against the public name, over UDP, TCP and TLS, and says which step failed.
+- Go tests (`pnpm turn:test`) cover the filter, the logins, the quotas, the TLS listener and whole allocations on 127.0.0.1. The 100% gate is for the TypeScript code only.
+
 ## Starting at sign-in
 
 On Windows, a sign-in task holds WSL open and the agent runs as a systemd service.
