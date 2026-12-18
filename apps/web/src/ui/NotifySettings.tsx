@@ -82,40 +82,48 @@ export function NotifySettings({ conn, push }: Props) {
   }
 
   return (
-    <section className="more-group" aria-labelledby={nameId}>
-      <h2 id={nameId}>Notifications</h2>
+    <section className="group" aria-labelledby={nameId}>
+      <h2 id={nameId} className="group-title">
+        Notifications
+      </h2>
       {!push?.supported() ? (
-        <p>
+        <p className="group-note">
           This phone cannot show notifications here. On an iPhone, add the app to the home screen
           first.
         </p>
       ) : (
         <>
-          <button
-            type="button"
-            className="btn"
-            aria-pressed={on}
-            disabled={busy || key === ''}
-            onClick={() => void toggle(push)}
-          >
-            {on ? 'Turn notifications off' : 'Turn notifications on'}
-          </button>
-          {KINDS.map(([kind, label]) => (
-            <label key={kind} className="notify-kind">
-              <span>{label}</span>
-              <select
-                value={modes[kind]}
-                onChange={(event) => void choose(kind, event.target.value as PushModes[PushKind])}
-              >
-                {(Object.keys(MODE_LABELS) as (keyof typeof MODE_LABELS)[]).map((mode) => (
-                  <option key={mode} value={mode}>
-                    {MODE_LABELS[mode]}
-                  </option>
-                ))}
-              </select>
-            </label>
-          ))}
-          {problem && <p role="alert">{problem}</p>}
+          <div className="list">
+            <button
+              type="button"
+              className="list-row action"
+              aria-pressed={on}
+              disabled={busy || key === ''}
+              onClick={() => void toggle(push)}
+            >
+              {on ? 'Turn notifications off' : 'Turn notifications on'}
+            </button>
+            {KINDS.map(([kind, label]) => (
+              <label key={kind} className="list-row notify-kind">
+                <span className="list-label">{label}</span>
+                <select
+                  value={modes[kind]}
+                  onChange={(event) => void choose(kind, event.target.value as PushModes[PushKind])}
+                >
+                  {(Object.keys(MODE_LABELS) as (keyof typeof MODE_LABELS)[]).map((mode) => (
+                    <option key={mode} value={mode}>
+                      {MODE_LABELS[mode]}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ))}
+          </div>
+          {problem && (
+            <p className="group-note" role="alert">
+              {problem}
+            </p>
+          )}
         </>
       )}
     </section>

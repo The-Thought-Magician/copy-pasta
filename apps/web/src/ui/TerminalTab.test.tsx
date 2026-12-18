@@ -21,6 +21,7 @@ function setup(
     termText?: boolean
     typed?: boolean
     saved?: SavedCommand[]
+    laptopId?: string
   } = {},
 ) {
   const conn = new FakeConnection()
@@ -48,6 +49,7 @@ function setup(
       viewport={viewport}
       clipboard={clipboard}
       commands={commands}
+      laptopId={options.laptopId}
       visible
     />,
   )
@@ -261,10 +263,12 @@ describe('opening and using a terminal', () => {
   it('closes the session after confirmation', async () => {
     const s = setup()
     await openNew(s)
-    await s.user.click(screen.getByRole('button', { name: 'Close this terminal' }))
+    await s.user.click(screen.getByRole('button', { name: 'More' }))
+    await s.user.click(screen.getByRole('menuitem', { name: 'Close this terminal' }))
     await s.user.click(screen.getByRole('button', { name: 'Cancel' }))
     expect(s.conn.sent.filter((m) => m.t === 'term.kill')).toEqual([])
-    await s.user.click(screen.getByRole('button', { name: 'Close this terminal' }))
+    await s.user.click(screen.getByRole('button', { name: 'More' }))
+    await s.user.click(screen.getByRole('menuitem', { name: 'Close this terminal' }))
     await s.user.click(screen.getByRole('button', { name: 'Close terminal' }))
     expect(s.conn.sent.at(-1)).toEqual({ t: 'term.kill', id: ID })
     expect(screen.getByRole('button', { name: 'New zsh' })).toBeInTheDocument()
@@ -308,11 +312,14 @@ describe('the key row', () => {
   it('turning a modifier on focuses the terminal, and the tap does not take focus', async () => {
     const s = setup()
     await openNew(s)
+    vi.useFakeTimers({ toFake: ['Date'] })
     const ctrl = screen.getByRole('button', { name: 'Ctrl' })
     await s.user.click(ctrl)
     expect(document.activeElement).not.toBe(ctrl)
     expect(s.terminals.last.focused).toBe(1)
+    vi.advanceTimersByTime(500)
     await s.user.click(ctrl)
+    vi.useRealTimers()
     expect(s.terminals.last.focused).toBe(1)
   })
 
@@ -333,9 +340,12 @@ describe('the key row', () => {
   it('Ctrl can be turned off again', async () => {
     const s = setup()
     await openNew(s)
+    vi.useFakeTimers({ toFake: ['Date'] })
     const ctrl = screen.getByRole('button', { name: 'Ctrl' })
     await s.user.click(ctrl)
+    vi.advanceTimersByTime(500)
     await s.user.click(ctrl)
+    vi.useRealTimers()
     expect(ctrl).toHaveAttribute('aria-pressed', 'false')
     act(() => s.terminals.last.type('1'))
     expect(inputs(s.conn)).toEqual(['1'])
@@ -515,9 +525,12 @@ describe('the key row', () => {
     it('is not settled when a modifier is turned off', async () => {
       const s = setup()
       await openNew(s)
+      vi.useFakeTimers({ toFake: ['Date'] })
       await s.user.click(screen.getByRole('button', { name: 'Ctrl' }))
       s.terminals.last.pending = 'ab'
+      vi.advanceTimersByTime(500)
       await s.user.click(screen.getByRole('button', { name: 'Ctrl' }))
+      vi.useRealTimers()
       expect(inputs(s.conn)).toEqual([])
       expect(s.terminals.last.calls).toEqual(['settle', 'take true', 'take false'])
     })
@@ -1286,5 +1299,158 @@ describe('TerminalTab opened from a notification', () => {
   it('does nothing without a terminal to open', () => {
     const { onOpened } = withOpen(undefined, [{ id: ID, shell: 'zsh' }])
     expect(onOpened).not.toHaveBeenCalled()
+  })
+})
+
+describe('sticky modifiers', () => {
+  afterEach(() => vi.useRealTimers())
+
+  it('one tap lights a key for the next key only', async () => {
+    const s = setup()
+    await openNew(s)
+    const alt = screen.getByRole('button', { name: 'Alt' })
+    await s.user.click(alt)
+    expect(alt).toHaveAttribute('data-hold', 'once')
+    expect(alt).toHaveAttribute('aria-pressed', 'true')
+    await s.user.click(screen.getByRole('button', { name: 'Up' }))
+    expect(inputs(s.conn)).toEqual(['\u001b[1;3A'])
+    expect(alt).toHaveAttribute('data-hold', 'off')
+  })
+
+  it('two quick taps lock it, and one more turns it off', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const s = setup()
+    await openNew(s)
+    const ctrl = () => screen.getByRole('button', { name: /^Ctrl( locked)?$/ })
+    await s.user.click(ctrl())
+    vi.advanceTimersByTime(100)
+    await s.user.click(ctrl())
+    expect(ctrl()).toHaveAttribute('data-hold', 'locked')
+    expect(ctrl()).toHaveAccessibleName('Ctrl locked')
+    expect(ctrl()).toHaveTextContent('🔒')
+    act(() => s.terminals.last.type('c'))
+    act(() => s.terminals.last.type('c'))
+    expect(inputs(s.conn)).toEqual(['\u0003', '\u0003'])
+    expect(ctrl()).toHaveAttribute('data-hold', 'locked')
+    await s.user.click(screen.getByRole('button', { name: 'Ctrl+C' }))
+    expect(inputs(s.conn).at(-1)).toBe('\u0003')
+    expect(ctrl()).toHaveAttribute('data-hold', 'locked')
+    await s.user.click(ctrl())
+    expect(ctrl()).toHaveAttribute('data-hold', 'off')
+    expect(ctrl()).not.toHaveTextContent('🔒')
+    act(() => s.terminals.last.type('c'))
+    expect(inputs(s.conn).at(-1)).toBe('c')
+  })
+
+  it('a locked Alt goes on every row key', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const s = setup()
+    await openNew(s)
+    const alt = screen.getByRole('button', { name: 'Alt' })
+    await s.user.click(alt)
+    await s.user.click(screen.getByRole('button', { name: 'Alt' }))
+    await s.user.click(screen.getByRole('button', { name: 'Left' }))
+    await s.user.click(screen.getByRole('button', { name: 'Right' }))
+    expect(inputs(s.conn)).toEqual(['\u001b[1;3D', '\u001b[1;3C'])
+  })
+
+  it('keeps a locked Ctrl when a command is typed', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const s = setup({ saved: [{ id: '1', text: 'ls', enter: false }] })
+    await openNew(s)
+    await s.user.click(screen.getByRole('button', { name: 'Ctrl' }))
+    await s.user.click(screen.getByRole('button', { name: 'Ctrl' }))
+    await s.user.click(screen.getByRole('button', { name: 'Commands' }))
+    await s.user.click(await screen.findByRole('button', { name: 'Type ls' }))
+    expect(screen.getByRole('button', { name: 'Ctrl locked' })).toBeInTheDocument()
+  })
+})
+
+describe('the more menu', () => {
+  it('holds Close this terminal at the end of the row, out of the way', async () => {
+    const s = setup()
+    await openNew(s)
+    expect(screen.queryByRole('button', { name: 'Close this terminal' })).toBeNull()
+    expect(screen.queryByRole('menuitem')).toBeNull()
+    const more = screen.getByRole('button', { name: 'More' })
+    expect(more.parentElement?.parentElement?.lastElementChild).toBe(more.parentElement)
+    await s.user.click(more)
+    expect(more).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByRole('menuitem', { name: 'Close this terminal' })).toBeInTheDocument()
+    await s.user.click(more)
+    expect(screen.queryByRole('menuitem')).toBeNull()
+  })
+
+  it('closes on a tap elsewhere, but not on a tap inside it', async () => {
+    const s = setup()
+    await openNew(s)
+    await s.user.click(screen.getByRole('button', { name: 'More' }))
+    fireEvent.pointerDown(screen.getByRole('menu'))
+    expect(screen.getByRole('menu')).toBeInTheDocument()
+    fireEvent.pointerDown(document)
+    expect(screen.queryByRole('menu')).toBeNull()
+    await s.user.click(screen.getByRole('button', { name: 'More' }))
+    await s.user.click(screen.getByRole('button', { name: 'Copy' }))
+    expect(screen.queryByRole('menu')).toBeNull()
+  })
+
+  it('is not there once the session ended', async () => {
+    const s = setup()
+    await openNew(s)
+    act(() => s.conn.emit({ t: 'term.exit', id: ID }))
+    expect(screen.queryByRole('button', { name: 'More' })).toBeNull()
+  })
+})
+
+describe('flicks and pinches on the terminal', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+    localStorage.clear()
+  })
+
+  it('a flick sends one arrow key, and Ctrl on holds for it', async () => {
+    const s = setup()
+    await openNew(s)
+    act(() => s.terminals.last.flick('up'))
+    act(() => s.terminals.last.flick('left'))
+    expect(inputs(s.conn)).toEqual(['\u001b[A', '\u001b[D'])
+    await s.user.click(screen.getByRole('button', { name: 'Ctrl' }))
+    act(() => s.terminals.last.flick('right'))
+    expect(inputs(s.conn).at(-1)).toBe('\u001b[1;5C')
+  })
+
+  it('a flick after the terminal closed goes nowhere', async () => {
+    const s = setup()
+    await openNew(s)
+    const terminal = s.terminals.last
+    s.view.unmount()
+    act(() => terminal.flick('up'))
+    expect(inputs(s.conn)).toEqual([])
+  })
+
+  it('starts at the size kept for this laptop', async () => {
+    localStorage.setItem('copy-pasta:termfont:laptop-1', '18')
+    const s = setup({ laptopId: 'laptop-1' })
+    await openNew(s)
+    expect(s.terminals.last.font).toBe(18)
+  })
+
+  it('a pinch is kept for this laptop and tells tmux the new size', async () => {
+    const s = setup({ laptopId: 'laptop-1' })
+    await openNew(s)
+    const terminal = s.terminals.last
+    const fits = terminal.fits
+    terminal.size = { cols: 60, rows: 20 }
+    act(() => terminal.pinch(17))
+    expect(localStorage.getItem('copy-pasta:termfont:laptop-1')).toBe('17')
+    expect(terminal.fits).toBe(fits + 1)
+    expect(s.conn.sent.at(-1)).toEqual({ t: 'term.resize', id: ID, cols: 60, rows: 20 })
+  })
+
+  it('a pinch with no laptop is not kept', async () => {
+    const s = setup()
+    await openNew(s)
+    act(() => s.terminals.last.pinch(17))
+    expect(localStorage.length).toBe(0)
   })
 })

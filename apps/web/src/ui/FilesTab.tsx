@@ -44,7 +44,7 @@ function Row({
           <div className="row">
             <button
               type="button"
-              className="btn primary"
+              className="btn text"
               aria-label={`Accept ${item.name}`}
               onClick={() => transfers.accept(item.id)}
             >
@@ -52,7 +52,7 @@ function Row({
             </button>
             <button
               type="button"
-              className="btn"
+              className="btn text"
               aria-label={`Decline ${item.name}`}
               onClick={() => transfers.decline(item.id)}
             >
@@ -66,7 +66,7 @@ function Row({
           <p>Waiting for its turn. It starts by itself.</p>
           <button
             type="button"
-            className="btn"
+            className="btn text"
             aria-label={`Cancel ${item.name}`}
             onClick={() => transfers.cancel(item.id)}
           >
@@ -88,7 +88,7 @@ function Row({
           />
           <button
             type="button"
-            className="btn"
+            className="btn text"
             aria-label={`Cancel ${item.name}`}
             onClick={() => transfers.cancel(item.id)}
           >
@@ -100,7 +100,7 @@ function Row({
       {item.status === 'done' && !sending && blob && (
         <button
           type="button"
-          className="btn primary"
+          className="btn text"
           aria-label={`Save ${item.name}`}
           onClick={() => onSave(blob, item.name)}
         >
@@ -155,7 +155,7 @@ export function FilesTab({ transfers, save }: Props) {
             void pick(files)
           }}
         />
-        <label htmlFor={inputId} className="btn block">
+        <label htmlFor={inputId} className="btn primary block">
           Choose files
         </label>
         <p className="hint">Up to 100 MB each.</p>
@@ -167,7 +167,7 @@ export function FilesTab({ transfers, save }: Props) {
           next="Tap Choose files to send one. Files from the laptop show here."
         />
       ) : (
-        <ul className="transfers">
+        <ul className="list transfers">
           {items.map((item) => (
             <Row key={item.id} item={item} transfers={transfers} onSave={saveItem} />
           ))}
