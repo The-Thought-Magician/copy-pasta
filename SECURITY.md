@@ -27,8 +27,17 @@ Install it only if you accept the following.
   Its named pipe is open to SYSTEM and to the user who installed it, and a program running as that user is that user.
   UAC therefore no longer protects you from programs you run.
 - A paired, unlocked phone can see and control the secure desktop and administrator windows, so it can do anything an administrator can.
-- The unlock PIN is stored encrypted with DPAPI in the machine scope, in a file that only SYSTEM can read, in a folder that only SYSTEM and administrators can enter.
-  An administrator can still take the file and decrypt it, so anyone who is an administrator on this computer can recover the PIN.
+- The unlock PIN is stored encrypted with DPAPI in the machine scope, with a random extra secret kept in a second file, `pin.ent`.
+  Both files can be read only by SYSTEM, in a folder that only SYSTEM and administrators can enter, so a copy of `pin.dat` alone does not give the PIN.
+  An administrator can still take ownership of the files and decrypt the PIN, so anyone who is an administrator on this computer can recover it.
+- The data folder `C:\ProgramData\copy-pasta` could have been made first by a standard user, who would then own it.
+  The install and set-pin scripts and the service therefore remove a link in its place, refuse a folder that SYSTEM or the administrators do not own, and then lock its permissions.
+  They never read or write through a link, they write the PIN files as new files with their permissions set at creation, and uninstall removes links without following them.
+- The helper's pipe is created with the "first instance" flag, so the service fails to start if the name is already taken, and an instance is always waiting, so nobody can take the name in between.
+  The user who installed it may read and write the pipe but may not create instances of it.
+  The client connects with the "identification" level and checks that the process on the other end runs the installed helper exe (which only administrators can write) before it sends anything.
+  If it cannot confirm that, it reports the helper as missing and the app uses its normal PowerShell path.
+  A standard user normally cannot open the token of a SYSTEM process, so that check rests on the exe path; if the token can be read it must be SYSTEM's.
 - Limiting the unlock to the owner device is a guard in the app, not a boundary.
   A device that has a terminal can run the helper's client from it, and so can any program of yours.
 - The PIN is never sent to the phone, the relay or WSL, never put on a command line, and never logged.

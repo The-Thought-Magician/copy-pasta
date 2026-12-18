@@ -132,13 +132,11 @@ describe('the other commands', () => {
   it('uninstall removes the service, the files and the PIN, and restores the power values', () => {
     const script = uninstallScript()
     expect(script).toContain('sc.exe delete copypasta-helper')
-    expect(script).toContain('Remove-Item -LiteralPath $dir -Recurse -Force')
-    expect(script).toContain('Remove-Item -LiteralPath $data -Recurse -Force')
+    expect(script).toContain('Wipe $dir')
+    expect(script).toContain('Wipe $data')
     expect(script).toContain('powercfg /setacvalueindex SCHEME_CURRENT SUB_SLEEP STANDBYIDLE')
     expect(script).toContain('powercfg /setacvalueindex SCHEME_CURRENT SUB_SLEEP HIBERNATEIDLE')
-    expect(script.indexOf('/setactive')).toBeLessThan(
-      script.indexOf('Remove-Item -LiteralPath $data'),
-    )
+    expect(script.indexOf('/setactive')).toBeLessThan(script.lastIndexOf('Wipe $data'))
   })
 
   it('set-pin asks for the PIN hidden, protects it with DPAPI for the machine and keeps it to SYSTEM', () => {
@@ -146,7 +144,6 @@ describe('the other commands', () => {
     expect(script).toContain('-AsSecureString')
     expect(script).toContain("ProtectedData]::Protect($bytes, $entropy, 'LocalMachine')")
     expect(script).toContain("New-Object Security.Principal.SecurityIdentifier 'S-1-5-18'")
-    expect(script).toContain('[IO.File]::SetAccessControl($file, $lock)')
     expect(script).not.toMatch(/Write-Host \$[ab]\b/)
     expect(script).not.toMatch(/Out-File|Set-Content|\| Out-Host/)
   })
@@ -169,6 +166,75 @@ describe('the other commands', () => {
       expect(script).toContain("Read-Host 'Press Enter to close this window'")
       expect(script).toContain('exit $code')
     }
+  })
+})
+
+describe('the data folder cannot be taken over', () => {
+  const folderChecks = (script: string) => {
+    expect(script).toContain('[IO.Directory]::Delete($data)')
+    expect(script).toContain('ReparsePoint')
+    expect(script.indexOf('CreateDirectory($data, $folder)')).toBeLessThan(
+      script.indexOf('GetOwner('),
+    )
+    expect(script).toContain("$owner -ne 'S-1-5-18' -and $owner -ne 'S-1-5-32-544'")
+    expect(script).toContain('belongs to someone else')
+    expect(script.indexOf('GetOwner(')).toBeLessThan(
+      script.indexOf('SetAccessControl($data, $folder)'),
+    )
+  }
+
+  it('checks the folder in the install script before anything is written to it', () => {
+    const script = installScript()
+    folderChecks(script)
+    expect(script.indexOf('belongs to someone else')).toBeLessThan(
+      script.indexOf("$power = Join-Path $data 'power.json'"),
+    )
+  })
+
+  it('checks the folder in the set-pin script before any PIN file is written', () => {
+    const script = setPinScript()
+    folderChecks(script)
+    expect(script.indexOf('belongs to someone else')).toBeLessThan(
+      script.indexOf("Put (Join-Path $data 'pin.dat')"),
+    )
+  })
+
+  it('makes the PIN files new, with their ACL given at creation, and a random extra secret of its own', () => {
+    const script = setPinScript()
+    expect(script).toContain('[IO.File]::Delete($path)')
+    expect(script).toContain('[IO.FileMode]::CreateNew')
+    expect(script).toContain(
+      '[IO.FileSecurity]'.replace(
+        '[IO.FileSecurity]',
+        'New-Object Security.AccessControl.FileSecurity',
+      ),
+    )
+    expect(script.indexOf('$lock.AddAccessRule')).toBeLessThan(
+      script.indexOf('New-Object IO.FileStream'),
+    )
+    expect(script).toContain('RNGCryptoServiceProvider')
+    expect(script).toContain("'pin.ent'")
+    expect(script).not.toContain('copy-pasta helper pin v1')
+    expect(script).not.toContain('Remove-Item')
+    expect(script).not.toContain('WriteAllBytes')
+  })
+
+  it('uninstalls without following a link, and does not read power settings from a folder that is not ours', () => {
+    const script = uninstallScript()
+    expect(script).not.toContain('Remove-Item')
+    expect(script).toContain('function Wipe')
+    expect(script).toContain(
+      'if ($isDir -and -not $isLink) { Wipe $entry } elseif ($isDir) { [IO.Directory]::Delete($entry) }',
+    )
+    expect(script).toContain('-band 0x400) -ne 0) { [IO.Directory]::Delete($path); return }')
+    expect(script).toContain('the saved power settings are not read')
+  })
+
+  it('clears the PIN files by deleting them, links included, never writing through them', () => {
+    const script = clearPinScript()
+    expect(script).toContain("'pin.dat', 'pin.ent'")
+    expect(script).toContain('[IO.File]::Delete(')
+    expect(script).not.toContain('Remove-Item')
   })
 })
 

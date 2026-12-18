@@ -256,7 +256,7 @@ copypasta helper uninstall  # remove everything and restore the power settings
   The phone then shows an Unlock laptop button on the Screen tab, for the first phone you paired.
   The unlock works with a PIN sign-in; a password or a fingerprint-only account cannot use it.
 - `uninstall` stops and removes the service, deletes its files and the PIN, and puts the old power settings back.
-- Update the helper after a `git pull` by running `copypasta helper install` again.
+- Update the helper after a `git pull` by running `copypasta helper install` again. A PIN stored by an older version must be stored again with `set-pin`.
 
 The agent needs no restart: it looks again each time a phone connects.
 
