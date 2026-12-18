@@ -348,6 +348,8 @@ export async function notifyChecks(phone: Phone, stack: Stack): Promise<void> {
     assert.equal(await again.exited, 0)
     assert.match(again.output(), /"behavior":"allow"/)
     await page.getByRole('tab', { name: /More/ }).click()
+    // The Approvals page opened earlier is still the page open in More.
+    await page.getByRole('button', { name: '‹ More' }).click()
     await page.getByRole('button', { name: /^Approvals/ }).click()
     await page.getByRole('button', { name: 'Revoke' }).click()
     await page.getByRole('button', { name: 'Revoke' }).waitFor({ state: 'detached' })
