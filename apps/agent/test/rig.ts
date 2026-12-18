@@ -94,6 +94,8 @@ export class FakeLaptop {
   opened: string[] = []
   statusValue: LaptopStatus = { uptime: 172_800, battery: { percent: 34, charging: true } }
   statusFailure: Error | undefined
+  noteList: string[] = []
+  notes = () => this.noteList
   linkFailure: Error | undefined
   status = {
     read: async () => {

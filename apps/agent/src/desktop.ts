@@ -65,7 +65,7 @@ export class DesktopError extends Error {
 const ARGS = ['-NoProfile', '-NonInteractive', '-Command', '-']
 const CAPTURE_MS = 30_000
 const INPUT_MS = 30_000
-const MAX_JPEG = 700_000
+export const MAX_JPEG = 700_000
 
 // The quality steps down until the picture fits in what `run` keeps of the output.
 const ENCODE = [

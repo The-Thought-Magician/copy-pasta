@@ -295,6 +295,10 @@ Features today:
 | `term.owner`     | `term.who`                                                              | `term.owners`                                                            |
 | `activity`       | `activity.get`                                                          | `activity.list`                                                          |
 
+`screen`, `input` and `open.path` are always listed on Windows with WSL.
+On Linux and macOS (experimental) the agent lists each only when its tools are present, checked at start and on every `features.get`, so a phone that connected before a tool was installed sees it at the next connection.
+The messages and limits are the same.
+
 `status.info` has the seconds since Windows (or the laptop) started, and the battery of the first battery, or `null` for a desktop.
 The phone asks when it connects and then every 60 seconds while the app is open and visible.
 

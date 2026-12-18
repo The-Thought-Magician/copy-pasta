@@ -9,6 +9,8 @@ export type RunOptions = {
   quiet?: boolean | undefined
   // Output past this many bytes is dropped. The default is 1 MiB.
   maxOutput?: number | undefined
+  // Keep each output byte as one character (latin1), so that a picture survives: Buffer.from(stdout, 'latin1').
+  binary?: boolean | undefined
 }
 export type RunResult = { code: number; stdout: string; stderr: string }
 export type Run = (
@@ -20,7 +22,10 @@ export type Run = (
 const MAX_OUTPUT = 1024 * 1024
 const DEFAULT_TIMEOUT = 30_000
 
-function collector(limit: number): { push(chunk: Buffer): void; text(): string } {
+function collector(
+  limit: number,
+  encoding: BufferEncoding,
+): { push(chunk: Buffer): void; text(): string } {
   const chunks: Buffer[] = []
   let size = 0
   return {
@@ -31,7 +36,7 @@ function collector(limit: number): { push(chunk: Buffer): void; text(): string }
       chunks.push(part)
       size += part.length
     },
-    text: () => Buffer.concat(chunks).toString('utf8'),
+    text: () => Buffer.concat(chunks).toString(encoding),
   }
 }
 
@@ -43,8 +48,9 @@ export const run: Run = (file, args, options = {}) =>
       env: options.env ?? process.env,
       stdio: ['pipe', output, output],
     })
-    const out = collector(options.maxOutput ?? MAX_OUTPUT)
-    const err = collector(options.maxOutput ?? MAX_OUTPUT)
+    const encoding = options.binary ? 'latin1' : 'utf8'
+    const out = collector(options.maxOutput ?? MAX_OUTPUT, encoding)
+    const err = collector(options.maxOutput ?? MAX_OUTPUT, 'utf8')
     const timer = setTimeout(() => {
       child.kill('SIGKILL')
       reject(new Error('process timed out'))

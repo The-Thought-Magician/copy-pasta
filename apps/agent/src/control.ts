@@ -110,6 +110,7 @@ export async function listenControl(
           out(`phones connected: ${s.sessions}`)
           out(`unlocked: ${s.unlocked}`)
           out(`terminals: ${s.terminals}`)
+          for (const note of s.notes ?? []) out(note)
           return { ok: true }
         }
         case 'devices': {

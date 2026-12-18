@@ -64,7 +64,7 @@ export type Agent = {
   // Makes a paired device the owner. False for an unknown device.
   setOwner(id: string): Promise<boolean>
   activity(device?: string): Entry[]
-  status(): { sessions: number; unlocked: number; terminals: number }
+  status(): { sessions: number; unlocked: number; terminals: number; notes?: string[] }
   pair(io: PairIo): Promise<PairJob>
   sendText(text: string, secret: boolean): Promise<string>
   sendFile(path: string): Promise<SendJob & { device: string }>
@@ -326,6 +326,7 @@ export function createAgent(deps: AgentDeps): Agent {
       sessions: sessions.size,
       unlocked: [...byDevice.values()].filter((session) => session.isUnlocked()).length,
       terminals: terminals.list().length,
+      notes: deps.laptop?.notes?.() ?? [],
     }),
     pair: (io) => pairing.begin(io),
     async sendText(text, secret) {

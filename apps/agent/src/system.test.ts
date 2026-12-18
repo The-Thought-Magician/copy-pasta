@@ -149,11 +149,41 @@ describe('buildSystem', () => {
     expect(system.info.shells).toEqual([])
   })
 
-  it.each(['linux', 'darwin'] as const)('offers only status and link on %s', (os) => {
-    const { laptop } = build(os).system
-    expect(laptop.features).toEqual(['status', 'link'])
-    expect(laptop.desktop).toBeUndefined()
-    expect(laptop.paths).toBeUndefined()
+  it('offers the desktop features on Linux and macOS only when their tools are on the PATH', () => {
+    const present = new Set<string>()
+    const make = (os: 'linux' | 'darwin', env: NodeJS.ProcessEnv) =>
+      buildSystem(os, {
+        run: new FakeRun().run,
+        wait: async () => undefined,
+        env: { PATH: '/usr/bin', ...env },
+        home: '/home/me',
+        uid: 1000,
+        exists: (path) => present.has(path),
+        tmp: '/scratch',
+      }).laptop
+    const linux = make('linux', { DISPLAY: ':0' })
+    const mac = make('darwin', {})
+    expect(linux.features).toEqual(['status', 'link'])
+    expect(mac.features).toEqual(['status', 'link'])
+    expect(linux.notes?.()).toEqual(['screen and input are off: xdotool, import not found'])
+    expect(linux.desktop).toBeDefined()
+    expect(linux.paths).toBeDefined()
+    for (const tool of [
+      'xdotool',
+      'import',
+      'xdg-open',
+      'osascript',
+      'screencapture',
+      'sips',
+      'open',
+    ]) {
+      present.add(`/usr/bin/${tool}`)
+    }
+    return Promise.all([linux.refresh?.(), mac.refresh?.()]).then(() => {
+      expect(linux.features).toEqual(['status', 'link', 'screen', 'input', 'open.path'])
+      expect(mac.features).toEqual(['status', 'link', 'screen', 'input', 'open.path'])
+      expect(mac.notes?.()).toEqual([])
+    })
   })
 
   it('also offers the screen, input and open.path on WSL, with the modules behind them', () => {
@@ -179,7 +209,6 @@ describe('buildSystem', () => {
 
   it('has no unlock on Linux and macOS', () => {
     const { laptop } = build('linux').system
-    expect(laptop.refresh).toBeUndefined()
     expect(laptop.unlock).toBeUndefined()
   })
 

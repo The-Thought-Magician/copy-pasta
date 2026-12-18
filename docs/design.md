@@ -21,22 +21,22 @@ Any other system stops with a clear message.
 `apps/agent/src/system.ts` then picks the clipboard, power, downloads folder and shells for it, and every other part is the same everywhere.
 WSLg sets `WAYLAND_DISPLAY` too, so the kernel check decides before the display is looked at.
 
-| Part               | Windows with WSL                           | Linux                                                       | macOS                                                 |
-| ------------------ | ------------------------------------------ | ----------------------------------------------------------- | ----------------------------------------------------- |
-| Clipboard          | PowerShell and Windows Forms               | `wl-copy` and `wl-paste` on Wayland, `xclip` on X11         | `pbcopy` and `pbpaste` in a UTF-8 locale              |
-| Password text      | kept out of history and the cloud          | `wl-copy --sensitive` only if the installed one has it      | written like any text                                 |
-| Clipboard history  | Windows Runtime                            | none                                                        | none                                                  |
-| Downloads folder   | the Windows known folder                   | `xdg-user-dir DOWNLOAD`, else `~/Downloads`                 | `~/Downloads`                                         |
-| Shell              | `zsh` and PowerShell                       | `$SHELL` if zsh or bash, else `/bin/bash`, `/bin/zsh`       | `$SHELL` if zsh or bash, else `/bin/zsh`, `/bin/bash` |
-| Shut down, restart | `shutdown.exe`                             | `systemctl poweroff`, `systemctl reboot`                    | `osascript` telling System Events                     |
-| Sleep, hibernate   | PowerShell, `shutdown.exe /h`              | `systemctl suspend`, `systemctl hibernate`                  | `pmset sleepnow`, no hibernate                        |
-| Lock               | `rundll32.exe user32.dll,LockWorkStation`  | `loginctl lock-session` on the user's own graphical session | `pmset displaysleepnow`                               |
-| Battery            | `Win32_Battery` through PowerShell         | `/sys/class/power_supply/BAT*`                              | `pmset -g batt`                                       |
-| Uptime             | `LastBootUpTime` of Windows, not of WSL    | `/proc/uptime`                                              | `sysctl -n kern.boottime`                             |
-| Open a link        | `rundll32.exe url.dll,FileProtocolHandler` | `xdg-open`                                                  | `open`                                                |
-| Screen and input   | PowerShell, `user32` (`SendInput`)         | not offered                                                 | not offered                                           |
-| Open a path        | `explorer.exe`, `rundll32.exe`, `wslpath`  | not offered                                                 | not offered                                           |
-| Starts at sign-in  | systemd user unit and a scheduled task     | systemd user unit after `graphical-session.target`          | launchd LaunchAgent                                   |
+| Part               | Windows with WSL                           | Linux                                                              | macOS                                                 |
+| ------------------ | ------------------------------------------ | ------------------------------------------------------------------ | ----------------------------------------------------- |
+| Clipboard          | PowerShell and Windows Forms               | `wl-copy` and `wl-paste` on Wayland, `xclip` on X11                | `pbcopy` and `pbpaste` in a UTF-8 locale              |
+| Password text      | kept out of history and the cloud          | `wl-copy --sensitive` only if the installed one has it             | written like any text                                 |
+| Clipboard history  | Windows Runtime                            | none                                                               | none                                                  |
+| Downloads folder   | the Windows known folder                   | `xdg-user-dir DOWNLOAD`, else `~/Downloads`                        | `~/Downloads`                                         |
+| Shell              | `zsh` and PowerShell                       | `$SHELL` if zsh or bash, else `/bin/bash`, `/bin/zsh`              | `$SHELL` if zsh or bash, else `/bin/zsh`, `/bin/bash` |
+| Shut down, restart | `shutdown.exe`                             | `systemctl poweroff`, `systemctl reboot`                           | `osascript` telling System Events                     |
+| Sleep, hibernate   | PowerShell, `shutdown.exe /h`              | `systemctl suspend`, `systemctl hibernate`                         | `pmset sleepnow`, no hibernate                        |
+| Lock               | `rundll32.exe user32.dll,LockWorkStation`  | `loginctl lock-session` on the user's own graphical session        | `pmset displaysleepnow`                               |
+| Battery            | `Win32_Battery` through PowerShell         | `/sys/class/power_supply/BAT*`                                     | `pmset -g batt`                                       |
+| Uptime             | `LastBootUpTime` of Windows, not of WSL    | `/proc/uptime`                                                     | `sysctl -n kern.boottime`                             |
+| Open a link        | `rundll32.exe url.dll,FileProtocolHandler` | `xdg-open`                                                         | `open`                                                |
+| Screen and input   | PowerShell, `user32` (`SendInput`)         | X11: `import` and `xdotool`; wlroots Wayland: `grim` and `ydotool` | `screencapture`, `sips` and `osascript` (JXA)         |
+| Open a path        | `explorer.exe`, `rundll32.exe`, `wslpath`  | `xdg-open`; places from `xdg-user-dir`                             | `open`; places under `~`                              |
+| Starts at sign-in  | systemd user unit and a scheduled task     | systemd user unit after `graphical-session.target`                 | launchd LaunchAgent                                   |
 
 Every command runs through one helper with a program and an argument list, never a shell string.
 Clipboard text goes only through standard input, and is never logged.
@@ -137,6 +137,12 @@ The message formats are in [protocol.md](protocol.md).
   The C# for `SendInput` is compiled by PowerShell with `Add-Type`. The script receives only numbers from the request, so no received text can become a command.
   Windows does not let injected input reach the secure desktop (lock screen, UAC, Ctrl+Alt+Del), and it ignores input aimed at a window that runs as administrator while the program does not. The agent reports the first case in plain words and does not try to get around either.
   Scripts run one at a time, because two would fight over the pointer.
+- Screen, input and open path on Linux and macOS (experimental, tested with fakes only, never on a real desktop): the same three features and the same limits, listed in `features.info` only when the tools are on the agent's `PATH`. The agent checks once at start and again on `features.get`; `copypasta status` prints the reason when a feature is off.
+  X11 (`DISPLAY` set, `WAYLAND_DISPLAY` not): `xdotool getdisplaygeometry` gives the size, and `import -window root -resize WxH! -quality Q jpeg:-` gives a JPEG of at most 1600 pixels and 700 KB, at quality 70, 55 and 40. The program helper reads that output byte for byte (`binary`), so no file is written. Input is one `xdotool` call per action (`mousemove`, `click`, `mousedown`, `mouseup`, `sleep`, `type -- <text>`, `key -- <names>`).
+  Wayland on a wlroots compositor: `grim -s 1 -t jpeg -q Q -` for the picture (a second, scaled one when the desktop is wider than 1600 points; the size is read from the JPEG header) and `ydotool` for input, only when its daemon socket exists (`YDOTOOL_SOCKET`, `$XDG_RUNTIME_DIR/.ydotool_socket` or `/tmp/.ydotool_socket`). Without `ydotool` the screen is view only. On GNOME and KDE neither works without a portal, and this build does not use portals, so nothing is listed there.
+  macOS: `screencapture -x -m -t jpg` into a private temporary folder that is removed at once, `sips` to scale and compress it, and `osascript -l JavaScript` with fixed scripts for the pointer (CoreGraphics events), text and keys (System Events). Every number and text goes to the script as an argument with one leading character that the script cuts off, so it cannot pass for an option and never becomes script text.
+  A locked screen is reported as `desktop_locked` when it can be told: `loginctl show-session` `LockedHint` on Linux, `CGSSessionScreenIsLocked` on macOS. Otherwise the picture is sent as it is.
+  Like on Windows, the picture is never logged, and the activity log gets the same entries. Each tool runs through `run` with an argument list, one job at a time.
 - Open a path: a field and four quick buttons (Documents, Downloads, Desktop and the WSL home folder). A drive path or a Linux path is checked to exist, converted with `wslpath`, and given as one argument to `explorer.exe` for a folder or `rundll32.exe url.dll,FileProtocolHandler` for a file, never through `cmd /c start`.
   A file is opened by its default program, which runs it if it is a program. A paired phone can already start any program from a terminal, so this adds no access. Network paths (`\\host`) are refused.
   The log says only that a path was opened.
@@ -169,4 +175,5 @@ Vitest fails the build below 100% lines, branches, functions and statements of o
 Tests use fake power commands, and fake programs in a temporary folder where real process behaviour matters, such as the clipboard holder.
 `pnpm test:e2e` runs the real app, relay, Redis and agent together in headless Chrome, with a virtual passkey.
 Its first run uses real WSL and PowerShell terminals; its second uses a fake Windows for the clipboard, files, power, the screen, input and opening paths. The fake screen is a drawn picture, and no input is ever sent to a real desktop.
+The Linux and macOS screen, input and open-path code has unit tests with a fake `run` only: they check the exact argument lists, the scaling and size steps, and the paths for a missing tool.
 It needs Chrome, `redis-server`, tmux and 3 GB of free memory, and is not part of `pnpm test`.

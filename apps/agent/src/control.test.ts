@@ -100,6 +100,15 @@ describe('control socket', () => {
     await server.close()
   })
 
+  it('prints why a feature is off after the counts', async () => {
+    const status = () => ({ sessions: 0, unlocked: 0, terminals: 0, notes: ['screen is off: x'] })
+    const { path, server } = await serve(fakeAgent({ status }).agent)
+    const out: string[] = []
+    await callControl(path, { cmd: 'status' }, { ...quiet, out: (t) => out.push(t) })
+    expect(out.join('\n')).toBe('phones connected: 0\nunlocked: 0\nterminals: 0\nscreen is off: x')
+    await server.close()
+  })
+
   it('answers status', async () => {
     const { path, server } = await serve(fakeAgent().agent)
     const out: string[] = []
