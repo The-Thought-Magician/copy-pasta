@@ -253,15 +253,15 @@ Rules for a new feature:
 
 Features today:
 
-| Name        | Phone sends                | Agent answers                                                            |
-| ----------- | -------------------------- | ------------------------------------------------------------------------ |
-| `status`    | `status.get`               | `status.info`, or `error` with code `failed`                             |
-| `link`      | `link.open` with the `url` | `ok` once the default browser was started, or `error` with code `failed` |
-| `term.text` | `term.read`, `term.line`   | `term.text`, or `error` (see "Terminal text")                            |
-| `devices`        | `dev.get`                  | `dev.list` (see "Devices and activity")                         |
-| `devices.manage` | `dev.disconnect`, `dev.remove` | `ok`, or `error` with code `forbidden` or `unknown`         |
-| `term.owner`     | `term.who`                 | `term.owners`                                                   |
-| `activity`       | `activity.get`             | `activity.list`                                                 |
+| Name             | Phone sends                    | Agent answers                                                            |
+| ---------------- | ------------------------------ | ------------------------------------------------------------------------ |
+| `status`         | `status.get`                   | `status.info`, or `error` with code `failed`                             |
+| `link`           | `link.open` with the `url`     | `ok` once the default browser was started, or `error` with code `failed` |
+| `term.text`      | `term.read`, `term.line`       | `term.text`, or `error` (see "Terminal text")                            |
+| `devices`        | `dev.get`                      | `dev.list` (see "Devices and activity")                                  |
+| `devices.manage` | `dev.disconnect`, `dev.remove` | `ok`, or `error` with code `forbidden` or `unknown`                      |
+| `term.owner`     | `term.who`                     | `term.owners`                                                            |
+| `activity`       | `activity.get`                 | `activity.list`                                                          |
 
 `status.info` has the seconds since Windows (or the laptop) started, and the battery of the first battery, or `null` for a desktop.
 The phone asks when it connects and then every 60 seconds while the app is open and visible.
