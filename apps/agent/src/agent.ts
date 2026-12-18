@@ -1,21 +1,25 @@
 import {
   ACTIONS,
   type Identity,
+  type PushKind,
   type SystemInfo,
   type ToAgent,
   type ToConn,
   toHex,
 } from '@copy-pasta/protocol'
 import type { Activity, Entry } from './activity.ts'
+import { type AskJob, createAsks } from './asks.ts'
 import type { Clipboard } from './clipboard.ts'
 import type { DeviceInfo, Roster } from './devicectl.ts'
 import { fitsMessage } from './fits.ts'
 import type { Inbox } from './inbox.ts'
 import { errorCode, type Logger } from './log.ts'
+import { createNotifier, type TerminalRef } from './notifier.ts'
 import type { openSource } from './outbox.ts'
 import { memoryOwner, type OwnerStore } from './owner.ts'
 import { createPairing, type PairIo, type PairJob } from './pairing.ts'
 import type { Power } from './power.ts'
+import type { PushStore } from './pushstore.ts'
 import { createSession, type Live, type Session, type SessionCtx, type Target } from './session.ts'
 import type { Device, DeviceStore } from './store.ts'
 import { type Laptop, WSL_SYSTEM } from './system.ts'
@@ -23,6 +27,7 @@ import type { Terminals } from './terminals.ts'
 import type { Timers } from './timers.ts'
 import type { Held, SendJob } from './transfers.ts'
 import type { Verifier } from './webauthn.ts'
+import type { PushPost, Vapid } from './webpush.ts'
 import { createWindows } from './window.ts'
 
 const REMEMBERED_CLOSES = 1024
@@ -38,6 +43,8 @@ export type AgentDeps = {
   // The owner file and the activity log. Without them the owner is held in memory and no log is kept.
   owner?: OwnerStore
   activity?: Activity
+  // The laptop's push key, the subscriptions and the way to reach a push service. Without them there are no notifications.
+  webpush?: { vapid: Vapid; store: PushStore; post: PushPost }
   terminals: Terminals
   clipboard: Clipboard
   power: Power
@@ -64,6 +71,10 @@ export type Agent = {
   // Makes a paired device the owner. False for an unknown device.
   setOwner(id: string): Promise<boolean>
   activity(device?: string): Entry[]
+  // Push to every device that wants this kind. The number of push services that took it.
+  notify(kind: PushKind, ref?: TerminalRef): Promise<number>
+  // Asks the unlocked phones, and pushes the tool name. Answers `none` after `waitMs` or when cancelled.
+  ask(input: { tool: string; detail: string; ref?: TerminalRef; waitMs: number }): Promise<AskJob>
   status(): { sessions: number; unlocked: number; terminals: number }
   pair(io: PairIo): Promise<PairJob>
   sendText(text: string, secret: boolean): Promise<string>
@@ -134,6 +145,10 @@ export function createAgent(deps: AgentDeps): Agent {
     byDevice.get(id)?.end('revoked')
     windows.lock(id)
     await failAll(id, 'revoked')
+    // After the session is ended and locked: a push file that cannot be written must not undo a revoke.
+    await notifier?.unsubscribe(id).catch((error: unknown) => {
+      log('push.failed', { code: errorCode(error) })
+    })
     if (removed && device) audit(device, ACTIONS.removed, `by ${by}`)
     return removed
   }
@@ -161,6 +176,21 @@ export function createAgent(deps: AgentDeps): Agent {
         : (deps.activity?.lastSeen(device.id) ?? null),
     }))
   }
+
+  const asks = createAsks({ timers, newId: deps.newId })
+  const notifier = deps.webpush
+    ? createNotifier({
+        ...deps.webpush,
+        devices,
+        terminals,
+        host: deps.host,
+        unixShell: deps.system && deps.system.os !== 'wsl' ? 'shell' : 'zsh',
+        subject: deps.config.origin,
+        now: timers.now,
+        log,
+      })
+    : undefined
+  const push = notifier && { notifier, asks }
 
   const roster: Roster = {
     list: deviceList,
@@ -197,6 +227,7 @@ export function createAgent(deps: AgentDeps): Agent {
     windows,
     pairing,
     roster,
+    ...(push ? { push } : {}),
     keep(deviceId, held) {
       for (const job of held) {
         if (!devices.get(deviceId)) {
@@ -327,6 +358,17 @@ export function createAgent(deps: AgentDeps): Agent {
       unlocked: [...byDevice.values()].filter((session) => session.isUnlocked()).length,
       terminals: terminals.list().length,
     }),
+    async notify(kind, ref) {
+      if (!notifier) throw new Error('notifications are not set up on this laptop')
+      return notifier.notify(kind, await notifier.locate(ref))
+    },
+    async ask({ tool, detail, ref, waitMs }) {
+      if (!notifier) throw new Error('notifications are not set up on this laptop')
+      const where = await notifier.locate(ref)
+      const job = asks.open({ tool, detail, ...where }, waitMs)
+      void notifier.notify('needs', where, { tool, ask: job.ask.id })
+      return job
+    },
     pair: (io) => pairing.begin(io),
     async sendText(text, secret) {
       const session = chosen()

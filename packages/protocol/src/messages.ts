@@ -19,6 +19,7 @@ import {
   SCREEN_PART,
 } from './limits.ts'
 import { parseLink } from './link.ts'
+import { pushAgentMessages, pushPhoneMessages } from './push.ts'
 import { b64uSchema, historyIdSchema, idSchema, parseOrThrow, tokenSchema } from './schemas.ts'
 import { assertionSchema } from './webauthn.ts'
 
@@ -129,6 +130,7 @@ const phoneOnly = [
   z.strictObject({ t: z.literal('open.path'), re, path: pathText }),
   z.strictObject({ t: z.literal('open.place'), re, place: z.enum(PLACES) }),
   z.strictObject({ t: z.literal('desk.unlock'), re }),
+  ...pushPhoneMessages,
 ] as const
 
 const agentOnly = [
@@ -178,6 +180,7 @@ const agentOnly = [
       .nullable(),
   }),
   ...deviceAgentMessages,
+  ...pushAgentMessages,
   // The picture comes first, in parts, then `screen.image` says it is complete. The parts carry no `re`,
   // so the request is answered only when every part has arrived. `shot` is the `re` of the request.
   z.strictObject({

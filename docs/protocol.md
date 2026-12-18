@@ -281,19 +281,21 @@ Rules for a new feature:
 
 Features today:
 
-| Name             | Phone sends                                                             | Agent answers                                                            |
-| ---------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------------------ |
-| `status`         | `status.get`                                                            | `status.info`, or `error` with code `failed`                             |
-| `link`           | `link.open` with the `url`                                              | `ok` once the default browser was started, or `error` with code `failed` |
-| `term.text`      | `term.read`, `term.line`                                                | `term.text`, or `error` (see "Terminal text")                            |
-| `screen`         | `screen.get`                                                            | `screen.part` messages, then `screen.image`, or `error`                  |
-| `input`          | `input.mouse`, `input.drag`, `input.scroll`, `input.text`, `input.keys` | `ok`, or `error`                                                         |
-| `open.path`      | `open.path`, `open.place`                                               | `ok`, or `error`                                                         |
-| `unlock`         | `desk.unlock`                                                           | `ok` once the Default desktop is back, or `error` (see "Windows helper") |
-| `devices`        | `dev.get`                                                               | `dev.list` (see "Devices and activity")                                  |
-| `devices.manage` | `dev.disconnect`, `dev.remove`                                          | `ok`, or `error` with code `forbidden` or `unknown`                      |
-| `term.owner`     | `term.who`                                                              | `term.owners`                                                            |
-| `activity`       | `activity.get`                                                          | `activity.list`                                                          |
+| Name             | Phone sends                                                             | Agent answers                                                                 |
+| ---------------- | ----------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| `status`         | `status.get`                                                            | `status.info`, or `error` with code `failed`                                  |
+| `link`           | `link.open` with the `url`                                              | `ok` once the default browser was started, or `error` with code `failed`      |
+| `term.text`      | `term.read`, `term.line`                                                | `term.text`, or `error` (see "Terminal text")                                 |
+| `screen`         | `screen.get`                                                            | `screen.part` messages, then `screen.image`, or `error`                       |
+| `input`          | `input.mouse`, `input.drag`, `input.scroll`, `input.text`, `input.keys` | `ok`, or `error`                                                              |
+| `open.path`      | `open.path`, `open.place`                                               | `ok`, or `error`                                                              |
+| `unlock`         | `desk.unlock`                                                           | `ok` once the Default desktop is back, or `error` (see "Windows helper")      |
+| `notify`         | `push.get`, `push.set`, `push.modes`, `push.off`                        | `push.info` or `ok` (see "Notifications and approvals")                       |
+| `approve`        | `ask.get`, `ask.answer`                                                 | `ask.list`, `ask.new`, `ask.gone` or `ok` (see "Notifications and approvals") |
+| `devices`        | `dev.get`                                                               | `dev.list` (see "Devices and activity")                                       |
+| `devices.manage` | `dev.disconnect`, `dev.remove`                                          | `ok`, or `error` with code `forbidden` or `unknown`                           |
+| `term.owner`     | `term.who`                                                              | `term.owners`                                                                 |
+| `activity`       | `activity.get`                                                          | `activity.list`                                                               |
 
 `status.info` has the seconds since Windows (or the laptop) started, and the battery of the first battery, or `null` for a desktop.
 The phone asks when it connects and then every 60 seconds while the app is open and visible.
@@ -328,9 +330,57 @@ A phone that is not the owner is refused even for an id that does not exist, so 
 `activity.list` has `entries`, newest first, at most 200, each `{ at, id, name, action, detail }`.
 `at` is in milliseconds, `id` and `name` are those of the device, `action` is a name such as `file.received` and `detail` is a short text (up to 100 characters) or empty.
 `action` is any name of 1 to 32 characters of `a-z`, `0-9`, `.` and `-`, and the phone shows a name it does not know as it is, so a newer laptop never ends the session of an older phone.
-The names today: `paired`, `unlocked`, `locked`, `connected`, `disconnected`, `terminal.opened` (detail: the shell), `terminal.closed`, `file.sent` and `file.received` (detail: the size), `clip.read`, `clip.written`, `clip.history`, `link.opened` (detail: the host), `power` (detail: the action), `screen.viewed`, `click.sent` (detail: `click`, `right`, `double`, `move`, `drag` or `scroll`), `keys.sent`, `text.typed` (detail: the number of characters), `laptop.unlocked` (nothing about the PIN), `path.opened` (detail: the place name for `open.place`, otherwise empty), `dropped` and `removed` (detail: who did it).
+The names today: `paired`, `unlocked`, `locked`, `connected`, `disconnected`, `terminal.opened` (detail: the shell), `terminal.closed`, `file.sent` and `file.received` (detail: the size), `clip.read`, `clip.written`, `clip.history`, `link.opened` (detail: the host), `power` (detail: the action), `screen.viewed`, `click.sent` (detail: `click`, `right`, `double`, `move`, `drag` or `scroll`), `keys.sent`, `text.typed` (detail: the number of characters), `laptop.unlocked` (nothing about the PIN), `notification` (detail: `on` or `off`, when a phone changes its setting), `approval` (detail: `approved` or `denied`, then the terminal name), `path.opened` (detail: the place name for `open.place`, otherwise empty), `dropped` and `removed` (detail: who did it).
 `activity.get` with `device` lists only that device.
 A status read is never logged, and nothing the log holds is content: no text, file name, link beyond its host, or screen data.
+
+## Notifications and approvals
+
+Two features, `notify` and `approve`, listed in `features.info` only by a laptop that has a push key.
+A phone sends their requests only when the name is listed, and a laptop answers a request for a name it did not list with the error `unsupported`.
+Everything here needs an unlocked phone: before that the laptop answers `locked`.
+`push.get` and `ask.get` do not extend the unlock; the others do.
+
+Phone to agent:
+
+| `t`          | Fields                                                                                 |
+| ------------ | -------------------------------------------------------------------------------------- |
+| `push.get`   | `re`                                                                                   |
+| `push.set`   | `re`, `sub` (`endpoint`, `p256dh`, `auth` of the browser's push subscription), `modes` |
+| `push.modes` | `re`, `modes`                                                                          |
+| `push.off`   | `re`                                                                                   |
+| `ask.get`    | `re`                                                                                   |
+| `ask.answer` | `re`, `id` (a question id), `allow`                                                    |
+
+Agent to phone:
+
+| `t`         | Fields                                                                                                |
+| ----------- | ----------------------------------------------------------------------------------------------------- |
+| `push.info` | `re`, `key` (the laptop's VAPID public key, 65 bytes), `on` (this device has a subscription), `modes` |
+| `ask.list`  | `re`, `asks` (up to 8)                                                                                |
+| `ask.new`   | `ask`                                                                                                 |
+| `ask.gone`  | `id`                                                                                                  |
+
+`modes` is `{ needs, done, command }`, each `loud`, `quiet` or `off`.
+`sub.endpoint` is an `https` address of at most 2048 characters without a user name or password; `http` is accepted only for `localhost` and `127.0.0.1`, for tests.
+`push.set` replaces the subscription and the choices of the asking device and answers `ok`.
+`push.modes` changes only the choices and answers the error `not_on` when the device has no subscription.
+`push.off` removes the subscription and answers `ok`.
+The laptop also drops a subscription when the device is removed, and when the push service answers 404 or 410.
+
+An `ask` is `{ id, tool, term, label, at, detail }`: `tool` is the tool name (at most 64 characters), `term` the terminal id or `null`, `label` its name on the phone such as `zsh 2` or `null`, and `detail` the text of the request, at most 2000 characters, such as the command.
+`ask.get` answers `ask.list` and starts the laptop's `ask.new` (a question came) and `ask.gone` (it was answered, cancelled or timed out) for that session.
+The phone sends `ask.get` again after every unlock, because a lock ends it.
+`ask.list` and `ask.new` carry laptop content, are in the GUARDED set and are dropped if the phone locks first; `ask.gone` carries only an id.
+`ask.answer` answers `ok` to the first answer, which also ends the waiting `copypasta ask`, and the error `gone` to any later one.
+Any unlocked paired phone may answer.
+
+The push itself is a Web Push message (RFC 8030, encrypted as RFC 8291 `aes128gcm`, signed as RFC 8292 VAPID), whose decrypted body is the JSON `{ k, host, term, label, tool?, ask?, quiet }`.
+`k` is `needs`, `done` or `command`, `host` the laptop name, `term` and `label` the terminal or `null`, `tool` the tool name and `ask` the question id (only for a question), and `quiet` whether the phone chose a silent one.
+The service worker builds the fixed title from `k` and `host`.
+It reads nothing else into a notification, and shows a plain message for a body it cannot read.
+Tapping the notification, or Approve or Deny on it, opens `/?term=<id>`, `/?ask=<id>` or `/?ask=<id>&answer=allow|deny`, or tells a running app the same through `postMessage`.
+Approve and Deny only open the app: the answer is `ask.answer` over the unlocked session, sent by the app after the passkey.
 
 ## Files
 

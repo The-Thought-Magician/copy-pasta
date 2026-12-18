@@ -33,6 +33,7 @@ import { errorCode, type Logger } from './log.ts'
 import type { openSource } from './outbox.ts'
 import { type Pairing, TOKEN_TTL_MS } from './pairing.ts'
 import type { Power } from './power.ts'
+import { createPushControl, type PushHub, pushFeatures } from './pushctl.ts'
 import type { Device, DeviceStore } from './store.ts'
 import type { Laptop } from './system.ts'
 import { createTermControl } from './termctl.ts'
@@ -63,6 +64,8 @@ const GUARDED = new Set([
   'activity.list',
   'file.offer',
   'file.chunk',
+  'ask.list',
+  'ask.new',
 ])
 const PASSIVE = new Set([
   'file.ack',
@@ -76,6 +79,8 @@ const PASSIVE = new Set([
   'dev.get',
   'term.who',
   'activity.get',
+  'push.get',
+  'ask.get',
 ])
 
 export type Live = {
@@ -106,6 +111,8 @@ export type SessionCtx = {
   // Absent when the laptop keeps no device list or log, so that the features are not listed.
   roster?: Roster | undefined
   activity?: Activity | undefined
+  // Absent when the laptop has no push key, so that notifications and approvals are not listed.
+  push?: PushHub | undefined
   // Whether this device may unlock the laptop from the Screen tab.
   mayUnlock(deviceId: string): boolean
   inbox: Inbox
@@ -256,6 +263,12 @@ export function createSession(ctx: SessionCtx, conn: Uint8Array, target: Target)
       self: { id: current.id, name: current.name },
       post,
     })
+    const pushControl = createPushControl({
+      hub: ctx.push,
+      self: current,
+      audit: (action, detail) => void audit(action, detail),
+      post,
+    })
     const transfers = createTransfers({
       inbox: ctx.inbox,
       openSource: ctx.openSource,
@@ -269,6 +282,7 @@ export function createSession(ctx: SessionCtx, conn: Uint8Array, target: Target)
       ...(ctx.laptop?.features ?? []),
       TERM_TEXT_FEATURE,
       ...deviceFeatures(ctx),
+      ...pushFeatures(ctx),
     ]
     const desktopControl = createDesktopControl({
       laptop: () => ctx.laptop,
@@ -487,6 +501,13 @@ export function createSession(ctx: SessionCtx, conn: Uint8Array, target: Target)
         case 'term.who':
         case 'activity.get':
           return deviceControl.handle(message)
+        case 'push.get':
+        case 'push.set':
+        case 'push.modes':
+        case 'push.off':
+        case 'ask.get':
+        case 'ask.answer':
+          return pushControl.handle(message)
         case 'term.open':
         case 'term.attach':
         case 'term.input':
@@ -534,6 +555,7 @@ export function createSession(ctx: SessionCtx, conn: Uint8Array, target: Target)
       announce,
       windowEnded() {
         desktopControl.forget()
+        pushControl.forget()
         void audit(ACTIONS.locked)
         control.detachAll()
         holdTransfers()
@@ -558,6 +580,7 @@ export function createSession(ctx: SessionCtx, conn: Uint8Array, target: Target)
       },
       cleanup() {
         desktopControl.forget()
+        pushControl.forget()
         control.detachAll()
         holdTransfers()
       },

@@ -17,6 +17,25 @@ Before the unlock it can do none of this, and the laptop sends no screen picture
 Windows does not let injected input reach the lock screen, User Account Control prompts or Ctrl+Alt+Del, and the program does not try to get around that, unless you install the optional Windows helper described below.
 If a paired phone is lost, run `copypasta revoke <id>`.
 
+## Notifications and approvals
+
+The laptop sends a push straight to the push service of the phone (Google, Mozilla or Apple), signed with its own VAPID key.
+The key is made on the laptop, kept in `~/.config/copy-pasta/vapid.json` with mode 0600, and never goes into the repository or onto Vercel.
+The subscriptions are in `~/.config/copy-pasta/push.json`, also 0600.
+A subscription is a bearer address: whoever holds it and the key can push to that phone, so both stay on the laptop, and a stolen laptop file is a reason to run `copypasta revoke` and turn notifications off.
+
+What passes through the push service is the endpoint, the size and time of each push, the laptop's VAPID public key, and a body encrypted for the phone's key (RFC 8291) that holds only: the kind (needs, done, command), the laptop name, the terminal name such as `zsh 2`, the terminal id (a random 22-character id), a flag that says whether the phone chose a quiet one, and for a permission question the tool name such as `Bash` and a question id.
+It never holds terminal text, Claude text, a command or a file path.
+Even though the body is encrypted, the project treats it as readable by the push service and keeps it to those fixed words.
+The service worker of the app builds the visible text from fixed strings.
+
+Approve and Deny on a notification only open the app; they approve nothing.
+The app sends the answer over the encrypted session, so a locked phone must pass the passkey unlock first, and the whole request is shown only then, read from the laptop.
+Any unlocked paired phone can answer, as any unlocked phone already has full control of the laptop.
+The activity log records `approval` with `approved` or `denied` and the terminal, never the request.
+If nobody answers, `copypasta ask` prints nothing and Claude Code asks on the laptop.
+A program that can reach the control socket (`~/.config/copy-pasta/control.sock`, mode 0600, your user only) can send a push or open a question; that is already true of everything else the socket does.
+
 ## The Windows helper (optional)
 
 `copypasta helper install` puts a small service on Windows that runs as LocalSystem.

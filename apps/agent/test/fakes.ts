@@ -225,6 +225,12 @@ export class FakeTerminals implements Terminals {
     return this.lineText
   }
 
+  panes = new Map<string, string>()
+
+  async paneSession(pane: string): Promise<string | undefined> {
+    return this.panes.get(pane)
+  }
+
   async kill(id: string): Promise<void> {
     this.calls.push(`kill ${id}`)
     if (this.failure) throw this.failure

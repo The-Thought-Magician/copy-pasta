@@ -124,7 +124,7 @@ The message formats are in [protocol.md](protocol.md).
   A power action is written before the laptop runs it.
   The names of all actions are in one list in `packages/protocol/src/devices.ts`, so a new feature adds one name and one line where it happens.
   The screen, input and open-path features write `screen.viewed`, `click.sent` (detail: the kind, such as `right` or `scroll`), `keys.sent`, `text.typed` (detail: the number of characters only) and `path.opened` (detail: the place name for a place, nothing for a path), and only after the action worked.
-  `notification` and `approval` are reserved for features not built yet.
+  `notification` (detail: `on` or `off` when a phone changes its setting; a push is not logged, because every reply of Claude Code would fill the log) and `approval` (detail: `approved` or `denied` and the terminal name, never the request) are written by the notifications and approvals feature.
   Any unlocked phone can read the newest 200 entries, and `copypasta activity` prints them with their times in UTC; the phone shows them in its own time zone.
 - Screen: on Windows, a tab shows the whole virtual desktop, all monitors, as a JPEG. The laptop captures it with a PowerShell script on standard input (`System.Drawing` `CopyFromScreen`, after `SetProcessDPIAware`), scales it to at most 1600 pixels wide, and encodes it at quality 70, then 55 and 40 if it is over 700 KB, so that it fits what the program helper keeps of the output (1 MiB).
   The script first checks that a person could see the desktop (`OpenInputDesktop` and the name of that desktop). On the lock screen or a Windows security prompt, or with no interactive desktop, it says so in plain words and sends no picture.
@@ -151,6 +151,29 @@ The message formats are in [protocol.md](protocol.md).
   `copypasta helper set-pin` opens an administrator window that asks for the PIN hidden and encrypts it with DPAPI in the machine scope, with a fixed extra secret, into `C:\ProgramData\copy-pasta\pin.dat`. The folder allows only SYSTEM and administrators and the file only SYSTEM. The PIN never passes through WSL, the agent, the phone or a command line. `clear-pin` deletes the file.
   Who may unlock: the agent allows `desk.unlock` only for the owner device (see "Owner device"), and the activity log records `laptop.unlocked` with the device that asked and nothing about the PIN. The app refuses others with `forbidden`. This is a guard in the app, not a boundary against a device that has a terminal, because a terminal can run the helper's client itself.
   An elevated "Admin PowerShell" terminal was not built: the shell names are fixed in `sys.info`, `state` and `term.open`, which are strict, so a third shell would end the session of every phone already installed, and an interactive elevated console started by a service in the user's session needs a pseudo-console that tmux on WSL cannot attach to. It is left for a later change with its own compatibility plan.
+- Notifications (feature `notify`): the laptop sends Web Push messages itself, straight to the push service of each phone (Google, Mozilla or Apple), so the relay and Redis are not involved and Vercel never holds a push key.
+  The laptop makes one VAPID key pair (P-256) on first start and keeps it in `~/.config/copy-pasta/vapid.json` (mode 0600).
+  The phone asks for the public key with `push.get` after unlock, subscribes in its browser with it, and sends the subscription over the encrypted session; the laptop keeps it per device in `push.json` (mode 0600), with the choice for each kind: sound, quiet or off.
+  A subscription is dropped when the device is removed, when the phone turns notifications off, or when the push service answers 404 or 410.
+  Delivery, encryption (RFC 8291, `aes128gcm`) and the VAPID signature (RFC 8292) are written with `node:crypto` in `apps/agent/src/webpush.ts`, about 100 lines, and not with the `web-push` package: it would add a runtime dependency tree to a program that holds the keys, and the RFCs are short.
+  The output was checked against the `http_ece` decrypter, and the unit tests decrypt it with a receiver written from the RFC.
+  The push body is encrypted for the phone, so the push service sees the endpoint, the sizes, the times and the laptop's VAPID key, not the text.
+  The text is still kept to fixed words: a kind, the laptop name, the terminal name such as `zsh 2`, and for a permission question the tool name.
+  The service worker turns it into `Claude Code needs you on LAPTOP-NAME`, `Claude Code finished on LAPTOP-NAME` or `A command finished on LAPTOP-NAME`.
+  Terminal and Claude text, commands and file paths never enter a push.
+- Triggers: `copypasta notify <needs|done|command> [--terminal <terminal id or $TMUX_PANE>]` asks the running agent over the control socket, and the agent pushes to every phone that has that kind on.
+  A tmux pane (`%3`) is looked up on the copy-pasta tmux socket only when `$TMUX` names that socket, so a pane of the user's own tmux names no terminal.
+  Claude Code hooks call it: `Notification` for `permission_prompt` and `idle_prompt` send `needs`, and `Stop` sends `done`.
+  `copypasta hooks print` prints these hooks for `~/.claude/settings.json`; nothing writes that file.
+  A long command is marked by `long-command; copypasta notify command`.
+- Approvals (feature `approve`): the `PermissionRequest` hook of Claude Code runs `copypasta ask`, which sends the tool name and the request to the agent and waits.
+  The agent pushes a `needs` notification with Approve and Deny and shows the question to every unlocked phone that has the app open (`ask.get`, then `ask.new` and `ask.gone`).
+  Approve and Deny in the notification only open the app on `/?ask=<id>&answer=allow` (or `deny`).
+  The app sends `ask.answer` only over an unlocked session, so a locked phone asks for the passkey first, and then the answer is sent by the app itself.
+  The whole request (for a command, the command) is read from the laptop after unlock and is never in the push.
+  Any paired phone may answer; the owner rule is only for removing devices and unlock.
+  `copypasta ask` prints the allow or deny decision as the hook JSON; when nobody answers within `--wait` seconds (default 120), or anything fails, it prints nothing and exits 0, so Claude Code asks on the laptop as it always did.
+  The log records `approval` with `approved` or `denied` and the terminal, and never the tool input.
 - Features: the phone learns what the laptop can do from a hint and a list (see "Features" in `docs/protocol.md`), so a feature the laptop lacks is hidden, not broken, and any mix of old and new phone and laptop keeps working.
 
 ## Starting at sign-in

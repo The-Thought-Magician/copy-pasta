@@ -231,7 +231,97 @@ To start it now, in PowerShell: `Start-ScheduledTask -TaskName 'copy-pasta keep 
 - `copypasta devices` marks the owner, the phone paired first.
   Only the owner can disconnect or remove other phones from the app.
   `copypasta owner <id>` makes another phone the owner.
+- Under Settings, turn notifications on, then run `copypasta notify done` on the laptop: the phone shows "Claude Code finished on LAPTOP-NAME" (see "Notifications and Claude Code hooks").
 - On Linux and macOS the Power tab lists only what that system can do, and the Terminal tab has no PowerShell button.
+
+## Notifications and Claude Code hooks (optional)
+
+The laptop sends Web Push messages itself, so there is nothing to set up on Vercel.
+On first start the agent makes a push key and keeps it in `~/.config/copy-pasta/vapid.json`; back it up like the other files there, and note that a new key means each phone turns notifications on again.
+
+1. Update and restart the agent (see Update below), then open the app on the phone.
+2. Under Settings, choose "Turn notifications on" and allow notifications when the phone asks.
+   On an iPhone the app must be on the home screen first (iOS 16.4 or later).
+   Each kind can be set to sound, quiet or off: "Claude Code needs you", "Claude Code finished" and "A command finished".
+3. Print the hooks and add them to `~/.claude/settings.json` yourself, merged with what is already there.
+   Nothing in this project edits that file.
+
+```sh
+copypasta hooks print
+```
+
+It prints this:
+
+```json
+{
+  "hooks": {
+    "Notification": [
+      {
+        "matcher": "permission_prompt",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "copypasta notify needs --terminal \"$TMUX_PANE\""
+          }
+        ]
+      },
+      {
+        "matcher": "idle_prompt",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "copypasta notify needs --terminal \"$TMUX_PANE\""
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "copypasta notify done --terminal \"$TMUX_PANE\""
+          }
+        ]
+      }
+    ],
+    "PermissionRequest": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "copypasta ask --terminal \"$TMUX_PANE\" --wait 120",
+            "timeout": 150
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+- `copypasta` must be on the `PATH` of the shell that runs Claude Code, and Claude Code must run in a terminal that you opened from the phone, so that `$TMUX_PANE` names its terminal.
+  In any other terminal the notification still arrives, without a terminal name.
+- The `Notification` hooks send "Claude Code needs you on LAPTOP-NAME" when Claude Code waits for a permission or for input.
+  The `Stop` hook sends "Claude Code finished on LAPTOP-NAME" after each reply.
+  Tapping the notification opens the app on that terminal.
+- The `PermissionRequest` hook is the Approve and Deny buttons.
+  It runs `copypasta ask`, which pushes the tool name, such as "Bash", and waits for an answer up to `--wait` seconds (120 here, and `timeout` is 30 seconds more).
+  It prints the decision that Claude Code expects, or nothing when nobody answered, and then Claude Code asks on the laptop as usual.
+  The tap on Approve or Deny opens the app, which asks for the passkey if it is locked and shows the whole request, read from the laptop; only then is the answer sent.
+  Leave this hook out if you do not want it: the other two work alone.
+- While the hook waits, the question may not be on the laptop's screen yet.
+  If you often sit at the laptop, lower `--wait` and `timeout` in the hook.
+  This was written from the Claude Code hooks documentation (`PermissionRequest` input and the `hookSpecificOutput` decision JSON), and the behaviour of the local prompt while the hook waits was not confirmed on a real laptop.
+- Mark a long command like this, and the phone says "A command finished on LAPTOP-NAME":
+
+```sh
+long-command; copypasta notify command
+```
+
+- `copypasta notify <needs|done|command> [--terminal <terminal id or $TMUX_PANE>]` prints how many phones it reached.
+  If the agent is not running it says so on standard error and still exits 0, so a hook does not show "hook failed" after every reply.
+  A phone that turned that kind off, or has no notifications on, is not counted.
 
 ## Windows helper (optional)
 

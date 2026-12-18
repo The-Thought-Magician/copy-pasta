@@ -41,6 +41,13 @@ Everything between them is encrypted end to end, so the server in the middle can
   It also keeps the laptop awake on mains power.
   **Read this before you install it:** any program that runs as your Windows user can then ask the helper to click "Yes" on a UAC prompt or to unlock the screen, so UAC no longer protects you from programs you run, and an unlocked paired phone can do anything an administrator can. See `SECURITY.md` and `docs/setup.md`.
   An Admin PowerShell terminal is not part of it yet.
+- **Notifications:** the phone gets a notification when Claude Code on the laptop needs you or finishes a reply, and when a long command that you marked ends, even with the app closed.
+  You turn them on under Settings, per phone, and each kind can be on, quiet or off.
+  The text is fixed, such as `Claude Code needs you on LAPTOP-NAME`, and never holds terminal or Claude text.
+  Tapping it opens the app on that terminal.
+- **Approve or Deny:** when Claude Code asks for permission, the notification has Approve and Deny.
+  Tapping one opens the app, which asks for the passkey if it is locked, shows the whole request read from the laptop, and sends the answer over the encrypted session.
+  Nothing is approved by the notification alone.
 - **Open a folder or file (Windows):** type a path, or tap Documents, Downloads, Desktop or the WSL home folder, and the laptop opens it in File Explorer or its default app.
 - **Power:** shut down, restart, sleep, hibernate and lock, each confirmed first. It cannot turn the laptop on.
   The phone shows only what the laptop can do: macOS has no hibernate.
@@ -85,6 +92,9 @@ Be careful with `--dangerously-skip-permissions`, above all in the home folder.
 | `copypasta send-text`              | sends standard input as text             |
 | `copypasta send-text --secret`     | the same, marked as a password           |
 | `copypasta status`                 | shows phones, unlock state and terminals |
+| `copypasta notify <kind>`          | pushes `needs`, `done` or `command`      |
+| `copypasta ask`                    | a Claude Code hook that asks the phone   |
+| `copypasta hooks print`            | prints the Claude Code hooks to add      |
 | `copypasta helper <action>`        | manages the optional Windows helper      |
 
 The owner rule only guards the app: a phone with a terminal can run `copypasta revoke` on the laptop too, so it is not a security boundary against a phone that has a shell.
