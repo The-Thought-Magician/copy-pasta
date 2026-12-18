@@ -686,6 +686,28 @@ describe('size and connection', () => {
     expect(viewport.listeners.size).toBe(1)
   })
 
+  it('fits again when its own box changes size, and stops watching when it goes', async () => {
+    const watchers: { callback: () => void; disconnect: ReturnType<typeof vi.fn> }[] = []
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        disconnect = vi.fn()
+        constructor(callback: () => void) {
+          watchers.push({ callback, disconnect: this.disconnect })
+        }
+        observe() {}
+      },
+    )
+    const s = setup()
+    await openNew(s)
+    const fits = s.terminals.last.fits
+    act(() => watchers.at(-1)?.callback())
+    expect(s.terminals.last.fits).toBeGreaterThan(fits)
+    s.view.unmount()
+    expect(watchers.at(-1)?.disconnect).toHaveBeenCalled()
+    vi.unstubAllGlobals()
+  })
+
   it('attaches again by itself after a reconnect', async () => {
     const s = setup()
     await openNew(s)

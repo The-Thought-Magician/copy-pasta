@@ -93,9 +93,16 @@ The message formats are in [protocol.md](protocol.md).
   The text goes only to an unlocked phone, is dropped if the phone locks first, and is never logged.
   The phone holds it in memory only and drops it on Back, lock, disconnect or leaving the tab.
   A laptop that does not list the feature `term.text` is never asked, and the phone then shows no Text button and a tap in Select mode does as before.
+- Phone layout: one top bar, one scrolling area and a tab bar at the bottom. The page itself never scrolls.
+  The top bar holds the laptop name with its switcher, a dot and a word for how the phone reaches the laptop (`Direct`, `TURN`, `Relay`, `Connecting`, `Offline`, `Locked`), and Lock.
+  The tabs are Clipboard, Files, Terminal, Screen (when the laptop lists it) and More.
+  More holds status, Devices and activity, notifications, Power and the laptops (Add a laptop, Forget this laptop).
+  While the phone is not connected there are no tabs, and the message is followed by the laptops section, so a laptop can still be forgotten.
+  The tab bar sits in the same column as the rest, not fixed to the window, so the viewport sizing that keeps the terminal above the keyboard also moves the bar.
+  It hides while the keyboard is up over a text field, and the terminal fits again when its box changes.
 - Power: shut down, restart, sleep, hibernate, lock. The phone confirms first, and the agent accepts only these five names.
   An action the system cannot do, such as hibernate on macOS, is not offered, and is refused with the error `unsupported` if an older phone asks.
-- Laptop status: the top bar of the phone shows the battery percent, whether it charges and how long Windows has run, such as `34% · charging · up 2 d`.
+- Laptop status: the More tab of the phone shows the battery percent, whether it charges and how long Windows has run, such as `34% · charging · up 2 d`.
   It is read only. The phone asks when it connects and then every 60 seconds while the app is open and visible, and never while it is hidden or locked. These requests do not extend the unlock.
   A desktop without a battery shows only the uptime. Charging means that Windows reports mains power or a charging state while the battery is below 100%.
   Linux and macOS are experimental and tested with fakes only.

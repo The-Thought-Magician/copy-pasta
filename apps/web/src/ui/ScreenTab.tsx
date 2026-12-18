@@ -260,7 +260,6 @@ export function ScreenTab({
 
   return (
     <section className="tab">
-      <h2>Screen</h2>
       <div className="row">
         <button
           type="button"
@@ -311,7 +310,7 @@ export function ScreenTab({
         </fieldset>
       )}
       <section
-        className="desk-view"
+        className={zoom ? 'desk-view desk-zoomed' : 'desk-view'}
         aria-label="Laptop screen"
         style={{
           ...(picture ? { aspectRatio: `${picture.width} / ${picture.height}` } : {}),

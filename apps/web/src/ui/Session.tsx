@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { createIntentStore, type IntentStore } from '../intent.ts'
 import type { Connection } from '../net/connection.ts'
 import type { BrowserPush } from '../net/push.ts'
@@ -10,17 +10,18 @@ import { AskPrompt } from './AskPrompt.tsx'
 import { ClipboardTab } from './ClipboardTab.tsx'
 import { DevicesScreen } from './DevicesScreen.tsx'
 import { FilesTab } from './FilesTab.tsx'
-import { type LaptopChoice, LaptopSwitcher } from './LaptopSwitcher.tsx'
+import type { LaptopChoice } from './LaptopSwitcher.tsx'
+import { LaptopsSection } from './LaptopsSection.tsx'
 import { useLaptopStatus } from './laptopStatus.ts'
+import { MoreTab } from './MoreTab.tsx'
 import { NotifySettings } from './NotifySettings.tsx'
-import { PowerTab } from './PowerTab.tsx'
 import { ScreenTab } from './ScreenTab.tsx'
-import { SettingsPanel } from './SettingsPanel.tsx'
 import { ShareSheet } from './ShareSheet.tsx'
 import { StatePanel } from './StatePanel.tsx'
-import { StatusBar } from './StatusBar.tsx'
+import { TabBar } from './TabBar.tsx'
 import { TerminalTab } from './TerminalTab.tsx'
 import type { CommandStore } from './TerminalView.tsx'
+import { TopBar } from './TopBar.tsx'
 
 export type SessionServices = {
   conn: Connection
@@ -47,15 +48,25 @@ const TABS = [
   ['files', 'Files'],
   ['terminal', 'Terminal'],
   ['screen', 'Screen'],
-  ['power', 'Power'],
+  ['more', 'More'],
 ] as const
 
 type TabName = (typeof TABS)[number][0]
+
+// The on-screen keyboard shrinks the viewport while a text field has focus. The tab bar then gives its room back.
+const KEYBOARD_SHARE = 0.75
+
+const typing = () =>
+  document.activeElement instanceof HTMLElement &&
+  (document.activeElement.matches('input, textarea') || document.activeElement.isContentEditable)
 
 export function Session({ services }: { services: SessionServices }) {
   const { conn, transfers, viewport } = services
   const snapshot = useSyncExternalStore(conn.subscribe, conn.getSnapshot)
   const height = useSyncExternalStore(viewport.subscribe, viewport.height)
+  const tallest = useRef(height)
+  tallest.current = Math.max(tallest.current, height)
+  const keyboard = height < tallest.current * KEYBOARD_SHARE && typing()
   const [tab, setTab] = useState<TabName>('clipboard')
   const [devicesOpen, setDevicesOpen] = useState(false)
   const connected = snapshot.status === 'connected'
@@ -102,33 +113,21 @@ export function Session({ services }: { services: SessionServices }) {
 
   return (
     <div className="app" style={{ height: `${height}px` }}>
-      <LaptopSwitcher
+      <TopBar
+        snapshot={snapshot}
         laptops={choices}
         selectedId={services.laptops.selectedId}
         onSelect={services.laptops.onSelect}
+        onLock={() => conn.lock()}
       />
-      {connected && <StatusBar snapshot={snapshot} laptop={laptop} onLock={() => conn.lock()} />}
-      <StatePanel
-        snapshot={snapshot}
-        onUnlock={() => void conn.unlock()}
-        onRetry={() => conn.start()}
-      />
-      {connected && (
-        <div role="tablist" aria-label="Sections" className="tabs">
-          {tabs.map(([name, label]) => (
-            <button
-              key={name}
-              type="button"
-              role="tab"
-              id={`tab-${name}`}
-              aria-selected={current === name}
-              aria-controls={`panel-${name}`}
-              className="tab-button"
-              onClick={() => setTab(name)}
-            >
-              {label}
-            </button>
-          ))}
+      {!connected && (
+        <div className="panel-area">
+          <StatePanel
+            snapshot={snapshot}
+            onUnlock={() => void conn.unlock()}
+            onRetry={() => conn.start()}
+          />
+          <LaptopsSection onAdd={services.onAdd} onForget={services.onForget} />
         </div>
       )}
       {tabs.map(([name, label]) => (
@@ -175,17 +174,27 @@ export function Session({ services }: { services: SessionServices }) {
               canLive={listed('screen.live')}
             />
           )}
-          {name === 'power' && <PowerTab conn={conn} />}
+          {name === 'more' && (
+            <MoreTab
+              conn={conn}
+              laptop={laptop}
+              connected={connected}
+              onAdd={services.onAdd}
+              onForget={services.onForget}
+              onDevices={hasDevices && connected ? () => setDevicesOpen(true) : undefined}
+              notify={
+                connected && listed('notify') ? (
+                  <NotifySettings conn={conn} push={services.push} />
+                ) : undefined
+              }
+            />
+          )}
         </div>
       ))}
       {connected && listed('approve') && <AskPrompt conn={conn} intent={intents} />}
-      <SettingsPanel
-        onForget={services.onForget}
-        onAdd={services.onAdd}
-        onDevices={hasDevices && connected ? () => setDevicesOpen(true) : undefined}
-      >
-        {connected && listed('notify') && <NotifySettings conn={conn} push={services.push} />}
-      </SettingsPanel>
+      {connected && !keyboard && (
+        <TabBar<TabName> tabs={tabs} current={current} onSelect={setTab} />
+      )}
       {services.share && (
         <ShareSheet
           item={services.share.item}

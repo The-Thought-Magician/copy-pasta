@@ -142,7 +142,6 @@ export function FilesTab({ transfers, save }: Props) {
 
   return (
     <section className="tab">
-      <h2>Files</h2>
       <div className="field">
         <input
           id={inputId}

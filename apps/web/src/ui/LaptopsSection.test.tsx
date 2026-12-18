@@ -1,43 +1,25 @@
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
-import { SettingsPanel } from './SettingsPanel.tsx'
+import { LaptopsSection } from './LaptopsSection.tsx'
 
-async function setup() {
+function setup() {
   const onForget = vi.fn()
   const onAdd = vi.fn()
-  render(<SettingsPanel onForget={onForget} onAdd={onAdd} />)
-  const user = userEvent.setup()
-  await user.click(screen.getByText('Settings'))
-  return { onForget, onAdd, user }
+  render(<LaptopsSection onForget={onForget} onAdd={onAdd} />)
+  return { onForget, onAdd, user: userEvent.setup() }
 }
 
-describe('SettingsPanel devices entry', () => {
-  it('has no Devices button unless the phone is given a way to open it', async () => {
-    await setup()
-    expect(screen.queryByRole('button', { name: 'Devices and activity' })).toBeNull()
-  })
-
-  it('opens the devices screen', async () => {
-    const onDevices = vi.fn()
-    render(<SettingsPanel onForget={vi.fn()} onAdd={vi.fn()} onDevices={onDevices} />)
-    const user = userEvent.setup()
-    await user.click(screen.getByText('Settings'))
-    await user.click(screen.getByRole('button', { name: 'Devices and activity' }))
-    expect(onDevices).toHaveBeenCalledOnce()
-  })
-})
-
-describe('SettingsPanel', () => {
+describe('LaptopsSection', () => {
   it('warns that the laptop must also run copypasta revoke', async () => {
-    const { user } = await setup()
+    const { user } = setup()
     await user.click(screen.getByRole('button', { name: 'Forget this laptop' }))
     const dialog = screen.getByRole('alertdialog', { name: 'Forget this laptop?' })
     expect(dialog).toHaveTextContent('copypasta revoke')
   })
 
   it('forgets only after confirmation', async () => {
-    const { onForget, user } = await setup()
+    const { onForget, user } = setup()
     await user.click(screen.getByRole('button', { name: 'Forget this laptop' }))
     await user.click(screen.getByRole('button', { name: 'Cancel' }))
     expect(onForget).not.toHaveBeenCalled()
@@ -50,10 +32,8 @@ describe('SettingsPanel', () => {
   })
 
   it('adds a laptop, and says it must use this same address', async () => {
-    const { onAdd, user } = await setup()
-    expect(screen.getByText(/same copy-pasta address/)).toHaveTextContent(
-      'another copy-pasta deployment',
-    )
+    const { onAdd, user } = setup()
+    expect(screen.getByText('Only laptops on this copy-pasta address can be added.')).toBeVisible()
     await user.click(screen.getByRole('button', { name: 'Add a laptop' }))
     expect(onAdd).toHaveBeenCalledOnce()
   })

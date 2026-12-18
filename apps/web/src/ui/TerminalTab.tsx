@@ -62,7 +62,6 @@ export function TerminalTab({
 
   return (
     <section className="tab">
-      <h2>Terminal</h2>
       <div className="row">
         {(['zsh', 'powershell'] as const)
           .filter((shell) => shells.includes(shell))

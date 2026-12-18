@@ -118,7 +118,7 @@ export async function notifyChecks(phone: Phone, stack: Stack): Promise<void> {
     })
     await page.reload()
     await connected(page, hostname())
-    await page.locator('.settings summary').click()
+    await page.getByRole('tab', { name: 'More' }).click()
     await page.getByRole('heading', { name: 'Notifications' }).waitFor({ timeout: 15_000 })
     const toggle = page.getByRole('button', { name: /^Turn notifications/ })
     await until('the laptop key', 15_000, async () => await toggle.isEnabled())
@@ -136,9 +136,9 @@ export async function notifyChecks(phone: Phone, stack: Stack): Promise<void> {
     assert.equal(statSync(join(config, 'push.json')).mode & 0o777, 0o600)
     assert.equal(statSync(join(config, 'vapid.json')).mode & 0o777, 0o600)
     assert.ok(subs().includes(`${service.origin}/push/phone-1`))
-    await shot(phone, 'settings-notifications', '.notify')
+    await shot(phone, 'more-notifications', 'h2:has-text("Notifications")')
     step(
-      'Settings: notifications on (fake PushManager) subscribes with the laptop key; the laptop keeps it with mode 0600',
+      'More: notifications on (fake PushManager) subscribes with the laptop key; the laptop keeps it with mode 0600',
     )
 
     // copypasta notify reaches the fake push service, with fixed fields only.
@@ -362,11 +362,11 @@ export async function notifyChecks(phone: Phone, stack: Stack): Promise<void> {
     await until('the subscription dropped', 5_000, async () => !subs().includes('phone-1'))
     step('a 410 from the push service drops the subscription')
 
-    // Turning it off from Settings, with the app showing what the laptop now says.
+    // Turning it off from More, with the app showing what the laptop now says.
     service.status = 201
     await page.reload()
     await connected(page, hostname())
-    await page.locator('.settings summary').click()
+    await page.getByRole('tab', { name: 'More' }).click()
     await page.getByRole('button', { name: 'Turn notifications on' }).waitFor({ timeout: 15_000 })
     await page.getByRole('button', { name: 'Turn notifications on' }).click()
     await page.getByRole('button', { name: 'Turn notifications off' }).waitFor({ timeout: 15_000 })

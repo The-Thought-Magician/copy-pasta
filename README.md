@@ -22,16 +22,16 @@ Everything between them is encrypted end to end, so the server in the middle can
   The Text button shows the last 500 lines as plain text you can select, with long lines whole, and Copy all copies them.
   In Select mode a tap on a line copies the whole line, even when it runs past the screen.
 - **Claude Code:** runs in those terminals like any other program.
-- **Laptop status:** the top bar shows the battery percent, whether it is charging and how long the laptop has been on, such as `34% · charging · up 2 d`. A desktop shows only the uptime.
+- **Laptop status:** the More tab shows the battery percent, whether it is charging and how long the laptop has been on, such as `34% · charging · up 2 d`. A desktop shows only the uptime.
 - **Share menu:** on Android, share text, a link, a photo or a file to copy-pasta from any app and the app opens a "Send to laptop" sheet.
   Nothing is sent until you tap one button on that sheet.
   The share target needs the app on the home screen.
 - **Saved commands:** a Commands button in a terminal keeps a list of commands you type often, on the phone, for each laptop.
   Tap one to type it into the terminal, with an option to press Enter too.
 - **Several laptops:** one phone can pair with several laptops that use the same copy-pasta address.
-  Pick the laptop from the name at the top, and add another under Settings, Add a laptop.
+  Pick the laptop from the name at the top, and add another under More, Add a laptop.
 - **Open a link:** type or paste a web link on the phone and the laptop opens it in its default browser. Only `http` and `https` links are accepted.
-- **Devices:** a Devices screen under Settings lists every paired phone with its name, whether it is online, unlocked or locked, and when it was last seen.
+- **Devices:** a Devices screen under More lists every paired phone with its name, whether it is online, unlocked or locked, and when it was last seen.
   One paired phone is the owner, the earliest by default.
   Only an unlocked owner can disconnect or remove another phone from the app.
 - **Terminal owner:** the terminal list says which phone opened each terminal, such as `zsh 1 · opened by My Pixel`.
@@ -54,7 +54,7 @@ Everything between them is encrypted end to end, so the server in the middle can
   **Read this before you install it:** any program that runs as your Windows user can then ask the helper to click "Yes" on a UAC prompt or to unlock the screen, so UAC no longer protects you from programs you run, and an unlocked paired phone can do anything an administrator can. See `SECURITY.md` and `docs/setup.md`.
   An Admin PowerShell terminal is not part of it yet.
 - **Notifications:** the phone gets a notification when Claude Code on the laptop needs you or finishes a reply, and when a long command that you marked ends, even with the app closed.
-  You turn them on under Settings, per phone, and each kind can be on, quiet or off.
+  You turn them on under More, per phone, and each kind can be on, quiet or off.
   The text is fixed, such as `Claude Code needs you on LAPTOP-NAME`, and never holds terminal or Claude text.
   Tapping it opens the app on that terminal.
 - **Approve or Deny:** when Claude Code asks for permission, the notification has Approve and Deny.
@@ -66,7 +66,7 @@ Everything between them is encrypted end to end, so the server in the middle can
 - **Open a folder or file (Windows):** type a path, or tap Documents, Downloads, Desktop or the WSL home folder, and the laptop opens it in File Explorer or its default app.
 - **Direct path:** after unlock the phone tries to open a direct WebRTC data channel to the laptop, for speed.
   It tries a direct link first, then your own TURN server if you set one up, and the relay always stays as the fallback.
-  A small badge in the top bar says `Direct`, `TURN` or `Relay`.
+  A dot and a word in the top bar say `Direct`, `TURN` or `Relay`.
   Everything on it is still encrypted end to end with the same session keys.
   On WSL2 it may need mirrored networking, see `docs/setup.md`.
 - **Power:** shut down, restart, sleep, hibernate and lock, each confirmed first. It cannot turn the laptop on.
@@ -95,7 +95,7 @@ Be careful with `--dangerously-skip-permissions`, above all in the home folder.
 2. Run `copypasta pair` on the laptop and scan the QR code from inside the app.
 3. Check that both show the same 6-digit code, then approve on the laptop.
 4. Unlock on the phone with its passkey. It locks again after 15 minutes without use.
-5. To use a second laptop, run `copypasta pair` on it and choose Settings, Add a laptop on the phone. The laptop must use this same copy-pasta address.
+5. To use a second laptop, run `copypasta pair` on it and choose More, Add a laptop on the phone. The laptop must use this same copy-pasta address.
 
 ## Laptop commands
 

@@ -228,8 +228,15 @@ export function TerminalView({
       if (current) conn.send({ t: 'term.resize', id: current, cols: next.cols, rows: next.rows })
     }
     refit()
-    return viewport.subscribe(refit)
-  }, [conn, viewport, visible, reading])
+    const unsubscribe = viewport.subscribe(refit)
+    // The room around the terminal also changes without a viewport event, when the tab bar comes and goes.
+    const watcher = typeof ResizeObserver === 'function' ? new ResizeObserver(refit) : undefined
+    if (element) watcher?.observe(element)
+    return () => {
+      unsubscribe()
+      watcher?.disconnect()
+    }
+  }, [conn, viewport, visible, reading, element])
 
   function select(on: boolean) {
     selectingRef.current = on

@@ -7,6 +7,7 @@
   --accent: #1d4ed8;
   --on-accent: #ffffff;
   --danger: #b00020;
+  --ok: #1a7f37;
   --vvh: 100dvh;
   color-scheme: light dark;
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
@@ -24,6 +25,7 @@
     --accent: #8ab4ff;
     --on-accent: #0b1b3a;
     --danger: #ff8a96;
+    --ok: #3fb950;
   }
 }
 
@@ -39,21 +41,31 @@ body,
   background: var(--bg);
   color: var(--fg);
   overscroll-behavior: none;
-}
-
-.app {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: calc(env(safe-area-inset-top) + 8px) calc(env(safe-area-inset-right) + 12px)
-    calc(env(safe-area-inset-bottom) + 8px) calc(env(safe-area-inset-left) + 12px);
   overflow: hidden;
 }
 
+/* Top bar, one scrolling area, tab bar. The page itself never scrolls. */
+.app {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* Positioned, so that a hidden field far down the tab cannot make the page itself taller. */
 .panel-area {
+  position: relative;
+  display: flex;
   flex: 1;
+  flex-direction: column;
+  gap: 16px;
   min-height: 0;
+  padding: 16px calc(env(safe-area-inset-right) + 16px) 16px calc(env(safe-area-inset-left) + 16px);
   overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.panel-area > * {
+  flex: none;
 }
 
 .panel-area[hidden] {
@@ -65,15 +77,12 @@ body,
 .tab {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding: 12px;
+  gap: 16px;
+  padding: 16px;
 }
 
 .app .panel,
-.app .tab {
-  padding-inline: 0;
-}
-
+.app .tab,
 .app .stack {
   padding: 0;
 }
@@ -91,8 +100,17 @@ h2 {
   font-size: 1.2rem;
 }
 
-.tab h2:not(:first-child) {
-  margin-top: 12px;
+.more-group h2 {
+  font-size: 1rem;
+}
+
+/* A heading belongs to what follows it more than to what came before. */
+.tab > h2 {
+  margin-bottom: -8px;
+}
+
+.tab > h2:not(:first-child) {
+  margin-top: 16px;
 }
 
 p {
@@ -105,7 +123,6 @@ p {
 }
 
 .btn,
-.tab-button,
 input:not(.xterm-helper-textarea),
 textarea:not(.xterm-helper-textarea),
 select {
@@ -142,8 +159,7 @@ select {
   border-color: var(--danger);
 }
 
-.btn[aria-pressed="true"],
-.tab-button[aria-selected="true"] {
+.btn[aria-pressed="true"] {
   background: var(--accent);
   color: var(--on-accent);
   border-color: var(--accent);
@@ -158,61 +174,103 @@ select {
   outline-offset: 2px;
 }
 
-.tabs {
+.topbar {
+  position: relative;
   display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.tab-button {
-  flex: 1 1 auto;
-  padding-inline: 8px;
-  white-space: nowrap;
-}
-
-.statusbar {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
+  flex: none;
   align-items: center;
   gap: 8px;
+  padding: calc(env(safe-area-inset-top) + 8px) calc(env(safe-area-inset-right) + 16px) 8px
+    calc(env(safe-area-inset-left) + 16px);
+  border-bottom: 1px solid var(--line);
 }
 
-.path-badge {
-  padding: 2px 8px;
-  border: 1px solid var(--muted);
-  border-radius: 999px;
+.topbar-state {
+  /* As wide as "Direct", so Direct, TURN and Relay do not move the name. */
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  min-width: 4rem;
   color: var(--muted);
   font-size: 0.8rem;
+  font-weight: 600;
   white-space: nowrap;
 }
 
-.path-badge.path-direct,
-.path-badge.path-turn {
-  border-color: var(--accent);
+.topbar-dot {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border: 2px solid currentColor;
+  border-radius: 50%;
+}
+
+.state-direct,
+.state-turn {
+  color: var(--ok);
+}
+
+.state-relay {
   color: var(--accent);
 }
 
-.laptop-line {
-  grid-column: 1 / -1;
-  color: var(--muted);
-  font-size: 0.9rem;
+.state-offline,
+.state-identity-failed,
+.state-unpaired {
+  color: var(--danger);
 }
 
-.status {
+/* A filled dot is a connection that is up; a ring is one that is not. */
+.state-direct .topbar-dot,
+.state-turn .topbar-dot,
+.state-relay .topbar-dot {
+  background: currentColor;
+}
+
+.topbar-lock {
+  flex: none;
+  padding-inline: 12px;
+}
+
+.tabbar {
+  display: flex;
+  flex: none;
+  padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  background: var(--bg);
+  border-top: 1px solid var(--line);
+}
+
+.tabbar-tab {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-width: 0;
+  min-height: 56px;
+  padding: 8px 0;
+  font: inherit;
+  font-size: 0.68rem;
+  font-weight: 500;
+  color: var(--muted);
+  background: transparent;
+  border: 0;
+  border-top: 3px solid transparent;
+}
+
+.tabbar-label {
+  max-width: 100%;
   min-width: 0;
   overflow: hidden;
-  font-weight: 600;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
 
-.status.connected {
+.tabbar-tab[aria-selected="true"] {
   color: var(--accent);
-}
-
-.status.offline,
-.status.identity-failed {
-  color: var(--danger);
+  border-top-color: var(--accent);
 }
 
 .field {
@@ -234,7 +292,7 @@ textarea:not(.xterm-helper-textarea) {
 .switch {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 16px;
   min-height: 44px;
 }
 
@@ -321,10 +379,10 @@ textarea:not(.xterm-helper-textarea) {
 .dialog {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 16px;
   position: relative;
   max-width: 420px;
-  padding: 20px;
+  padding: 24px;
   background: var(--bg);
   border: 1px solid var(--line);
   border-radius: 12px;
@@ -436,12 +494,6 @@ textarea:not(.xterm-helper-textarea) {
   gap: 8px;
 }
 
-.settings summary {
-  min-height: 44px;
-  display: flex;
-  align-items: center;
-}
-
 .field {
   position: relative;
 }
@@ -450,7 +502,7 @@ textarea:not(.xterm-helper-textarea) {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 12px;
+  padding: 16px;
   border: 1px solid var(--line);
   border-radius: 8px;
 }
@@ -515,10 +567,10 @@ textarea:not(.xterm-helper-textarea) {
   z-index: 1;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 16px;
   overflow-y: auto;
-  padding: calc(env(safe-area-inset-top) + 8px) calc(env(safe-area-inset-right) + 12px)
-    calc(env(safe-area-inset-bottom) + 8px) calc(env(safe-area-inset-left) + 12px);
+  padding: calc(env(safe-area-inset-top) + 8px) calc(env(safe-area-inset-right) + 16px)
+    calc(env(safe-area-inset-bottom) + 8px) calc(env(safe-area-inset-left) + 16px);
   background: var(--bg);
   color: var(--fg);
 }
@@ -537,7 +589,7 @@ textarea:not(.xterm-helper-textarea) {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  padding: 12px;
+  padding: 16px;
   border: 1px solid var(--line);
   border-radius: 8px;
 }
@@ -586,13 +638,17 @@ textarea:not(.xterm-helper-textarea) {
 .desk-view {
   position: relative;
   overflow: auto;
-  max-height: 75dvh;
   min-height: 7rem;
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: 8px;
   user-select: none;
   -webkit-user-select: none;
+}
+
+/* Zoomed, the picture is panned inside its frame, so the frame keeps to the screen. */
+.desk-zoomed {
+  max-height: 75dvh;
 }
 
 .desk-img {
@@ -603,7 +659,7 @@ textarea:not(.xterm-helper-textarea) {
 }
 
 .desk-empty {
-  padding: 12px;
+  padding: 16px;
 }
 
 .desk-time {
@@ -633,17 +689,23 @@ textarea:not(.xterm-helper-textarea) {
   border: 0;
 }
 
-.notify {
+.more-group {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
   gap: 8px;
-  padding-block: 8px;
+  min-width: 0;
 }
 
-.notify h3 {
-  margin: 0;
-  font-size: 1rem;
+.more-actions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
+  gap: 8px;
+}
+
+.more-line,
+.more-note {
+  color: var(--muted);
+  font-size: 0.9rem;
 }
 
 .notify-kind {
@@ -722,14 +784,19 @@ textarea:not(.xterm-helper-textarea) {
 }
 
 .laptop-switch {
-  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 .laptop-switch-button {
-  justify-content: space-between;
+  justify-content: flex-start;
   gap: 8px;
   max-width: 100%;
-  font-weight: 600;
+  padding-inline: 4px;
+  font-size: 1rem;
+  font-weight: 700;
+  background: transparent;
+  border-color: transparent;
 }
 
 .laptop-switch-name {
@@ -742,14 +809,15 @@ textarea:not(.xterm-helper-textarea) {
 .laptop-switch-list {
   position: absolute;
   z-index: 5;
-  inset-inline: 0;
-  top: calc(100% + 4px);
+  inset-inline: 16px;
+  top: calc(100% - 4px);
   display: flex;
   flex-direction: column;
   gap: 4px;
   max-height: 60dvh;
   margin: 0;
   padding: 8px;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.3);
   overflow-y: auto;
   list-style: none;
   background: var(--bg);
@@ -766,11 +834,6 @@ textarea:not(.xterm-helper-textarea) {
 .laptop-switch-item[aria-current="true"] {
   border-color: var(--accent);
   font-weight: 600;
-}
-
-.settings-note {
-  color: var(--muted);
-  font-size: 0.9rem;
 }
 
 .share-sheet,

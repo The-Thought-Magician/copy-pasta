@@ -1,5 +1,6 @@
 import { DEFAULT_MODES, toBase64Url } from '@copy-pasta/protocol'
 import { act, render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { FakeConnection } from '../../test/fake-connection.ts'
 import { FakeViewport, fakeTerminals } from '../../test/fake-terminal.ts'
@@ -57,6 +58,7 @@ describe('Session notifications', () => {
   it('shows the settings when the laptop lists notify', async () => {
     const { conn } = setup()
     act(() => conn.set({ features: ['notify'] }))
+    await userEvent.setup().click(screen.getByRole('tab', { name: 'More' }))
     expect(screen.getByRole('heading', { name: 'Notifications' })).toBeInTheDocument()
     expect(requests(conn)).toEqual(['push.get'])
     await act(async () =>

@@ -1,5 +1,5 @@
 import type { PhoneMessage } from '@copy-pasta/protocol'
-import { useState, useSyncExternalStore } from 'react'
+import { useId, useState, useSyncExternalStore } from 'react'
 import { type Connection, ConnectionLostError } from '../net/connection.ts'
 import { ConfirmDialog } from './ConfirmDialog.tsx'
 import { errorText } from './errors.ts'
@@ -17,16 +17,14 @@ const ACTIONS: {
     action: 'shutdown',
     label: 'Shut down',
     title: 'Shut down the laptop?',
-    effect:
-      'The laptop turns off. It must be woken by hand, at the laptop, before you can use it again.',
+    effect: 'The laptop turns off. It must be woken by hand, at the laptop.',
     offline: true,
   },
   {
     action: 'restart',
     label: 'Restart',
     title: 'Restart the laptop?',
-    effect:
-      'The laptop goes offline for a minute or two while it restarts. It reconnects by itself.',
+    effect: 'The laptop goes offline for a minute or two, then reconnects by itself.',
     offline: true,
   },
   {
@@ -40,7 +38,7 @@ const ACTIONS: {
     action: 'hibernate',
     label: 'Hibernate',
     title: 'Hibernate the laptop?',
-    effect: 'The laptop saves its session and turns off. It must be woken by hand, at the laptop.',
+    effect: 'The laptop saves its work and turns off. It must be woken by hand, at the laptop.',
     offline: true,
   },
   {
@@ -63,6 +61,7 @@ const OTHER_LOCK = 'The laptop screen locks. Terminals and transfers keep runnin
 type Notice = { error: boolean; text: string }
 
 export function PowerTab({ conn }: { conn: Connection }) {
+  const headingId = useId()
   const { system } = useSyncExternalStore(conn.subscribe, conn.getSnapshot)
   const choices = ACTIONS.filter((choice) => !system || system.power.includes(choice.action)).map(
     (choice) => {
@@ -99,9 +98,9 @@ export function PowerTab({ conn }: { conn: Connection }) {
   }
 
   return (
-    <section className="tab">
-      <h2>Power</h2>
-      <div className="stack">
+    <section className="more-group" aria-labelledby={headingId}>
+      <h2 id={headingId}>Power</h2>
+      <div className="more-actions">
         {choices.map((choice) => (
           <button
             key={choice.action}
