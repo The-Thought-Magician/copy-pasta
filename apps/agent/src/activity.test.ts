@@ -163,3 +163,40 @@ describe('sizeText', () => {
     expect(sizeText(bytes)).toBe(text)
   })
 })
+
+describe('a phone that reconnects again and again', () => {
+  it('writes one connected line for a burst and counts the rest in the next one', async () => {
+    const dir = await scratchDir()
+    let time = 1000
+    const activity = await openActivity(join(dir, 'activity.jsonl'), {
+      now: () => time,
+      log: () => {},
+    })
+    for (let i = 0; i < 500; i++) {
+      await activity.record(phone, 'connected')
+      await activity.record(phone, 'disconnected')
+      time += 10
+    }
+    expect(activity.list().map((entry) => entry.action)).toEqual(['disconnected', 'connected'])
+    expect(activity.lastSeen('dev-1')).toBe(time - 10)
+    time += 60_000
+    await activity.record(phone, 'connected')
+    expect(activity.list()[0]).toMatchObject({
+      action: 'connected',
+      detail: '499 more just before',
+    })
+  })
+
+  it('does not let one device hide another, or hide other actions', async () => {
+    const dir = await scratchDir()
+    const { activity } = await open(dir)
+    for (let i = 0; i < 20; i++) await activity.record(phone, 'connected')
+    await activity.record(other, 'connected')
+    await activity.record(phone, 'unlocked')
+    expect(activity.list().map((entry) => `${entry.id} ${entry.action}`)).toEqual([
+      'dev-1 unlocked',
+      'dev-2 connected',
+      'dev-1 connected',
+    ])
+  })
+})

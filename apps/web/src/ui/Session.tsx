@@ -1,14 +1,18 @@
-import { useEffect, useState, useSyncExternalStore } from 'react'
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import { createIntentStore, type IntentStore } from '../intent.ts'
 import type { Connection } from '../net/connection.ts'
+import type { BrowserPush } from '../net/push.ts'
 import type { Transfers } from '../net/transfers.ts'
 import type { Shared } from '../share.ts'
 import type { CreateTerminal } from '../terminal/xterm.ts'
 import type { Viewport } from '../viewport.ts'
+import { AskPrompt } from './AskPrompt.tsx'
 import { ClipboardTab } from './ClipboardTab.tsx'
 import { DevicesScreen } from './DevicesScreen.tsx'
 import { FilesTab } from './FilesTab.tsx'
 import { type LaptopChoice, LaptopSwitcher } from './LaptopSwitcher.tsx'
 import { useLaptopStatus } from './laptopStatus.ts'
+import { NotifySettings } from './NotifySettings.tsx'
 import { PowerTab } from './PowerTab.tsx'
 import { ScreenTab } from './ScreenTab.tsx'
 import { SettingsPanel } from './SettingsPanel.tsx'
@@ -33,6 +37,9 @@ export type SessionServices = {
   share?: { item: Shared; now(): number; onSent(): void; onClose(): void } | undefined
   onAdd(): void
   onForget(): void
+  // Notifications and the taps on them. Absent where the browser cannot do push.
+  push?: BrowserPush | undefined
+  intent?: IntentStore | undefined
 }
 
 const TABS = [
@@ -52,6 +59,8 @@ export function Session({ services }: { services: SessionServices }) {
   const [tab, setTab] = useState<TabName>('clipboard')
   const [devicesOpen, setDevicesOpen] = useState(false)
   const connected = snapshot.status === 'connected'
+  const intents = useMemo(() => services.intent ?? createIntentStore(), [services.intent])
+  const intent = useSyncExternalStore(intents.subscribe, intents.get)
   const laptop = useLaptopStatus(
     conn,
     snapshot.features?.includes('status') === true,
@@ -85,6 +94,11 @@ export function Session({ services }: { services: SessionServices }) {
       : choice,
   )
   const shown = (name: TabName) => connected && current === name
+
+  // A tap on a notification about a terminal shows the Terminal tab; the tab opens the terminal.
+  useEffect(() => {
+    if (connected && intent?.term) setTab('terminal')
+  }, [connected, intent?.term])
 
   return (
     <div className="app" style={{ height: `${height}px` }}>
@@ -144,6 +158,8 @@ export function Session({ services }: { services: SessionServices }) {
               clipboard={services.clipboard}
               commands={services.commands}
               visible={shown('terminal')}
+              openId={intent?.term}
+              onOpened={() => intents.done('term')}
             />
           )}
           {name === 'screen' && (
@@ -159,11 +175,14 @@ export function Session({ services }: { services: SessionServices }) {
           {name === 'power' && <PowerTab conn={conn} />}
         </div>
       ))}
+      {connected && listed('approve') && <AskPrompt conn={conn} intent={intents} />}
       <SettingsPanel
         onForget={services.onForget}
         onAdd={services.onAdd}
         onDevices={hasDevices && connected ? () => setDevicesOpen(true) : undefined}
-      />
+      >
+        {connected && listed('notify') && <NotifySettings conn={conn} push={services.push} />}
+      </SettingsPanel>
       {services.share && (
         <ShareSheet
           item={services.share.item}

@@ -29,6 +29,7 @@ import {
   typeLine,
 } from './lib/ui.ts'
 import { sleep, step, until } from './lib/util.ts'
+import { notifyChecks } from './notify.ts'
 
 function tamper(code: string): string {
   const offer = JSON.parse(Buffer.from(code, 'base64url').toString('utf8')) as { secret: string }
@@ -387,6 +388,8 @@ export async function scenarioA(chrome: Chrome): Promise<void> {
     assert.equal(unlocks(), 1)
     step('a reload needs no new pairing and no new unlock')
 
+    await notifyChecks(phone, stack)
+
     await page.getByRole('button', { name: 'Lock', exact: true }).click()
     await heading(page, 'Locked')
     assert.equal(await page.getByRole('tab').count(), 0, 'tabs are shown while locked')
@@ -422,7 +425,7 @@ export async function scenarioA(chrome: Chrome): Promise<void> {
 
     await page.getByRole('button', { name: 'Unlock' }).click()
     await connected(page, host)
-    assert.equal(unlocks(), 2, 'unlock did not use the passkey')
+    assert.equal(unlocks(), 3, 'unlock did not use the passkey')
     const listed = await copypasta(stack, ['devices'])
     const id = listed.out.trim().split(/\s+/)[0] ?? ''
     phone.outage.open = true

@@ -809,3 +809,27 @@ describe('defaults', () => {
     ])
   })
 })
+
+describe('paneSession', () => {
+  it('names the terminal that a pane of the socket belongs to', async () => {
+    const { fake, terminals } = setup()
+    await terminals.open('zsh', 100, 30, sink().value)
+    fake.results.push(ok(`${ID}\n`))
+    expect(await terminals.paneSession('%7')).toBe(ID)
+    expect(fake.calls.at(-1)?.args).toEqual(
+      tmux('display-message', '-p', '-t', '%7', '#{session_name}'),
+    )
+  })
+
+  it('knows nothing of a bad pane, a failed lookup or a session it did not open', async () => {
+    const { fake, terminals } = setup()
+    await terminals.open('zsh', 100, 30, sink().value)
+    const calls = fake.calls.length
+    expect(await terminals.paneSession('7; kill-server')).toBeUndefined()
+    expect(fake.calls).toHaveLength(calls)
+    fake.results.push({ code: 1, stdout: '', stderr: "can't find pane" })
+    expect(await terminals.paneSession('%7')).toBeUndefined()
+    fake.results.push(ok('other\n'))
+    expect(await terminals.paneSession('%7')).toBeUndefined()
+  })
+})

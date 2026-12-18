@@ -623,6 +623,76 @@ textarea:not(.xterm-helper-textarea) {
   border: 0;
 }
 
+.notify {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding-block: 8px;
+}
+
+.notify h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.notify-kind {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+}
+
+.ask {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 45%;
+  overflow-y: auto;
+}
+
+.ask-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 2px solid var(--accent);
+  border-radius: 8px;
+}
+
+.ask-title {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.ask-detail {
+  margin: 0;
+  max-height: 40vh;
+  overflow: auto;
+  padding: 8px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 0.8125rem;
+}
+
+.ask-hint {
+  margin: 0;
+  font-size: 0.875rem;
+}
+
+.ask-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+}
+
 .laptop-switch {
   position: relative;
 }

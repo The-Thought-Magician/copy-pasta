@@ -1220,3 +1220,41 @@ describe('saved commands', () => {
     expect(inputs(s.conn)).toEqual([])
   })
 })
+
+describe('TerminalTab opened from a notification', () => {
+  function withOpen(openId: string | undefined, terms: { id: string; shell: 'zsh' }[]) {
+    const conn = new FakeConnection()
+    conn.snapshot = { ...conn.snapshot, terms }
+    const onOpened = vi.fn()
+    render(
+      <TerminalTab
+        conn={conn}
+        createTerminal={fakeTerminals().create}
+        viewport={new FakeViewport()}
+        clipboard={{ readText: async () => '', writeText: async () => {} }}
+        commands={{ load: async () => [], save: async () => {} }}
+        visible
+        openId={openId}
+        onOpened={onOpened}
+      />,
+    )
+    return { conn, onOpened }
+  }
+
+  it('attaches to the terminal and says it is done', () => {
+    const { conn, onOpened } = withOpen(ID, [{ id: ID, shell: 'zsh' }])
+    expect(conn.last.message).toMatchObject({ t: 'term.attach', id: ID })
+    expect(onOpened).toHaveBeenCalledOnce()
+  })
+
+  it('only says it is done when that terminal is gone', () => {
+    const { conn, onOpened } = withOpen(OTHER, [{ id: ID, shell: 'zsh' }])
+    expect(conn.waiting).toHaveLength(0)
+    expect(onOpened).toHaveBeenCalledOnce()
+  })
+
+  it('does nothing without a terminal to open', () => {
+    const { onOpened } = withOpen(undefined, [{ id: ID, shell: 'zsh' }])
+    expect(onOpened).not.toHaveBeenCalled()
+  })
+})

@@ -361,3 +361,54 @@ describe('schedule', () => {
     vi.useRealTimers()
   })
 })
+
+describe('buildAppProps and notifications', () => {
+  const TERM = 'AAAAAAAAAAAAAAAAAAAAAA'
+  const ASK = 'BBBBBBBBBBBBBBBBBBBBBB'
+
+  async function session(url: string, worker?: EventTarget) {
+    const e = env({ url })
+    if (worker) Object.defineProperty(e.win.navigator, 'serviceWorker', { value: worker })
+    const identity = await generateIdentity()
+    await openStore(e.indexedDB).save({
+      deviceId: 'dev1',
+      deviceKey: identity.privateKey,
+      devicePublicKey: identity.publicKey,
+      agentKey: identity.publicKey,
+      credentialId: 'c',
+      token: TOKEN,
+    })
+    const props = await buildAppProps(e.env)
+    const services = props.startSession(props.laptops[0] as Laptop)
+    return { e, services }
+  }
+
+  it('takes what a tap on a notification asked for out of the address', async () => {
+    const { e, services } = await session(
+      `https://paste.example.com/?term=${TERM}&ask=${ASK}&answer=allow`,
+    )
+    expect(services.intent?.get()).toEqual({ term: TERM, ask: ASK, answer: 'allow' })
+    expect(e.replaceState).toHaveBeenCalledWith(null, '', '/')
+    services.conn.stop()
+  })
+
+  it('takes a tap that reaches the open app through the service worker, and ignores other messages', async () => {
+    const worker = new EventTarget()
+    const { services } = await session('https://paste.example.com/', worker)
+    expect(services.intent?.get()).toBeUndefined()
+    worker.dispatchEvent(new MessageEvent('message', { data: 'hello' }))
+    expect(services.intent?.get()).toBeUndefined()
+    worker.dispatchEvent(
+      new MessageEvent('message', { data: { copypasta: 'open', intent: { term: TERM } } }),
+    )
+    expect(services.intent?.get()).toEqual({ term: TERM })
+    services.conn.stop()
+  })
+
+  it('has no push where the browser has none', async () => {
+    const { services } = await session('https://paste.example.com/')
+    expect(services.push?.supported()).toBe(false)
+    expect(services.push?.permission()).toBe('denied')
+    services.conn.stop()
+  })
+})

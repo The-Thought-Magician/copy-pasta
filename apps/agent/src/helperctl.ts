@@ -27,15 +27,26 @@ export const WARNING = [
   'and a paired, unlocked phone can do anything an administrator can. See SECURITY.md.',
 ].join('\n')
 
-// Shared by the install script and the PIN script: the data folder is for SYSTEM and administrators only.
+// Shared by the install script and the PIN script. A user can make C:\ProgramData\copy-pasta before we do and
+// would own it for good, so: a link there is removed (the link only), the folder is made with its locked ACL, and
+// it is refused unless SYSTEM or the administrators own it. Only then is the ACL applied again.
 const DATA_FOLDER = [
   "$data = Join-Path $env:ProgramData 'copy-pasta'",
-  '[void](New-Item -ItemType Directory -Force -Path $data)',
+  'if ([IO.Directory]::Exists($data) -and (([IO.File]::GetAttributes($data) -band [IO.FileAttributes]::ReparsePoint) -ne 0)) { [IO.Directory]::Delete($data) }',
   '$folder = New-Object Security.AccessControl.DirectorySecurity',
   '$folder.SetAccessRuleProtection($true, $false)',
   "foreach ($who in 'S-1-5-18', 'S-1-5-32-544') { $folder.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule((New-Object Security.Principal.SecurityIdentifier $who), 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow'))) }",
+  '[void][IO.Directory]::CreateDirectory($data, $folder)',
+  '$owner = [IO.Directory]::GetAccessControl($data).GetOwner([Security.Principal.SecurityIdentifier]).Value',
+  "if ($owner -ne 'S-1-5-18' -and $owner -ne 'S-1-5-32-544') { throw 'The folder C:\\ProgramData\\copy-pasta already exists and belongs to someone else. Delete it as an administrator, then run this again. Nothing was changed.' }",
   '[IO.Directory]::SetAccessControl($data, $folder)',
 ]
+
+// Removes a folder without ever following a link: a link is removed itself, never what it points to.
+const WIPE =
+  'function Wipe($path) { if (-not [IO.Directory]::Exists($path)) { return }; if (([IO.File]::GetAttributes($path) -band 0x400) -ne 0) { [IO.Directory]::Delete($path); return }; ' +
+  'foreach ($entry in [IO.Directory]::GetFileSystemEntries($path)) { $kind = [IO.File]::GetAttributes($entry); $isDir = ($kind -band 0x10) -ne 0; $isLink = ($kind -band 0x400) -ne 0; ' +
+  'if ($isDir -and -not $isLink) { Wipe $entry } elseif ($isDir) { [IO.Directory]::Delete($entry) } else { [IO.File]::Delete($entry) } }; [IO.Directory]::Delete($path) }'
 
 // The elevated scripts report in plain words in their own window, and wait so that the person can read it.
 function elevatedScript(steps: readonly string[], done: string): string {
@@ -95,12 +106,14 @@ export function uninstallScript(): string {
       `$old = Get-Service -Name ${SERVICE} -ErrorAction SilentlyContinue`,
       "if ($old) { if ($old.Status -ne 'Stopped') { Stop-Service -Name " +
         `${SERVICE} -Force; $old.WaitForStatus('Stopped', [TimeSpan]::FromSeconds(20)) }; sc.exe delete ${SERVICE} | Out-Null }`,
+      WIPE,
       "$dir = Join-Path $env:ProgramFiles 'copy-pasta'",
-      'if (Test-Path $dir) { Remove-Item -LiteralPath $dir -Recurse -Force }',
+      'Wipe $dir',
       "$data = Join-Path $env:ProgramData 'copy-pasta'",
       "$power = Join-Path $data 'power.json'",
-      'if (Test-Path $power) { $was = Get-Content -Raw -Path $power | ConvertFrom-Json; powercfg /setacvalueindex SCHEME_CURRENT SUB_SLEEP STANDBYIDLE ([int64]$was.standby); powercfg /setacvalueindex SCHEME_CURRENT SUB_SLEEP HIBERNATEIDLE ([int64]$was.hibernate); powercfg /setactive SCHEME_CURRENT }',
-      'if (Test-Path $data) { Remove-Item -LiteralPath $data -Recurse -Force }',
+      "if (-not [IO.Directory]::Exists($data)) { $power = '' } else { $owner = [IO.Directory]::GetAccessControl($data).GetOwner([Security.Principal.SecurityIdentifier]).Value; if (([IO.File]::GetAttributes($data) -band 0x400) -ne 0 -or ($owner -ne 'S-1-5-18' -and $owner -ne 'S-1-5-32-544')) { Write-Host 'The data folder is not ours, so the saved power settings are not read.'; $power = '' } }",
+      "if ($power -ne '' -and [IO.File]::Exists($power)) { $was = Get-Content -Raw -Path $power | ConvertFrom-Json; powercfg /setacvalueindex SCHEME_CURRENT SUB_SLEEP STANDBYIDLE ([int64]$was.standby); powercfg /setacvalueindex SCHEME_CURRENT SUB_SLEEP HIBERNATEIDLE ([int64]$was.hibernate); powercfg /setactive SCHEME_CURRENT }",
+      'Wipe $data',
     ],
     'The helper, its PIN and its files are removed, and the power settings are back as they were.',
   )
@@ -118,16 +131,18 @@ export function setPinScript(): string {
       "if ($a -ne $b) { throw 'The two entries differ. Nothing was stored.' }",
       "if ($a.Length -lt 4 -or $a.Length -gt 64) { throw 'The PIN must have 4 to 64 characters. Nothing was stored.' }",
       '$bytes = [Text.Encoding]::UTF8.GetBytes($a)',
-      "$entropy = [Text.Encoding]::UTF8.GetBytes('copy-pasta helper pin v1')",
+      '$entropy = New-Object byte[] 32',
+      '$random = New-Object Security.Cryptography.RNGCryptoServiceProvider; $random.GetBytes($entropy); $random.Dispose()',
       "$blob = [Security.Cryptography.ProtectedData]::Protect($bytes, $entropy, 'LocalMachine')",
       '[Array]::Clear($bytes, 0, $bytes.Length)',
       ...DATA_FOLDER,
-      "$file = Join-Path $data 'pin.dat'",
-      '[IO.File]::WriteAllBytes($file, $blob)',
-      '$lock = New-Object Security.AccessControl.FileSecurity',
-      '$lock.SetAccessRuleProtection($true, $false)',
-      "$lock.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule((New-Object Security.Principal.SecurityIdentifier 'S-1-5-18'), 'FullControl', 'Allow')))",
-      '[IO.File]::SetAccessControl($file, $lock)',
+      // A new file each time, with its ACL given at creation, so no older file or link is ever written through.
+      'function Put($path, $content) { [IO.File]::Delete($path); $lock = New-Object Security.AccessControl.FileSecurity; $lock.SetAccessRuleProtection($true, $false); ' +
+        "$lock.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule((New-Object Security.Principal.SecurityIdentifier 'S-1-5-18'), 'FullControl', 'Allow'))); " +
+        '$stream = New-Object IO.FileStream($path, [IO.FileMode]::CreateNew, [IO.FileSystemRights]::Write, [IO.FileShare]::None, 4096, [IO.FileOptions]::None, $lock); ' +
+        'try { $stream.Write($content, 0, $content.Length) } finally { $stream.Dispose() } }',
+      "Put (Join-Path $data 'pin.ent') $entropy",
+      "Put (Join-Path $data 'pin.dat') $blob",
     ],
     'The PIN is stored, encrypted, where only SYSTEM can read it.',
   )
@@ -136,8 +151,8 @@ export function setPinScript(): string {
 export function clearPinScript(): string {
   return elevatedScript(
     [
-      "$file = Join-Path (Join-Path $env:ProgramData 'copy-pasta') 'pin.dat'",
-      'if (Test-Path $file) { Remove-Item -LiteralPath $file -Force }',
+      "$data = Join-Path $env:ProgramData 'copy-pasta'",
+      "foreach ($name in 'pin.dat', 'pin.ent') { [IO.File]::Delete((Join-Path $data $name)) }",
     ],
     'The PIN is deleted.',
   )

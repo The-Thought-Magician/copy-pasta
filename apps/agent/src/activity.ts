@@ -8,6 +8,8 @@ import { readSecretFile, writeFileAtomic } from './store.ts'
 export const KEEP = 1000
 const SLACK = 100
 const NAME = 64
+// Connect and disconnect lines of one device and kind are written once a minute; the rest are counted.
+const REPEAT_MS = 60_000
 // Only these show that a phone was there; the others may be written by the laptop.
 const SEEN = new Set<string>([ACTIONS.connected, ACTIONS.disconnected])
 
@@ -47,6 +49,7 @@ export async function openActivity(path: string, { now, log }: ActivityDeps): Pr
   const seen = new Map<string, number>()
   for (const entry of entries) if (SEEN.has(entry.action)) seen.set(entry.id, entry.at)
   let onDisk = lines.length
+  const repeats = new Map<string, { at: number; skipped: number }>()
   let tail: Promise<unknown> = Promise.resolve()
 
   // What is written or waiting to be written, in order; `entries` may be ahead of it while writes queue.
@@ -76,8 +79,20 @@ export async function openActivity(path: string, { now, log }: ActivityDeps): Pr
 
   return {
     record(device, action, detail = '') {
+      const at = now()
+      if (SEEN.has(action)) {
+        const key = `${device.id} ${action}`
+        const last = repeats.get(key)
+        if (last && at - last.at < REPEAT_MS) {
+          last.skipped += 1
+          seen.set(device.id, at)
+          return Promise.resolve()
+        }
+        repeats.set(key, { at, skipped: 0 })
+        if (last?.skipped) detail = `${last.skipped} more just before`
+      }
       const entry: Entry = {
-        at: now(),
+        at,
         id: device.id,
         name: device.name.slice(0, NAME),
         action,

@@ -1,14 +1,16 @@
-import { useState } from 'react'
+import { type ReactNode, useState } from 'react'
 import { ConfirmDialog } from './ConfirmDialog.tsx'
 
 export function SettingsPanel({
   onForget,
   onDevices,
   onAdd,
+  children,
 }: {
   onForget(): void
   onAdd(): void
   onDevices?: (() => void) | undefined
+  children?: ReactNode
 }) {
   const [asking, setAsking] = useState(false)
   return (
@@ -26,6 +28,7 @@ export function SettingsPanel({
         A laptop you add must use this same copy-pasta address. A laptop on another copy-pasta
         deployment cannot be added here.
       </p>
+      {children}
       <button type="button" className="btn danger" onClick={() => setAsking(true)}>
         Forget this laptop
       </button>

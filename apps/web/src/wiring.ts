@@ -6,9 +6,11 @@ import {
 } from '@simplewebauthn/browser'
 import { detectPlatform, isStandalone, type Platform, takePairingCode } from './boot.ts'
 import { createCamera, decodeQr } from './camera.ts'
+import { createIntentStore, intentFromMessage, takeIntent } from './intent.ts'
 import { type Connection, createConnection } from './net/connection.ts'
 import { startPairing } from './net/pairing.ts'
 import { createPasskeys } from './net/passkey.ts'
+import { browserPush } from './net/push.ts'
 import { createTransfers } from './net/transfers.ts'
 import { webSocketTransport } from './net/transport.ts'
 import { browserWake } from './net/wake.ts'
@@ -61,6 +63,16 @@ export async function buildAppProps(env: Env): Promise<Parameters<typeof App>[0]
   const shares = openShareStore(env.indexedDB)
   void requestPersistence(nav.storage)
   const initialCode = takePairingCode(win.location, win.history)
+  const intent = createIntentStore(takeIntent(win.location, win.history))
+  nav.serviceWorker?.addEventListener('message', (event) => {
+    const opened = intentFromMessage(event.data)
+    if (opened) intent.set(opened)
+  })
+  const push = browserPush({
+    Notification: win.Notification,
+    PushManager: win.PushManager,
+    navigator: nav,
+  })
   const platform = detectPlatform(nav.userAgent)
   const protocol = win.location.protocol === 'https:' ? 'wss' : 'ws'
   const open = webSocketTransport(`${protocol}://${win.location.host}/api/ws`, env.WebSocket)
@@ -136,6 +148,8 @@ export async function buildAppProps(env: Env): Promise<Parameters<typeof App>[0]
           save: (commands) => store.saveCommands(laptop.id, commands),
         },
         schedule,
+        push,
+        intent,
       }
     },
     forget: (id) => store.remove(id),

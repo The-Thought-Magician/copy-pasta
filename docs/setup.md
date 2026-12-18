@@ -19,6 +19,7 @@ Nothing is shared with anyone else.
   Downloads go to the folder that `xdg-user-dir DOWNLOAD` names, or `~/Downloads`.
   Power uses `systemctl`, and lock uses `loginctl`, which come with systemd.
   On Debian or Ubuntu: `sudo apt install build-essential python3 git tmux zsh wl-clipboard xclip` (untested as one command).
+  Optional, for the Screen tab and opening paths (experimental, untested): see "Screen, input and open path on Linux and macOS" below.
 - macOS (experimental, never run on real hardware): Node 24, pnpm, git and tmux from Homebrew (`brew install node@24 pnpm git tmux`, untested).
   `node-pty` ships a prebuilt binary for macOS, so no compiler should be needed (untested).
 - The Vercel CLI (`npm install -g vercel`) and a Vercel account.
@@ -247,7 +248,97 @@ Shared items are kept on the phone for at most 10 minutes and deleted when sent 
 - `copypasta devices` marks the owner, the phone paired first.
   Only the owner can disconnect or remove other phones from the app.
   `copypasta owner <id>` makes another phone the owner.
+- Under Settings, turn notifications on, then run `copypasta notify done` on the laptop: the phone shows "Claude Code finished on LAPTOP-NAME" (see "Notifications and Claude Code hooks").
 - On Linux and macOS the Power tab lists only what that system can do, and the Terminal tab has no PowerShell button.
+
+## Notifications and Claude Code hooks (optional)
+
+The laptop sends Web Push messages itself, so there is nothing to set up on Vercel.
+On first start the agent makes a push key and keeps it in `~/.config/copy-pasta/vapid.json`; back it up like the other files there, and note that a new key means each phone turns notifications on again.
+
+1. Update and restart the agent (see Update below), then open the app on the phone.
+2. Under Settings, choose "Turn notifications on" and allow notifications when the phone asks.
+   On an iPhone the app must be on the home screen first (iOS 16.4 or later).
+   Each kind can be set to sound, quiet or off: "Claude Code needs you", "Claude Code finished" and "A command finished".
+3. Print the hooks and add them to `~/.claude/settings.json` yourself, merged with what is already there.
+   Nothing in this project edits that file.
+
+```sh
+copypasta hooks print
+```
+
+It prints this:
+
+```json
+{
+  "hooks": {
+    "Notification": [
+      {
+        "matcher": "permission_prompt",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "copypasta notify needs --terminal \"$TMUX_PANE\""
+          }
+        ]
+      },
+      {
+        "matcher": "idle_prompt",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "copypasta notify needs --terminal \"$TMUX_PANE\""
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "copypasta notify done --terminal \"$TMUX_PANE\""
+          }
+        ]
+      }
+    ],
+    "PermissionRequest": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "copypasta ask --terminal \"$TMUX_PANE\" --wait 120",
+            "timeout": 150
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+- `copypasta` must be on the `PATH` of the shell that runs Claude Code, and Claude Code must run in a terminal that you opened from the phone, so that `$TMUX_PANE` names its terminal.
+  In any other terminal the notification still arrives, without a terminal name.
+- The `Notification` hooks send "Claude Code needs you on LAPTOP-NAME" when Claude Code waits for a permission or for input.
+  The `Stop` hook sends "Claude Code finished on LAPTOP-NAME" after each reply.
+  Tapping the notification opens the app on that terminal.
+- The `PermissionRequest` hook is the Approve and Deny buttons.
+  It runs `copypasta ask`, which pushes the tool name, such as "Bash", and waits for an answer up to `--wait` seconds (120 here, and `timeout` is 30 seconds more).
+  It prints the decision that Claude Code expects, or nothing when nobody answered, and then Claude Code asks on the laptop as usual.
+  The tap on Approve or Deny opens the app, which asks for the passkey if it is locked and shows the whole request, read from the laptop; Deny is then sent; Approve asks for a fresh passkey check, even when the app is already unlocked, before anything is approved.
+  Leave this hook out if you do not want it: the other two work alone.
+- While the hook waits, the question may not be on the laptop's screen yet.
+  If you often sit at the laptop, lower `--wait` and `timeout` in the hook.
+  This was written from the Claude Code hooks documentation (`PermissionRequest` input and the `hookSpecificOutput` decision JSON), and the behaviour of the local prompt while the hook waits was not confirmed on a real laptop.
+- Mark a long command like this, and the phone says "A command finished on LAPTOP-NAME":
+
+```sh
+long-command; copypasta notify command
+```
+
+- `copypasta notify <needs|done|command> [--terminal <terminal id or $TMUX_PANE>]` prints how many phones it reached.
+  If the agent is not running it says so on standard error and still exits 0, so a hook does not show "hook failed" after every reply.
+  A phone that turned that kind off, or has no notifications on, is not counted.
 
 ## Windows helper (optional)
 
@@ -272,7 +363,7 @@ copypasta helper uninstall  # remove everything and restore the power settings
   The phone then shows an Unlock laptop button on the Screen tab, for the first phone you paired.
   The unlock works with a PIN sign-in; a password or a fingerprint-only account cannot use it.
 - `uninstall` stops and removes the service, deletes its files and the PIN, and puts the old power settings back.
-- Update the helper after a `git pull` by running `copypasta helper install` again.
+- Update the helper after a `git pull` by running `copypasta helper install` again. A PIN stored by an older version must be stored again with `set-pin`.
 
 The agent needs no restart: it looks again each time a phone connects.
 
@@ -344,6 +435,42 @@ Skip the first command if you used the free address.
 | Linux: lock does nothing                       | `loginctl show-user "$USER" --property=Display --value` must print a session id.                                          |
 | macOS: shut down and restart do nothing        | Allow the Automation prompt for `node`, as described in step 8.                                                           |
 | macOS: lock only turns the screen off          | Set System Settings, Lock Screen, "Require password after screen saver begins or display is turned off" to "Immediately". |
+
+## Screen, input and open path on Linux and macOS (experimental, untested)
+
+The phone shows the Screen tab, and the Open path field, only for a feature that the agent lists.
+The agent lists a feature only when the tools it needs are on its `PATH`, and it looks again each time a phone connects.
+`copypasta status` prints why a feature is off.
+Nothing here has been run on a real desktop: the code is tested with fake programs only.
+An unlocked paired phone that sees the screen and controls the mouse and keyboard can do what you can do there, so lock the phone and revoke a lost one.
+
+| System                         | Needs                                                         | Install on Debian or Ubuntu, or with Homebrew |
+| ------------------------------ | ------------------------------------------------------------- | --------------------------------------------- |
+| Linux, X11                     | `xdotool` and ImageMagick's `import`                          | `sudo apt install xdotool imagemagick`        |
+| Linux, Wayland with wlroots    | `grim`; with `ydotool` and its daemon `ydotoold`, also input  | `sudo apt install grim ydotool`               |
+| Linux, GNOME or KDE on Wayland | nothing works: both are blocked for a plain program           | use an X11 session instead                    |
+| Linux, open path               | `xdg-open` and a graphical session; places use `xdg-user-dir` | `sudo apt install xdg-utils`                  |
+| macOS                          | `screencapture`, `sips`, `osascript` and `open`, all built in | nothing to install                            |
+
+Linux details:
+
+- X11 means `DISPLAY` is set and `WAYLAND_DISPLAY` is not. The service needs both variables that your session has: see the `import-environment` line above.
+- On Wayland, `ydotoold` must be running as your user, and its socket must be at `$YDOTOOL_SOCKET`, `$XDG_RUNTIME_DIR/.ydotool_socket` or `/tmp/.ydotool_socket`. `ydotool` types for a US keyboard layout only. Absolute pointer moves are known to be unreliable with it, so treat Wayland input as a best effort.
+- GNOME and KDE on Wayland refuse screenshots and fake input from a plain program unless a desktop portal asks you each time. This build does not use portals, so those sessions list neither feature.
+- The lock screen is detected with `loginctl show-session` (`LockedHint`). When logind cannot say, the picture is sent as it is.
+
+macOS details:
+
+- The first picture asks for Screen Recording permission, and the first click or key asks for Accessibility permission, each for the program that runs the agent (for a LaunchAgent that is `node`). Answer at the laptop, or allow it in System Settings, Privacy and Security. Without Screen Recording the picture shows only the wallpaper, and without Accessibility the clicks and keys are ignored; the agent cannot tell.
+- The picture is the main display only. It goes through a private temporary file that is deleted at once.
+- The lock screen is detected with `CGSSessionScreenIsLocked`. The phone then shows that the laptop is locked.
+
+| Problem                                         | Fix                                                                                 |
+| ----------------------------------------------- | ----------------------------------------------------------------------------------- |
+| The Screen tab is missing                       | Run `copypasta status` and read the reason, then install the tool it names.         |
+| Linux: the picture is black or the click misses | Check that the session is X11, and that the service has `DISPLAY` and `XAUTHORITY`. |
+| macOS: the picture is only the wallpaper        | Allow Screen Recording for `node`.                                                  |
+| macOS: clicks and keys do nothing               | Allow Accessibility for `node`.                                                     |
 
 ## What it may cost
 
