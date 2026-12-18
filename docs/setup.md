@@ -330,6 +330,12 @@ It prints this:
   It prints the decision that Claude Code expects, or nothing when nobody answered, and then Claude Code asks on the laptop as usual.
   The tap on Approve or Deny opens the app, which asks for the passkey if it is locked and shows the whole request, read from the laptop; Deny is then sent; Approve asks for a fresh passkey check, even when the app is already unlocked, before anything is approved.
   Leave this hook out if you do not want it: the other two work alone.
+- **Approval rules:** More, Approvals, lists what is waiting, the Claude sessions per terminal, the session rules (with Revoke), your default rules and the last 50 answers.
+  A default rule is a tool, alone or with a prefix: `Read`, `Bash: git status`, `Edit: ~/code/app/`.
+  A request that matches is allowed at once, but only for Claude Code inside a terminal opened by copy-pasta; adding a rule asks for your passkey.
+  A Bash rule never matches a command with `;`, `&`, `|`, a backtick, `<`, `>`, parentheses or a line break.
+  The rules are in `~/.config/copy-pasta/approve-rules.json`; the history is in `approve-history.json` next to it.
+  The Approve sheet also offers "Allow Tool in terminal until it ends", which lasts until the terminal closes or the laptop program restarts.
 - While the hook waits, the question may not be on the laptop's screen yet.
   If you often sit at the laptop, lower `--wait` and `timeout` in the hook.
   This was written from the Claude Code hooks documentation (`PermissionRequest` input and the `hookSpecificOutput` decision JSON), and the behaviour of the local prompt while the hook waits was not confirmed on a real laptop.

@@ -192,6 +192,15 @@ export function Session({ services }: { services: SessionServices }) {
               laptop={laptop}
               connected={connected}
               onView={setView}
+              approvals={
+                connected && listed('approve')
+                  ? {
+                      features,
+                      asks,
+                      onOpenTerminal: (term) => intents.set({ ...intent, term }),
+                    }
+                  : undefined
+              }
               onAdd={services.onAdd}
               onForget={services.onForget}
               onDevices={hasDevices && connected ? () => setDevicesOpen(true) : undefined}

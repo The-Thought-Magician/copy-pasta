@@ -61,6 +61,10 @@ Everything between them is encrypted end to end, so the server in the middle can
   Tapping one opens the app, which asks for the passkey if it is locked and shows the whole request read from the laptop.
   Approve always asks for a fresh passkey check, even when the app is already unlocked; Deny does not.
   Nothing is approved by the notification alone, and a notification never sends a Deny either: the app opens a dialog on the request, and you tap.
+- **Approvals page (More):** what waits, each Claude Code session by terminal (working, waiting, done), session rules with Revoke, default rules and the last 50 answers.
+  A rule such as `Read` or `Bash: git status` lets Claude Code run that at once inside a copy-pasta terminal, and adding one asks for your passkey.
+  "Allow Tool in terminal until it ends" does the same for one terminal.
+  Rules widen what runs without you; see `SECURITY.md`.
 - **Your own TURN server at home (optional, Windows only):** a small program on the laptop, `copypasta turn install`, that helps the direct link between phone and laptop get through strict networks while the laptop is at home.
   It needs router ports forwarded by hand and a Namecheap dynamic DNS name, and it fails quietly when it cannot be reached. See `SECURITY.md` and `docs/setup.md`.
 - **Open a folder or file (Windows):** type a path, or tap Documents, Downloads, Desktop or the WSL home folder, and the laptop opens it in File Explorer or its default app.

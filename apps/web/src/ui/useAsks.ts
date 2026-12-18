@@ -14,6 +14,8 @@ export type Asks = {
   later(id: string): void
   // Bring the put-off questions back and show the sheet.
   review(): void
+  // Show the sheet on one question, as a tap on its row does.
+  open(id: string): void
 }
 
 // The permission questions Claude Code is waiting on, read from the laptop after unlock.
@@ -93,6 +95,10 @@ export function useAsks(conn: Connection, intent: IntentStore, enabled: boolean)
     review: () => {
       setPut([])
       setPinned(undefined)
+    },
+    open: (id) => {
+      setPut([])
+      setPinned({ id, choice: undefined })
     },
   }
 }

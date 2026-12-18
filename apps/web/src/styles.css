@@ -1277,3 +1277,50 @@ textarea:not(.xterm-helper-textarea) {
   background: #c62828;
   border-radius: 9px;
 }
+
+/* Approvals */
+.approvals {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s4);
+  min-width: 0;
+}
+
+.approvals-head {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+}
+
+.approvals-title {
+  font-size: var(--fs-title);
+  font-weight: 600;
+}
+
+.approvals-notice {
+  margin: 0;
+  padding: var(--s2) var(--s4);
+  color: var(--danger);
+  font-size: var(--fs-secondary);
+}
+
+.approvals-rule {
+  font-family: ui-monospace, monospace;
+  font-size: var(--fs-secondary);
+}
+
+.approvals-state-waiting {
+  color: var(--danger);
+}
+
+.approvals-input {
+  width: 100%;
+  min-height: 44px;
+  padding: 0 var(--s3);
+  font: inherit;
+  font-family: ui-monospace, monospace;
+  color: var(--fg);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-control);
+}

@@ -476,6 +476,34 @@ The address starts with `laptop=<tag>` when the push had one, as in `/?laptop=<t
 The app opens the laptop with that tag before it unlocks or shows anything, and stays on the current laptop when no paired laptop has the tag.
 Approve and Deny only open the app and focus that button in the dialog on the request; nothing is sent, and no passkey prompt starts, until the owner taps there: Deny is `ask.answer`, and Approve starts the passkey check above, once the app is unlocked and shows the request.
 
+### Approval rules and the Approvals page
+
+The features `approve.rules`, `approve.sessions`, `approve.history`, `approve.session` and `approve.where` are listed with `approve`, only by a laptop that has a push key.
+An older phone never sends these messages and an older laptop never lists them, so the page then shows only the waiting questions.
+All of these messages are for an unlocked phone; the lists the laptop sends are guarded like `ask.list` and dropped if the phone locks first.
+
+| Phone to laptop                   | Answer                                                                                                      |
+| --------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `rules.get {re}`                  | `rules.list {re?, defaults: string[], sessions: [{id, tool, terminal, label, at}]}`                         |
+| `claude.get {re}`                 | `claude.list {re?, sessions: [{terminal, label, state, since}]}`, `state` is `working`, `waiting` or `done` |
+| `answers.get {re}`                | `answers.list {re?, items: [{at, tool, label, allow, by}]}`, the last 50 answers, never a command or a path |
+| `ask.where {re}`                  | `ask.wheres {re?, items: [{id, cwd}]}`, the working folder of each waiting question                         |
+| `rule.begin {re, rule}`           | `rule.challenge {re, nonce}`, or an error `bad_rule`                                                        |
+| `rule.add {re, rule, assertion}`  | `ok`                                                                                                        |
+| `rule.remove {re, rule}`          | `ok`, needs only the unlocked session                                                                       |
+| `rule.revoke {re, id}`            | `ok`, ends a session rule                                                                                   |
+| `ask.session {re, id, assertion}` | `ok`, answers the question with allow and adds a session rule                                               |
+
+After the first `.get` of a list, the laptop sends the same list again, without `re`, whenever it changes, until the phone locks or asks again.
+`rule.add` takes a passkey assertion over `sha256(lengthPrefixed("cp-rule-add", rule, nonce))`, with the nonce from `rule.challenge` (single use, 60 seconds), so a check made for one rule text cannot add another.
+`ask.session` follows `ask.begin` and `ask.challenge`; the assertion is over `sha256(lengthPrefixed("cp-ask-session", askId, nonce))`, a different label from `ask.approve`, so an Approve assertion cannot start a session rule.
+A change of a rule is `rule.add` of the new text and then `rule.remove` of the old one.
+A rule is a tool name, alone or with `: ` and a prefix, such as `Read`, `Bash: git status` or `Edit: ~/code/app`.
+Only `Bash` and the file tools (`Read`, `Edit`, `Write`, `MultiEdit`, `NotebookEdit`, `Grep`, `Glob`) take a prefix.
+A Bash rule matches a command that equals the prefix or continues it after a space, and never a command with `;`, `&`, `|`, a backtick, `<`, `>`, `(`, `)` or a line break.
+A path prefix starts with `/` or `~/`, holds no `..`, and is compared with the real path of the file (links followed), at a folder boundary.
+The control request of `copypasta ask` has new optional fields `cwd`, `session`, `command` and `path`; they stay on the laptop.
+
 ## Saved commands
 
 The phone keeps its saved commands itself and types them with ordinary `term.input`.

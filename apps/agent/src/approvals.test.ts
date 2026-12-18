@@ -79,7 +79,9 @@ describe('the state of Claude sessions', () => {
   it('changes only when something changes, and keeps a known name', () => {
     const { approvals } = make()
     let changes = 0
-    const off = approvals.watch(() => void (changes += 1))
+    const off = approvals.watch(() => {
+      changes += 1
+    })
     approvals.mark(null, null, 'done')
     approvals.mark(A, 'zsh 1', 'waiting')
     approvals.mark(A, 'zsh 1', 'waiting')
@@ -108,7 +110,9 @@ describe('the history', () => {
   it('changes to the rules and the answers reach the watchers', async () => {
     const { approvals } = make()
     let changes = 0
-    approvals.watch(() => void (changes += 1))
+    approvals.watch(() => {
+      changes += 1
+    })
     await approvals.rules.set('Read')
     await approvals.rules.remove('Read')
     await approvals.record({ tool: 'Bash', label: null, allow: true, by: 'x' })
