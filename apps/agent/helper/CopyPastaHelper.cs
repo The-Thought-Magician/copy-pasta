@@ -743,7 +743,7 @@ namespace CopyPasta
     string Answer(Request request)
     {
       if (request.Op == "status")
-        return Json.Ok(new Dictionary<string, object> { { "pin", Secure.HasPlain(Paths.Pin) && Secure.HasPlain(Paths.PinEntropy) } });
+        return Json.Ok(new Dictionary<string, object> { { "pin", Secure.HasPlain(Paths.Pin) && Secure.HasPlain(Paths.PinEntropy) }, { "locked", Native.SessionLocked() } });
       // One job at a time: two would fight over the pointer and the keyboard.
       lock (turn)
       {

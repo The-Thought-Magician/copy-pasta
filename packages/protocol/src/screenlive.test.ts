@@ -15,12 +15,15 @@ describe('monitor and live view messages from the phone', () => {
     { t: 'live.start', re: 'r1', monitor: MAX_MONITORS },
     { t: 'live.stop', re: 'r1' },
     { t: 'live.ack', frame: 7 },
+    { t: 'desk.get', re: 'r1' },
   ])('accepts %j', (message) => {
     expect(PhoneMessage.parse(message)).toEqual(message)
   })
 
   it.each([
     { t: 'mon.get', re: 'r1', extra: 1 },
+    { t: 'desk.get', re: 'r1', extra: 1 },
+    { t: 'desk.get' },
     { t: 'mon.shot', re: 'r1' },
     { t: 'mon.shot', re: 'r1', monitor: 0 },
     { t: 'mon.shot', re: 'r1', monitor: MAX_MONITORS + 1 },
@@ -40,6 +43,7 @@ describe('monitor and live view messages from the laptop', () => {
     { t: 'live.part', frame: 3, index: 0, data },
     { t: 'live.image', frame: 3, parts: 1, bytes: 3, width: 1600, height: 900 },
     { t: 'live.end', reason: 'locked' },
+    { t: 'desk.state', re: 'r1', locked: false },
   ])('accepts %j', (message) => {
     expect(AgentMessage.parse(message)).toEqual(message)
   })
@@ -55,6 +59,9 @@ describe('monitor and live view messages from the laptop', () => {
     { t: 'live.part', frame: 3, index: 0, data: '*' },
     { t: 'live.image', frame: 3, parts: 1, bytes: 3, width: 1601, height: 900, re: 'x' },
     { t: 'live.end', reason: 'Locked now' },
+    { t: 'desk.state', re: 'r1' },
+    { t: 'desk.state', re: 'r1', locked: 'yes' },
+    { t: 'desk.state', re: 'r1', locked: true, extra: 1 },
   ])('refuses %j', (message) => {
     expect(AgentMessage.safeParse(message).success).toBe(false)
   })

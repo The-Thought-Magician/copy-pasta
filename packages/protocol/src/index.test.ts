@@ -37,6 +37,7 @@ describe('public API', () => {
         'pushSubscription',
         'FEATURES_HINT',
         'FEATURE_ACTIVITY',
+        'FEATURE_DESK_STATE',
         'FEATURE_DEVICES',
         'FEATURE_DIRECT',
         'FEATURE_ICE',

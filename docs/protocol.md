@@ -302,6 +302,7 @@ Features today:
 | `screen.live`     | `live.start`, `live.stop`, `live.ack`                                   | `ok`, then `live.part` and `live.image` frames, and `live.end` (see "Monitors and live view") |
 | `open.path`       | `open.path`, `open.place`                                               | `ok`, or `error`                                                                              |
 | `unlock`          | `desk.unlock`                                                           | `ok` once the Default desktop is back, or `error` (see "Windows helper")                      |
+| `unlock.state`    | `desk.get`                                                              | `desk.state` with `locked` (see "Windows helper")                                             |
 | `notify`          | `push.get`, `push.set`, `push.modes`, `push.off`                        | `push.info` or `ok` (see "Notifications and approvals")                                       |
 | `approve`         | `ask.get`, `ask.answer`, `ask.begin`, `ask.approve`                     | `ask.list`, `ask.new`, `ask.gone` or `ok` (see "Notifications and approvals")                 |
 | `devices`         | `dev.get`                                                               | `dev.list` (see "Devices and activity")                                                       |
@@ -643,10 +644,17 @@ The agent answers `ok` once the Default desktop was back within a few seconds of
 On a desktop that is already unlocked the answer is `ok` and nothing is typed.
 The agent logs only that an unlock was asked for, never the PIN or any part of it.
 
+The feature `unlock.state` is listed together with `unlock`, and only when the helper's `status` reply carries `locked`, so a helper installed before this field exists never lists it.
+A phone sends `desk.get` (`re` only) when `unlock.state` is listed, and the agent answers `desk.state` with `re` and `locked`, a boolean, or `error` with code `failed` when the helper cannot say or `unsupported` when the feature is not listed.
+`desk.get` is a read that the phone repeats by itself (about every 3 seconds while the Screen tab is shown), so it does not extend the unlock, and `desk.state` is sent only to an unlocked phone.
+The agent asks the helper at most once every 2 seconds and shares one question between phones.
+The phone shows "Unlock laptop" while the laptop is locked or not known, and hides it once `desk.state` says `locked: false`.
+No existing message gained a field, so an older phone or laptop never sees the new ones.
+
 The agent talks to the helper through the client mode of the helper's exe, which it runs from WSL: `copypasta-helper.exe client` with one JSON request on standard input and one JSON reply on standard output.
 The exe sends the request over the named pipe `\\.\pipe\copypasta-helper`, which only SYSTEM and the user who installed the helper may open.
 Requests are `{"op":"status"}`, `{"op":"capture"}`, `{"op":"unlock"}` and `{"op":"input","ops":[...]}`, where `ops` are the triples the agent already plans for the PowerShell input script (kind and two numbers).
 The service accepts nothing else: unknown operations and fields, numbers out of range, key codes outside the fixed list, more than 30,000 numbers, waits over 1 s each or 5 s together, and requests over 400,000 bytes are refused with `{"ok":false,"code":"bad_request"}`.
 A reply is `{"ok":true,...}` or `{"ok":false,"code":"..."}`.
 The code `unavailable` is made by the client when it cannot reach the service, and `no_session` by the service when nobody is signed in at the console; the agent treats both as "no helper" and falls back to PowerShell.
-`status` answers `pin`, `capture` answers the geometry of the picture and the JPEG in base64, and `unlock` answers `unlocked`.
+`status` answers `pin` and `locked` (a helper from before `locked` was added leaves it out, and the agent accepts that), `capture` answers the geometry of the picture and the JPEG in base64, and `unlock` answers `unlocked`.

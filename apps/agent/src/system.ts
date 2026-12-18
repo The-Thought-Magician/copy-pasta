@@ -72,6 +72,8 @@ export type Laptop = {
   // The Windows helper: looks again at what it can do, and unlocks the screen. `features` follows the last refresh.
   refresh?: () => Promise<void>
   unlock?: () => Promise<void>
+  // Whether the screen is locked, or undefined when the helper cannot say. Listed as `unlock.state`.
+  locked?: () => Promise<boolean | undefined>
   // Ends what the laptop keeps running, such as the Windows worker. Called when the agent stops.
   close?: () => void
   // Why a feature is off, for `copypasta status`.
@@ -132,6 +134,7 @@ export function buildSystem(
         paths: createWindowsPaths({ run, home }),
         refresh: state.refresh,
         unlock: state.unlock,
+        locked: state.locked,
       },
     }
   }

@@ -1,6 +1,7 @@
 import {
   ACTIONS,
   type AgentMessage,
+  FEATURE_DESK_STATE,
   FEATURE_LIVE,
   FEATURE_MONITORS,
   MAX_MONITORS,
@@ -22,6 +23,7 @@ type Handled = Extract<
     t:
       | 'screen.get'
       | 'mon.get'
+      | 'desk.get'
       | 'mon.shot'
       | 'live.start'
       | 'live.stop'
@@ -227,8 +229,19 @@ export function createDesktopControl({
     return post({ t: 'ok', re })
   }
 
+  // Does not extend the unlock: the phone asks again by itself.
+  async function state(re: string): Promise<void> {
+    const ask = laptop()?.locked
+    if (!ask || !listed(FEATURE_DESK_STATE)) return unsupported(re)
+    const locked = await ask().catch(() => undefined)
+    if (!allowed()) return
+    if (locked === undefined) return fail(re, 'failed', 'the laptop could not say')
+    return post({ t: 'desk.state', re, locked })
+  }
+
   return {
     handle(message) {
+      if (message.t === 'desk.get') return state(message.re)
       if (message.t === 'desk.unlock') return unlock(message.re)
       if (message.t === 'screen.get') return screen(message.re)
       if (message.t === 'mon.get') return monitors(message.re)

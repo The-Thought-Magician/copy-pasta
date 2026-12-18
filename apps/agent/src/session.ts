@@ -75,6 +75,7 @@ const GUARDED = new Set([
   'screen.part',
   'screen.image',
   'mon.list',
+  'desk.state',
   'live.part',
   'live.image',
   'dev.list',
@@ -102,6 +103,7 @@ const PASSIVE = new Set([
   'status.get',
   'screen.get',
   'mon.get',
+  'desk.get',
   'mon.shot',
   'live.start',
   'live.stop',
@@ -588,6 +590,7 @@ export function createSession(ctx: SessionCtx, conn: Uint8Array, target: Target)
         }
         case 'screen.get':
         case 'mon.get':
+        case 'desk.get':
         case 'mon.shot':
         case 'live.start':
         case 'live.stop':

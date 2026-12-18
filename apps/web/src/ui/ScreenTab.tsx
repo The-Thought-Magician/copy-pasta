@@ -31,6 +31,8 @@ type Props = {
   canOpen: boolean
   // Set only when the laptop listed "unlock".
   canUnlock: boolean
+  // Set only when the laptop listed "unlock.state": it can say whether it is locked.
+  canLockState?: boolean
   // Set only when the laptop listed "screen.monitors" and "screen.live".
   canMonitors?: boolean
   canLive?: boolean
@@ -39,6 +41,7 @@ type Props = {
 }
 
 const REFRESH_AFTER_MS = 400
+const LOCK_LOOK_MS = 3000
 const NONE = -1
 const NO_MODS_NOTE = 'This laptop cannot click with a key held, so it was a plain click.'
 
@@ -50,6 +53,7 @@ export function ScreenTab({
   canInput,
   canOpen,
   canUnlock,
+  canLockState = false,
   canMonitors = false,
   canLive = false,
   canMods = false,
@@ -68,6 +72,8 @@ export function ScreenTab({
   // True once the monitor list is known, or at once for a laptop that has none to ask for.
   const [ready, setReady] = useState(!canMonitors)
   const [liveOn, setLiveOn] = useState(true)
+  // Whether the laptop is locked; undefined while it is not known, and then Unlock laptop shows.
+  const [locked, setLocked] = useState<boolean | undefined>()
   const pageVisible = usePageVisible()
   const snapshot = useSyncExternalStore(conn.subscribe, conn.getSnapshot)
   const choiceRef = useRef<Choice>(null)
@@ -162,6 +168,33 @@ export function ScreenTab({
       setNotice({ error: true, text })
     },
   })
+
+  // The laptop is asked while the tab is on screen, so that Unlock laptop shows only on a locked laptop.
+  const watchLock = canUnlock && canLockState && visible
+  useEffect(() => {
+    if (!watchLock) return
+    let alive = true
+    let cancel: (() => void) | undefined
+    const look = () => {
+      conn
+        .request((re) => ({ t: 'desk.get', re }))
+        .then(
+          (reply) => {
+            if (alive && reply.t === 'desk.state') setLocked(reply.locked)
+          },
+          () => undefined,
+        )
+        .then(() => {
+          if (alive) cancel = schedule(look, LOCK_LOOK_MS)
+        })
+    }
+    look()
+    return () => {
+      alive = false
+      cancel?.()
+      setLocked(undefined)
+    }
+  }, [watchLock, conn, schedule])
 
   const send = useCallback(
     async (build: Build, success?: string): Promise<boolean> => {
@@ -288,12 +321,16 @@ export function ScreenTab({
         ]
       : []),
     ...(canOpen ? [{ label: 'Open a folder or file', onSelect: () => setOpening(true) }] : []),
-    ...(canUnlock
+    ...(canUnlock && locked !== false
       ? [
           {
             label: 'Unlock laptop',
             onSelect: () =>
-              void send((re) => ({ t: 'desk.unlock', re }), 'The laptop is unlocked.'),
+              void send((re) => ({ t: 'desk.unlock', re }), 'The laptop is unlocked.').then(
+                (done) => {
+                  if (done) setLocked(false)
+                },
+              ),
           },
         ]
       : []),
