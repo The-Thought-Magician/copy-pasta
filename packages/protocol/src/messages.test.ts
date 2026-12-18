@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import { concat, fromUtf8, randomId, toBase64Url, utf8 } from './bytes.ts'
+import { isPath } from './desktop.ts'
 import { ProtocolError } from './errors.ts'
 import { assertion } from './fixtures.ts'
 import {
@@ -9,7 +10,12 @@ import {
   MAX_HISTORY,
   MAX_PLAINTEXT,
   MAX_PREVIEW,
+  MAX_SCREEN_HEIGHT,
+  MAX_SCREEN_PARTS,
+  MAX_SCREEN_WIDTH,
   MAX_TEXT,
+  MAX_TYPED,
+  SCREEN_PART,
 } from './limits.ts'
 import {
   AgentMessage,
@@ -61,6 +67,23 @@ const phoneSamples: PhoneMessageType[] = [
   { t: 'features.get', re: 'r7' },
   { t: 'status.get', re: 'r8' },
   { t: 'link.open', re: 'r9', url: 'https://example.com/a?b=1&c=2' },
+  { t: 'screen.get', re: 'r10' },
+  { t: 'input.mouse', re: 'r11', action: 'click', x: 0, y: 5 },
+  { t: 'input.mouse', re: 'r11', action: 'right', x: 1599, y: 8191 },
+  { t: 'input.mouse', re: 'r11', action: 'double', x: 10, y: 10 },
+  { t: 'input.mouse', re: 'r11', action: 'move', x: 10, y: 10 },
+  { t: 'input.drag', re: 'r12', x: 1, y: 2, toX: 300, toY: 400 },
+  { t: 'input.scroll', re: 'r13', x: 1, y: 2, steps: -3 },
+  { t: 'input.scroll', re: 'r13', x: 1, y: 2, steps: 20 },
+  { t: 'input.text', re: 'r14', text: 'Grüße + ^ % ~ { } 🎉\n' },
+  { t: 'input.keys', re: 'r15', key: 'c', mods: ['ctrl'] },
+  { t: 'input.keys', re: 'r15', key: 'esc', mods: ['ctrl', 'shift'] },
+  { t: 'input.keys', re: 'r15', key: 'f12', mods: [] },
+  { t: 'open.path', re: 'r16', path: 'C:\\Users\\me\\My Files' },
+  { t: 'open.path', re: 'r16', path: 'D:/data' },
+  { t: 'open.path', re: 'r16', path: '/home/me/docs' },
+  { t: 'open.place', re: 'r17', place: 'documents' },
+  { t: 'open.place', re: 'r17', place: 'home' },
 ]
 
 const agentSamples: AgentMessageType[] = [
@@ -94,6 +117,19 @@ const agentSamples: AgentMessageType[] = [
   { t: 'features.info', re: 'r7', features: ['status', 'link', 'screenshot.v2'] },
   { t: 'status.info', re: 'r8', uptime: 172800, battery: { percent: 34, charging: true } },
   { t: 'status.info', re: 'r8', uptime: 0, battery: null },
+  { t: 'screen.part', shot: 'r10', index: 0, data: toBase64Url(new Uint8Array([255, 216, 255])) },
+  {
+    t: 'screen.image',
+    re: 'r10',
+    parts: 1,
+    bytes: 3,
+    width: 1600,
+    height: 900,
+    left: -1920,
+    top: 0,
+    desktopWidth: 3840,
+    desktopHeight: 1080,
+  },
 ]
 
 const fileSamples = [
@@ -210,6 +246,120 @@ describe('features hint', () => {
   it('does not accept the agent-only messages from a phone', () => {
     const info = { t: 'status.info', re: 'r', uptime: 1, battery: null }
     expect(() => decodeMessage(json(info), 'phone')).toThrow(ProtocolError)
+  })
+})
+
+describe('desktop messages', () => {
+  it('knows a path when it sees one', () => {
+    expect(isPath('C:\\a')).toBe(true)
+    expect(isPath('\\\\a')).toBe(false)
+    expect(isPath('/a\u0007')).toBe(false)
+  })
+
+  it.each([
+    [
+      'x past the picture',
+      { t: 'input.mouse', re: 'r', action: 'click', x: MAX_SCREEN_WIDTH, y: 0 },
+    ],
+    [
+      'y past the limit',
+      { t: 'input.mouse', re: 'r', action: 'click', x: 0, y: MAX_SCREEN_HEIGHT },
+    ],
+    ['negative x', { t: 'input.mouse', re: 'r', action: 'click', x: -1, y: 0 }],
+    ['fractional y', { t: 'input.mouse', re: 'r', action: 'click', x: 0, y: 1.5 }],
+    ['unknown action', { t: 'input.mouse', re: 'r', action: 'middle', x: 0, y: 0 }],
+    ['an extra field', { t: 'input.mouse', re: 'r', action: 'click', x: 0, y: 0, extra: 1 }],
+    ['drag target outside', { t: 'input.drag', re: 'r', x: 0, y: 0, toX: 5000, toY: 0 }],
+    ['zero scroll', { t: 'input.scroll', re: 'r', x: 0, y: 0, steps: 0 }],
+    ['scroll too far', { t: 'input.scroll', re: 'r', x: 0, y: 0, steps: 21 }],
+    ['fractional scroll', { t: 'input.scroll', re: 'r', x: 0, y: 0, steps: 1.5 }],
+    ['empty text', { t: 'input.text', re: 'r', text: '' }],
+    ['text over 4 KiB', { t: 'input.text', re: 'r', text: 'a'.repeat(MAX_TYPED + 1) }],
+    ['text over 4 KiB in bytes', { t: 'input.text', re: 'r', text: 'é'.repeat(MAX_TYPED / 2 + 1) }],
+    ['an unknown key', { t: 'input.keys', re: 'r', key: 'printscreen', mods: [] }],
+    ['a key in upper case', { t: 'input.keys', re: 'r', key: 'C', mods: [] }],
+    ['an unknown modifier', { t: 'input.keys', re: 'r', key: 'c', mods: ['meta'] }],
+    ['a repeated modifier', { t: 'input.keys', re: 'r', key: 'c', mods: ['ctrl', 'ctrl'] }],
+    ['a network path', { t: 'open.path', re: 'r', path: '\\\\host\\share' }],
+    ['a double slash path', { t: 'open.path', re: 'r', path: '//host/share' }],
+    ['a relative path', { t: 'open.path', re: 'r', path: 'docs/a' }],
+    ['a bare drive', { t: 'open.path', re: 'r', path: 'C:' }],
+    ['a control character in a path', { t: 'open.path', re: 'r', path: '/home/a\nb' }],
+    ['a path over 1024 characters', { t: 'open.path', re: 'r', path: `/${'a'.repeat(1024)}` }],
+    ['an unknown place', { t: 'open.place', re: 'r', place: 'music' }],
+  ])('rejects %s', (_name, message) => {
+    expect(() => decodeMessage(json(message), 'phone')).toThrow(ProtocolError)
+  })
+
+  it('accepts text of exactly 4 KiB and a path of exactly 1024 characters', () => {
+    const text = 'é'.repeat(MAX_TYPED / 2)
+    expect(decodeMessage(json({ t: 'input.text', re: 'r', text }), 'phone')).toMatchObject({ text })
+    const path = `/${'a'.repeat(1023)}`
+    expect(decodeMessage(json({ t: 'open.path', re: 'r', path }), 'phone')).toMatchObject({ path })
+  })
+
+  it('does not take the agent answers from a phone', () => {
+    const part = { t: 'screen.part', shot: 'r', index: 0, data: 'AAAA' }
+    expect(() => decodeMessage(json(part), 'phone')).toThrow(ProtocolError)
+  })
+
+  it.each([
+    ['an empty part', { t: 'screen.part', shot: 'r', index: 0, data: '' }],
+    ['text that is not base64url', { t: 'screen.part', shot: 'r', index: 0, data: '+/==' }],
+    [
+      'a part over the part size',
+      { t: 'screen.part', shot: 'r', index: 0, data: toBase64Url(new Uint8Array(SCREEN_PART + 1)) },
+    ],
+    [
+      'a part index past the limit',
+      { t: 'screen.part', shot: 'r', index: MAX_SCREEN_PARTS, data: 'AAAA' },
+    ],
+    ['a part with a re', { t: 'screen.part', shot: 'r', index: 0, data: 'AAAA', re: 'r' }],
+    [
+      'zero parts',
+      {
+        t: 'screen.image',
+        re: 'r',
+        parts: 0,
+        bytes: 1,
+        width: 1,
+        height: 1,
+        left: 0,
+        top: 0,
+        desktopWidth: 1,
+        desktopHeight: 1,
+      },
+    ],
+    [
+      'a picture wider than the limit',
+      {
+        t: 'screen.image',
+        re: 'r',
+        parts: 1,
+        bytes: 1,
+        width: 1601,
+        height: 1,
+        left: 0,
+        top: 0,
+        desktopWidth: 1,
+        desktopHeight: 1,
+      },
+    ],
+  ])('rejects %s', (_name, message) => {
+    expect(() => decodeMessage(json(message), 'agent')).toThrow(ProtocolError)
+  })
+
+  it('fits a full part in one message', () => {
+    const data = toBase64Url(new Uint8Array(SCREEN_PART).fill(7))
+    const message = {
+      t: 'screen.part',
+      shot: 'a'.repeat(64),
+      index: MAX_SCREEN_PARTS - 1,
+      data,
+    } as const
+    const bytes = encodeMessage(message)
+    expect(bytes.length).toBeLessThanOrEqual(MAX_PLAINTEXT)
+    expect(decodeMessage(bytes, 'agent')).toEqual(message)
   })
 })
 

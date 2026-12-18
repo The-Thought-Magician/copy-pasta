@@ -1,7 +1,9 @@
 import type { SystemInfo } from '@copy-pasta/protocol'
 import { type Clipboard, createClipboard } from './clipboard.ts'
+import { createWindowsDesktop, type Desktop } from './desktop.ts'
 import { createDownloadsFinder } from './downloads.ts'
 import { createUnixLinks, createWindowsLinks, type Links } from './links.ts'
+import { createWindowsPaths, type Paths } from './paths.ts'
 import { createPower, type Power } from './power.ts'
 import type { Run } from './run.ts'
 import { createUnixStatus, createWindowsStatus, type Status } from './status.ts'
@@ -14,6 +16,8 @@ export type Os = SystemInfo['os']
 type Commands = Partial<Record<Shell, ShellCommand>>
 
 const FEATURES = ['status', 'link']
+// Only Windows can show and drive its desktop and open a path in Explorer.
+const WINDOWS_FEATURES = [...FEATURES, 'screen', 'input', 'open.path']
 
 export const WSL_SYSTEM: SystemInfo = {
   os: 'wsl',
@@ -44,7 +48,13 @@ export function unixCommands(
 }
 
 // What the phone may ask for beyond the basics. See docs/protocol.md, "Features".
-export type Laptop = { features: readonly string[]; status: Status; links: Links }
+export type Laptop = {
+  features: readonly string[]
+  status: Status
+  links: Links
+  desktop?: Desktop
+  paths?: Paths
+}
 
 export type System = {
   info: SystemInfo
@@ -73,9 +83,11 @@ export function buildSystem(os: Os, { run, wait, env, home, uid, exists }: Syste
       downloads: createDownloadsFinder(run),
       commands: defaultCommands(home),
       laptop: {
-        features: FEATURES,
+        features: WINDOWS_FEATURES,
         status: createWindowsStatus(run),
         links: createWindowsLinks(run),
+        desktop: createWindowsDesktop(run),
+        paths: createWindowsPaths({ run, home }),
       },
     }
   }

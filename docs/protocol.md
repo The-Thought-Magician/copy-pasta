@@ -133,24 +133,34 @@ Phone to agent:
 | `features.get`             | `re`                                                                   |
 | `status.get`               | `re`                                                                   |
 | `link.open`                | `re`, `url` (an `http` or `https` link, see below)                     |
+| `screen.get`               | `re`                                                                   |
+| `input.mouse`              | `re`, `action` (`click`, `right`, `double` or `move`), `x`, `y`        |
+| `input.drag`               | `re`, `x`, `y`, `toX`, `toY`                                           |
+| `input.scroll`             | `re`, `x`, `y`, `steps` (-20 to 20, not 0; positive scrolls up)        |
+| `input.text`               | `re`, `text` (1 to 4096 bytes of UTF-8)                                |
+| `input.keys`               | `re`, `key` (from the list below), `mods` (no repeats)                 |
+| `open.path`                | `re`, `path` (up to 1024 characters)                                   |
+| `open.place`               | `re`, `place` (`documents`, `downloads`, `desktop` or `home`)          |
 
 Agent to phone:
 
-| `t`             | Fields                                                                           |
-| --------------- | -------------------------------------------------------------------------------- |
-| `state`         | `unlocked`, `host`, `terms` (list of `{ id, shell }`), and `token` when unlocked |
-| `ok`            | `re`                                                                             |
-| `error`         | `code`, `message`, and `re` when it answers a request                            |
-| `clip.value`    | `text`, `secret`, and `re` when it answers `clip.get`                            |
-| `clip.list`     | `re`, `state`, `items`                                                           |
-| `clip.text`     | `re`, `text` (up to 64 KiB)                                                      |
-| `term.opened`   | `re`, `id`                                                                       |
-| `term.output`   | `id`, `data`                                                                     |
-| `term.exit`     | `id`                                                                             |
-| `term.text`     | `re`, `text` (up to 64 KiB)                                                      |
-| `sys.info`      | `re`, `os` (`wsl`, `linux` or `darwin`), `power` (actions), `shells`             |
-| `features.info` | `re`, `features` (up to 64 names)                                                |
-| `status.info`   | `re`, `uptime` (seconds), `battery` (`{ percent, charging }` or `null`)          |
+| `t`             | Fields                                                                                    |
+| --------------- | ----------------------------------------------------------------------------------------- |
+| `state`         | `unlocked`, `host`, `terms` (list of `{ id, shell }`), and `token` when unlocked          |
+| `ok`            | `re`                                                                                      |
+| `error`         | `code`, `message`, and `re` when it answers a request                                     |
+| `clip.value`    | `text`, `secret`, and `re` when it answers `clip.get`                                     |
+| `clip.list`     | `re`, `state`, `items`                                                                    |
+| `clip.text`     | `re`, `text` (up to 64 KiB)                                                               |
+| `term.opened`   | `re`, `id`                                                                                |
+| `term.output`   | `id`, `data`                                                                              |
+| `term.exit`     | `id`                                                                                      |
+| `term.text`     | `re`, `text` (up to 64 KiB)                                                               |
+| `sys.info`      | `re`, `os` (`wsl`, `linux` or `darwin`), `power` (actions), `shells`                      |
+| `features.info` | `re`, `features` (up to 64 names)                                                         |
+| `status.info`   | `re`, `uptime` (seconds), `battery` (`{ percent, charging }` or `null`)                   |
+| `screen.part`   | `shot`, `index` (0 to 7), `data` (1 byte to 160 KiB of the picture, base64url)            |
+| `screen.image`  | `re`, `parts`, `bytes`, `width`, `height`, `left`, `top`, `desktopWidth`, `desktopHeight` |
 
 Either way:
 
@@ -245,11 +255,14 @@ Rules for a new feature:
 
 Features today:
 
-| Name        | Phone sends                | Agent answers                                                            |
-| ----------- | -------------------------- | ------------------------------------------------------------------------ |
-| `status`    | `status.get`               | `status.info`, or `error` with code `failed`                             |
-| `link`      | `link.open` with the `url` | `ok` once the default browser was started, or `error` with code `failed` |
-| `term.text` | `term.read`, `term.line`   | `term.text`, or `error` (see "Terminal text")                            |
+| Name        | Phone sends                                                             | Agent answers                                                            |
+| ----------- | ----------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| `status`    | `status.get`                                                            | `status.info`, or `error` with code `failed`                             |
+| `link`      | `link.open` with the `url`                                              | `ok` once the default browser was started, or `error` with code `failed` |
+| `term.text` | `term.read`, `term.line`                                                | `term.text`, or `error` (see "Terminal text")                            |
+| `screen`    | `screen.get`                                                            | `screen.part` messages, then `screen.image`, or `error`                  |
+| `input`     | `input.mouse`, `input.drag`, `input.scroll`, `input.text`, `input.keys` | `ok`, or `error`                                                         |
+| `open.path` | `open.path`, `open.place`                                               | `ok`, or `error`                                                         |
 
 `status.info` has the seconds since Windows (or the laptop) started, and the battery of the first battery, or `null` for a desktop.
 The phone asks when it connects and then every 60 seconds while the app is open and visible.
@@ -269,3 +282,47 @@ After the last chunk it checks the SHA-256 and sends `file.done`, or `file.cance
 
 `FileSender` takes a `read(offset, length)` function and `FileReceiver` takes a sink with `write(offset, data)` and `hash()`, so each end brings its own storage.
 Both expose `handle(message)`, return the messages to send, and report progress as bytes acknowledged.
+
+## Screen, input and open path
+
+Only a laptop on Windows lists `screen`, `input` and `open.path`.
+On Linux and macOS they are missing, so the phone hides them, and an agent that is asked anyway answers `error` with code `unsupported`.
+All of them need an unlocked phone: a locked phone gets `error` with code `locked`.
+
+### Screen
+
+`screen.get` is a read, so it does not extend the unlock.
+The picture is the whole virtual desktop, scaled to at most 1600 pixels wide, as a JPEG of at most 700,000 bytes.
+It is sent as `screen.part` messages with `index` 0, 1, 2 and so on, each holding up to 160 KiB, so a message stays under 300 KiB.
+`shot` is the `re` of the request.
+A part has no `re` on purpose: the phone's request is answered by the first message that has its `re`, and that must come last.
+`screen.image` follows the last part. `parts` and `bytes` let the phone check that it has everything, and the phone discards the picture if it does not.
+`width` and `height` are the size of the picture in pixels.
+`left`, `top`, `desktopWidth` and `desktopHeight` are the real bounds of the virtual desktop in pixels; `left` and `top` are negative when a monitor sits to the left of or above the main one.
+Both messages are dropped when the phone locks before they are sent, so a phone that locks mid-picture gets no `screen.image` and shows nothing.
+The picture is held in memory only and never logged.
+
+Errors for `screen.get` are `desktop_locked` (the screen is locked or a Windows security prompt is showing), `no_desktop` (no interactive desktop) and `failed`.
+The `message` is in plain words and is shown to the person.
+
+### Input
+
+`x`, `y`, `toX` and `toY` are pixels of the picture of the last `screen.image` that the agent sent to this phone: 0 to 1599 across and 0 to 8191 down by the schema, and inside the picture for the agent.
+A pointer request before any picture, or after the phone locked, gets `error` with code `no_screen`; a point outside the picture gets `out_of_range`.
+`input.text` and `input.keys` need no picture.
+The agent maps a pixel to the whole virtual desktop, so `left` and `top` need no further handling by the phone.
+`input.scroll` moves the wheel by `steps` notches at the point. A positive number scrolls up.
+`input.text` types the text as it is, one UTF-16 unit at a time; a newline presses Enter, a tab presses Tab and a carriage return is skipped.
+`key` is one of `enter`, `esc`, `tab`, `space`, `backspace`, `delete`, `up`, `down`, `left`, `right`, `home`, `end`, `pageup`, `pagedown`, `win`, `f1` to `f12`, `a` to `z` and `0` to `9`.
+`mods` lists the keys to hold while it is pressed, from `ctrl`, `alt`, `shift` and `win`, without repeats.
+Each request is answered by `ok`, or by `error` with one of the codes above, `input_blocked` (Windows refused the input, as on the lock screen, a User Account Control prompt or Ctrl+Alt+Del), `desktop_locked`, `no_desktop` or `failed`.
+Each request counts as use of the phone, and extends the unlock.
+After `ok` the phone takes a new picture, after about 400 ms.
+
+### Open a path
+
+`path` is a drive path (`C:\Users\me`, `D:/data`) or an absolute Linux path (`/home/me`), without control characters. Network paths that start with two slashes are refused by the schema.
+`open.place` names a folder the phone cannot know the path of: the Windows Documents, Downloads or Desktop folder, or the home folder of the Linux user.
+The agent checks that the path exists (`error` with code `not_found` if not), converts it with `wslpath`, and opens a folder in File Explorer or a file in its default program, as one argument and never through a shell.
+The answer is `ok` or `error` with code `failed`. Both requests count as use of the phone.
+The log says only that a path was opened.

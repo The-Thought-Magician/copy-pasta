@@ -19,6 +19,7 @@ export {
   utf8,
 } from './bytes.ts'
 export type { Channel } from './channel.ts'
+export { isPath, KEY_NAMES, MODIFIERS, PLACES } from './desktop.ts'
 export { ProtocolError } from './errors.ts'
 export type {
   FileAck,
@@ -50,9 +51,16 @@ export {
   MAX_FILE_SIZE,
   MAX_FRAME,
   MAX_HISTORY,
+  MAX_PATH,
   MAX_PLAINTEXT,
   MAX_PREVIEW,
+  MAX_SCREEN_HEIGHT,
+  MAX_SCREEN_PARTS,
+  MAX_SCREEN_WIDTH,
+  MAX_SCROLL,
   MAX_TEXT,
+  MAX_TYPED,
+  SCREEN_PART,
   WINDOW,
 } from './limits.ts'
 export { MAX_URL, parseLink } from './link.ts'

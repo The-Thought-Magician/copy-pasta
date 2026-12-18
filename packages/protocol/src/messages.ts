@@ -1,13 +1,21 @@
 import { z } from 'zod'
 import { concat, fromBase64Url, fromUtf8, toBase64Url, utf8 } from './bytes.ts'
+import { isPath, KEY_NAMES, MODIFIERS, PLACES } from './desktop.ts'
 import { ProtocolError } from './errors.ts'
 import {
   CHUNK_SIZE,
   MAX_FILE_SIZE,
   MAX_HISTORY,
+  MAX_PATH,
   MAX_PLAINTEXT,
   MAX_PREVIEW,
+  MAX_SCREEN_HEIGHT,
+  MAX_SCREEN_PARTS,
+  MAX_SCREEN_WIDTH,
+  MAX_SCROLL,
   MAX_TEXT,
+  MAX_TYPED,
+  SCREEN_PART,
 } from './limits.ts'
 import { parseLink } from './link.ts'
 import { b64uSchema, historyIdSchema, idSchema, parseOrThrow, tokenSchema } from './schemas.ts'
@@ -42,6 +50,35 @@ const historyItem = z
     cut: z.boolean(),
   })
   .refine((item) => item.kind === 'text' || (item.preview === '' && !item.cut))
+// Coordinates are in pixels of the picture the laptop sent, which is at most this large.
+const px = z
+  .number()
+  .int()
+  .min(0)
+  .max(MAX_SCREEN_WIDTH - 1)
+const py = z
+  .number()
+  .int()
+  .min(0)
+  .max(MAX_SCREEN_HEIGHT - 1)
+const typedText = z
+  .string()
+  .min(1)
+  .refine((text) => utf8(text).length <= MAX_TYPED)
+const keyName = z.enum(KEY_NAMES)
+const modifiers = z
+  .array(z.enum(MODIFIERS))
+  .max(MODIFIERS.length)
+  .refine((list) => new Set(list).size === list.length)
+const pathText = z.string().max(MAX_PATH).refine(isPath)
+const screenPart = z.string().refine((text) => {
+  try {
+    const size = fromBase64Url(text).length
+    return size >= 1 && size <= SCREEN_PART
+  } catch {
+    return false
+  }
+})
 const fileSize = z.number().int().min(0).max(MAX_FILE_SIZE)
 
 const phoneOnly = [
@@ -64,6 +101,31 @@ const phoneOnly = [
   z.strictObject({ t: z.literal('features.get'), re }),
   z.strictObject({ t: z.literal('status.get'), re }),
   z.strictObject({ t: z.literal('link.open'), re, url: link }),
+  z.strictObject({ t: z.literal('screen.get'), re }),
+  z.strictObject({
+    t: z.literal('input.mouse'),
+    re,
+    action: z.enum(['click', 'right', 'double', 'move']),
+    x: px,
+    y: py,
+  }),
+  z.strictObject({ t: z.literal('input.drag'), re, x: px, y: py, toX: px, toY: py }),
+  z.strictObject({
+    t: z.literal('input.scroll'),
+    re,
+    x: px,
+    y: py,
+    steps: z
+      .number()
+      .int()
+      .min(-MAX_SCROLL)
+      .max(MAX_SCROLL)
+      .refine((steps) => steps !== 0),
+  }),
+  z.strictObject({ t: z.literal('input.text'), re, text: typedText }),
+  z.strictObject({ t: z.literal('input.keys'), re, key: keyName, mods: modifiers }),
+  z.strictObject({ t: z.literal('open.path'), re, path: pathText }),
+  z.strictObject({ t: z.literal('open.place'), re, place: z.enum(PLACES) }),
 ] as const
 
 const agentOnly = [
@@ -111,6 +173,34 @@ const agentOnly = [
     battery: z
       .strictObject({ percent: z.number().int().min(0).max(100), charging: z.boolean() })
       .nullable(),
+  }),
+  // The picture comes first, in parts, then `screen.image` says it is complete. The parts carry no `re`,
+  // so the request is answered only when every part has arrived. `shot` is the `re` of the request.
+  z.strictObject({
+    t: z.literal('screen.part'),
+    shot: re,
+    index: z
+      .number()
+      .int()
+      .min(0)
+      .max(MAX_SCREEN_PARTS - 1),
+    data: screenPart,
+  }),
+  z.strictObject({
+    t: z.literal('screen.image'),
+    re,
+    parts: z.number().int().min(1).max(MAX_SCREEN_PARTS),
+    bytes: z
+      .number()
+      .int()
+      .min(1)
+      .max(SCREEN_PART * MAX_SCREEN_PARTS),
+    width: z.number().int().min(1).max(MAX_SCREEN_WIDTH),
+    height: z.number().int().min(1).max(MAX_SCREEN_HEIGHT),
+    left: z.number().int(),
+    top: z.number().int(),
+    desktopWidth: z.number().int().min(1),
+    desktopHeight: z.number().int().min(1),
   }),
 ] as const
 

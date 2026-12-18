@@ -1,6 +1,6 @@
 import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { FakeConnection } from '../../test/fake-connection.ts'
 import { FakeViewport, fakeTerminals } from '../../test/fake-terminal.ts'
 import { fakeTransfers } from '../../test/fake-transfers.ts'
@@ -68,6 +68,91 @@ describe('laptop features', () => {
     act(() => conn.set({ status: 'locked' }))
     expect(document.querySelector('.laptop-line')).toBeNull()
     expect(scheduler.pending).toHaveLength(0)
+  })
+})
+
+describe('the Screen tab', () => {
+  beforeEach(() => {
+    URL.createObjectURL = () => 'blob:s'
+    URL.revokeObjectURL = () => undefined
+  })
+
+  const tabNames = () => screen.getAllByRole('tab').map((tab) => tab.textContent)
+
+  it('is hidden, and nothing is asked, until the laptop lists screen', () => {
+    const { conn } = setup()
+    expect(tabNames()).not.toContain('Screen')
+    act(() => conn.set({ features: ['status', 'link', 'input', 'open.path'] }))
+    expect(tabNames()).toEqual(['Clipboard', 'Files', 'Terminal', 'Power'])
+    expect(screen.queryByRole('tabpanel', { name: 'Screen' })).toBeNull()
+  })
+
+  it('appears after Terminal and reads the screen only when it is opened', async () => {
+    const { conn, user } = setup()
+    act(() => conn.set({ features: ['screen', 'input', 'open.path'] }))
+    expect(tabNames()).toEqual(['Clipboard', 'Files', 'Terminal', 'Screen', 'Power'])
+    expect(conn.waiting).toHaveLength(0)
+    await user.click(screen.getByRole('tab', { name: 'Screen' }))
+    expect(conn.last.message).toEqual({ t: 'screen.get', re: 'r1' })
+    expect(screen.getByLabelText('Text to type')).toBeInTheDocument()
+    expect(screen.getByLabelText('Path to open')).toBeInTheDocument()
+  })
+
+  it('shows only the picture when the laptop lists screen alone', async () => {
+    const { conn, user } = setup()
+    act(() => conn.set({ features: ['screen'] }))
+    await user.click(screen.getByRole('tab', { name: 'Screen' }))
+    expect(screen.queryByLabelText('Text to type')).toBeNull()
+    expect(screen.queryByLabelText('Path to open')).toBeNull()
+  })
+
+  it('drops the picture when another tab is chosen and when the phone locks', async () => {
+    const { conn, user } = setup()
+    act(() => conn.set({ features: ['screen'] }))
+    await user.click(screen.getByRole('tab', { name: 'Screen' }))
+    await act(async () => {
+      conn.emit({ t: 'screen.part', shot: 'r1', index: 0, data: 'AAAA' })
+      conn.last.resolve({
+        t: 'screen.image',
+        re: 'r1',
+        parts: 1,
+        bytes: 3,
+        width: 100,
+        height: 50,
+        left: 0,
+        top: 0,
+        desktopWidth: 100,
+        desktopHeight: 50,
+      })
+    })
+    expect(screen.getByRole('img', { name: 'The laptop screen' })).toBeInTheDocument()
+    await user.click(screen.getByRole('tab', { name: 'Power' }))
+    expect(screen.queryByRole('img')).toBeNull()
+    await user.click(screen.getByRole('tab', { name: 'Screen' }))
+    expect(conn.waiting).toHaveLength(2)
+    act(() => conn.set({ status: 'locked' }))
+    expect(screen.queryByRole('img')).toBeNull()
+  })
+
+  it('goes back to Clipboard when a laptop that no longer lists screen is reached', async () => {
+    const { conn, user } = setup()
+    act(() => conn.set({ features: ['screen'] }))
+    await user.click(screen.getByRole('tab', { name: 'Screen' }))
+    act(() => conn.set({ features: ['status'] }))
+    expect(screen.getByRole('tab', { name: 'Clipboard' })).toHaveAttribute('aria-selected', 'true')
+    act(() => conn.set({ features: ['screen'] }))
+    expect(screen.getByRole('tab', { name: 'Screen' })).toHaveAttribute('aria-selected', 'true')
+  })
+
+  it('keeps the choice while the laptop has not said what it lists', async () => {
+    const { conn, user } = setup()
+    act(() => conn.set({ features: ['screen'] }))
+    await user.click(screen.getByRole('tab', { name: 'Screen' }))
+    act(() => conn.set({ features: undefined }))
+    expect(tabNames()).toEqual(['Clipboard', 'Files', 'Terminal', 'Power'])
+    expect(screen.queryByRole('tabpanel', { name: 'Clipboard' })).toBeNull()
+    act(() => conn.set({ features: ['screen'] }))
+    expect(screen.getByRole('tab', { name: 'Screen' })).toHaveAttribute('aria-selected', 'true')
   })
 })
 
