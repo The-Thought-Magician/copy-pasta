@@ -41,7 +41,7 @@ export type TurnRequest =
 export type TurnOutcome = { ok: boolean; text: string; raw?: boolean }
 
 export const TURN_EXE = '/mnt/c/Program Files/copy-pasta-turn/copypasta-turn.exe'
-export const DEFAULT_RELAY_PORTS = '49160-49199'
+export const DEFAULT_RELAY_PORTS = '40000-40039'
 const SERVICE = 'copypasta-turn'
 const RULES = 'copy-pasta TURN'
 const TEST_MS = 90_000
@@ -65,7 +65,7 @@ export function checkRelayPorts(text: string): string {
     (min <= 3478 && max >= 3478)
   ) {
     throw new Error(
-      '--relay-ports must look like 49160-49199: ports from 1024 up, at most 1000 of them, not including 3478',
+      '--relay-ports must look like 40000-40039: ports from 1024 up, at most 1000 of them, not including 3478',
     )
   }
   return text

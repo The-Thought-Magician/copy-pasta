@@ -61,3 +61,40 @@ func TestSystemLookupGivesIPv4(t *testing.T) {
 		t.Errorf("localhost: %v %v", found, err)
 	}
 }
+
+func TestFollowerKeepsOldAddressesAsOwnForADay(t *testing.T) {
+	clock := time.Unix(1_800_000_000, 0)
+	answer := []netip.Addr{netip.MustParseAddr("203.0.113.5"), netip.MustParseAddr("10.0.0.1"), netip.MustParseAddr("203.0.113.6")}
+	follower := &Follower{Name: "turn.example.com", Now: func() time.Time { return clock }, Lookup: func(context.Context, string) ([]netip.Addr, error) { return answer, nil }}
+	one, two, other := netip.MustParseAddr("203.0.113.5"), netip.MustParseAddr("203.0.113.6"), netip.MustParseAddr("203.0.113.9")
+	if follower.Owns(one) {
+		t.Error("an address was owned before any lookup")
+	}
+	follower.Refresh(context.Background())
+	if got, _ := follower.Current(); got != one {
+		t.Errorf("Current = %v", got)
+	}
+	if !follower.Owns(one) || !follower.Owns(two) || follower.Owns(other) || follower.Owns(netip.MustParseAddr("10.0.0.1")) {
+		t.Error("every public address of the answer, and no other, should be owned")
+	}
+	clock = clock.Add(2 * time.Hour)
+	answer = []netip.Addr{other}
+	follower.Refresh(context.Background())
+	if got, _ := follower.Current(); got != other {
+		t.Errorf("Current = %v", got)
+	}
+	if !follower.Owns(one) || !follower.Owns(other) {
+		t.Error("the old address stopped counting as own at once")
+	}
+	clock = clock.Add(21 * time.Hour)
+	if !follower.Owns(one) {
+		t.Error("the old address stopped counting before a day")
+	}
+	clock = clock.Add(2 * time.Hour)
+	if follower.Owns(one) || !follower.Owns(other) {
+		t.Error("ownership did not expire as it should")
+	}
+	if !(&Follower{}).now().After(time.Unix(1_700_000_000, 0)) {
+		t.Error("the default clock is wrong")
+	}
+}

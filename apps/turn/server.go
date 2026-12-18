@@ -29,6 +29,8 @@ type Config struct {
 	TLSAddr          string
 	// TLS is the certificate source for TLSAddr; nil turns TURN over TLS off.
 	TLS *tls.Config
+	// Owns tells whether an address is one the server's name pointed to recently; nil means only Public counts.
+	Owns func(netip.Addr) bool
 	// Public is the address clients are told to send to.
 	Public func() (net.IP, bool)
 	Limits *Limits
@@ -64,10 +66,11 @@ func Start(cfg Config) (*Server, error) {
 	ownIs := func(addr netip.Addr) bool {
 		ip, ok := cfg.Public()
 		own, valid := netip.AddrFromSlice(ip)
-		return ok && valid && own.Unmap() == addr
+		return (ok && valid && own.Unmap() == addr) || (cfg.Owns != nil && cfg.Owns(addr))
 	}
 	policy := &Policy{Own: ownIs, MinPort: cfg.MinPort, MaxPort: cfg.MaxPort}
 	relay := &Relay{Policy: policy, Counters: counters, Public: cfg.Public}
+	policy.Live = relay.live
 	credentials := &Credentials{Secret: cfg.Secret, Now: cfg.Now, MaxAhead: 48 * time.Hour}
 	limits := cfg.Limits
 

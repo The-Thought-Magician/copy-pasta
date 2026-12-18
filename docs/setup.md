@@ -465,8 +465,10 @@ You also need a domain at Namecheap, and a router that can forward ports.
 
    The name is split at its first dot: `turn` is the host and `example.com` the domain.
    For a host with a dot, such as `a.b.example.com`, add `--domain example.com`.
-   `--relay-ports 49160-49199` is the default: the UDP ports for relayed traffic, at most 1000, from 1024 up and not 3478.
+   `--relay-ports 40000-40039` is the default: the UDP ports for relayed traffic, at most 1000, from 1024 up and not 3478.
    Fewer ports mean fewer to forward and fewer people at once; 40 ports suit one person.
+   The default lies below Windows' dynamic port range (49152 and up), where other programs take their temporary ports.
+   Check that Windows has not reserved ports in your range (Hyper-V and WSL sometimes do): run `netsh int ipv4 show excludedportrange protocol=udp` in Windows, and if a listed range overlaps yours, pick another with `--relay-ports`.
 4. Let the agent keep the name current.
 
    ```sh
@@ -488,7 +490,7 @@ You also need a domain at Namecheap, and a router that can forward ports.
    | ----------- | ----------- | ------------------------------------------------- |
    | 3478        | UDP and TCP | TURN                                              |
    | 443         | TCP         | TURN over TLS, which gets through strict networks |
-   | 49160-49199 | UDP         | relayed traffic (your `--relay-ports`)            |
+   | 40000-40039 | UDP         | relayed traffic (your `--relay-ports`)            |
 
    The install opens the same ports in the Windows firewall, for this program only, on Private and Public networks.
    Windows files a home network as Public more often than you would think, and a rule for Private alone would then do nothing.

@@ -46,19 +46,37 @@ func TestPolicyRejectsOddAddresses(t *testing.T) {
 	}
 }
 
-func TestPolicyOwnAddressOnlyOnRelayPorts(t *testing.T) {
+func TestPolicyOwnAddressOnlyOnLiveRelayPorts(t *testing.T) {
 	own := netip.MustParseAddr("203.0.113.5")
-	policy := &Policy{Own: func(addr netip.Addr) bool { return addr == own }, MinPort: 49160, MaxPort: 49199}
-	at := func(port int) net.Addr { return &net.UDPAddr{IP: net.ParseIP("203.0.113.5"), Port: port} }
-	for _, port := range []int{49160, 49180, 49199} {
-		if !policy.AllowPeer(at(port)) {
-			t.Errorf("own address on relay port %d was refused", port)
+	old := netip.MustParseAddr("198.51.100.77")
+	live := map[int]bool{40000: true, 40010: true, 40039: true, 22: true, 39999: true}
+	policy := &Policy{
+		Own:     func(addr netip.Addr) bool { return addr == own || addr == old },
+		Live:    func(port int) bool { return live[port] },
+		MinPort: 40000, MaxPort: 40039,
+	}
+	at := func(ip string, port int) net.Addr { return &net.UDPAddr{IP: net.ParseIP(ip), Port: port} }
+	for _, ip := range []string{"203.0.113.5", "198.51.100.77"} {
+		for _, port := range []int{40000, 40010, 40039} {
+			if !policy.AllowPeer(at(ip, port)) {
+				t.Errorf("%s on live relay port %d was refused", ip, port)
+			}
+		}
+		// In the range but held by nobody: another program's port, such as a Windows ephemeral port.
+		for _, port := range []int{40001, 40038} {
+			if policy.AllowPeer(at(ip, port)) {
+				t.Errorf("%s on port %d, in the range but not a live relay, was allowed", ip, port)
+			}
+		}
+		for _, port := range []int{22, 443, 3478, 39999, 40040, 65535} {
+			if policy.AllowPeer(at(ip, port)) {
+				t.Errorf("%s on port %d was allowed", ip, port)
+			}
 		}
 	}
-	for _, port := range []int{22, 443, 3478, 49159, 49200, 65535} {
-		if policy.AllowPeer(at(port)) {
-			t.Errorf("own address on port %d was allowed", port)
-		}
+	none := &Policy{Own: policy.Own, MinPort: 40000, MaxPort: 40039}
+	if none.AllowPeer(at("203.0.113.5", 40000)) {
+		t.Error("with no way to tell which ports are live, nothing should be allowed")
 	}
 	if !policy.AllowIP(net.ParseIP("203.0.113.5")) {
 		t.Error("own address was refused at permission time")
@@ -66,7 +84,7 @@ func TestPolicyOwnAddressOnlyOnRelayPorts(t *testing.T) {
 	if !policy.AllowPeer(&net.UDPAddr{IP: net.ParseIP("8.8.8.8"), Port: 53}) {
 		t.Error("another public address was refused")
 	}
-	if policy.AllowPeer(&net.UDPAddr{IP: net.ParseIP("192.168.1.2"), Port: 49180}) {
+	if policy.AllowPeer(at("192.168.1.2", 40000)) {
 		t.Error("the home network was allowed on a relay port")
 	}
 }

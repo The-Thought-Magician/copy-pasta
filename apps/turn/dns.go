@@ -4,6 +4,7 @@ import (
 	"context"
 	"net"
 	"net/netip"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -14,6 +15,39 @@ type Follower struct {
 	Name   string
 	Lookup func(ctx context.Context, name string) ([]netip.Addr, error)
 	cur    atomic.Pointer[netip.Addr]
+	// Now is the clock; nil means time.Now.
+	Now  func() time.Time
+	mu   sync.Mutex
+	seen map[netip.Addr]time.Time
+}
+
+// ownFor is how long an address the name once pointed to still counts as this server's own. After the home address
+// changes, the old one may be given to someone else, but until then, and for a day after, it must not be reachable
+// as an ordinary public peer, which would let a relay hairpin to services the router forwards.
+const ownFor = 24 * time.Hour
+
+func (f *Follower) now() time.Time {
+	if f.Now != nil {
+		return f.Now()
+	}
+	return time.Now()
+}
+
+// Owns tells whether the name pointed to this address within the last day.
+func (f *Follower) Owns(addr netip.Addr) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	at, ok := f.seen[addr.Unmap()]
+	return ok && f.now().Sub(at) < ownFor
+}
+
+func (f *Follower) remember(addr netip.Addr) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.seen == nil {
+		f.seen = map[netip.Addr]time.Time{}
+	}
+	f.seen[addr] = f.now()
 }
 
 func systemLookup(ctx context.Context, name string) ([]netip.Addr, error) {
@@ -27,14 +61,20 @@ func (f *Follower) Refresh(ctx context.Context) bool {
 	if err != nil {
 		return false
 	}
+	changed, chosen := false, false
 	for _, addr := range found {
 		addr = addr.Unmap()
-		if addr.Is4() && !isBlocked(addr) {
+		if !addr.Is4() || isBlocked(addr) {
+			continue
+		}
+		f.remember(addr)
+		if !chosen {
+			chosen = true
 			old := f.cur.Swap(&addr)
-			return old == nil || *old != addr
+			changed = old == nil || *old != addr
 		}
 	}
-	return false
+	return changed
 }
 
 func (f *Follower) Current() (netip.Addr, bool) {
