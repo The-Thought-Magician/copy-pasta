@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { approveAgentMessages, approvePhoneMessages } from './approve.ts'
 import { concat, fromBase64Url, fromUtf8, toBase64Url, utf8 } from './bytes.ts'
 import { isPath, KEY_NAMES, MODIFIERS, PLACES } from './desktop.ts'
 import { deviceAgentMessages, devicePhoneMessages } from './devices.ts'
@@ -133,6 +134,7 @@ const phoneOnly = [
   z.strictObject({ t: z.literal('desk.unlock'), re }),
   ...screenLivePhoneMessages,
   ...pushPhoneMessages,
+  ...approvePhoneMessages,
 ] as const
 
 const agentOnly = [
@@ -184,6 +186,7 @@ const agentOnly = [
   ...deviceAgentMessages,
   ...directAgentMessages,
   ...pushAgentMessages,
+  ...approveAgentMessages,
   // The picture comes first, in parts, then `screen.image` says it is complete. The parts carry no `re`,
   // so the request is answered only when every part has arrived. `shot` is the `re` of the request.
   z.strictObject({

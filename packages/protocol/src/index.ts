@@ -1,3 +1,16 @@
+export type { ApprovalsState, Rule, RuleParse } from './approve.ts'
+export {
+  approveUntilChallenge,
+  BASH_UNSAFE,
+  CLAUDE_STATES,
+  FEATURE_APPROVE_HISTORY,
+  FEATURE_APPROVE_RULES,
+  FEATURE_APPROVE_SESSIONS,
+  MAX_RULE_TEXT,
+  PATH_TOOLS,
+  parseRule,
+  ruleChallenge,
+} from './approve.ts'
 export type { ToAgent, ToConn } from './bus.ts'
 export {
   AGENT_CHANNEL,
