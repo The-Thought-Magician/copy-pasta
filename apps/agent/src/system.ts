@@ -1,3 +1,4 @@
+import { join } from 'node:path'
 import { FEATURE_LIVE, FEATURE_MONITORS, type SystemInfo } from '@copy-pasta/protocol'
 import { type Clipboard, createClipboard } from './clipboard.ts'
 import { createWindowsDesktop, type Desktop } from './desktop.ts'
@@ -105,7 +106,11 @@ export function buildSystem(
     const state = createHelperState(helper)
     // One worker for the screen and the input, started on the first request and ended after five idle minutes.
     const worker = createWorker({
-      install: createInstaller({ run, files: nodeFiles }),
+      install: createInstaller({
+        run,
+        files: nodeFiles,
+        config: join(home, '.config', 'copy-pasta'),
+      }),
       spawn: spawnWorker,
       timers: realTimers,
     })
