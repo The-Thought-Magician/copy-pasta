@@ -2,6 +2,7 @@ import {
   type AgentMessage,
   FEATURES_HINT,
   generateIdentity,
+  type Paths,
   randomId,
   SYSTEM_HINT,
   type SystemInfo,
@@ -37,6 +38,7 @@ async function setup(options: { unlocked?: boolean; wrongAgent?: boolean; token?
   let wakeCallback: ((hiddenMs: number) => void) | undefined
   const clock = { now: NOW }
   const unsubscribeWake = vi.fn()
+  const onPaths = vi.fn()
   const open = vi.fn(agent.open)
   const conn = createConnection({
     credentials,
@@ -50,8 +52,10 @@ async function setup(options: { unlocked?: boolean; wrongAgent?: boolean; token?
       wakeCallback = callback
       return unsubscribeWake
     },
+    onPaths,
   })
   return {
+    onPaths,
     agent,
     conn,
     scheduler,
@@ -84,6 +88,13 @@ async function connected(options: { unlocked?: boolean } = {}): Promise<World> {
 }
 
 describe('handshake and state', () => {
+  it('asserts a challenge with the passkey of this device', async () => {
+    const w = await connected()
+    const challenge = new Uint8Array([1, 2, 3])
+    expect(await w.conn.assert(challenge)).toEqual(assertion)
+    expect(w.passkeys.assert).toHaveBeenCalledWith(challenge, expect.any(String))
+  })
+
   it('starts as connecting and shows locked when the laptop wants an unlock', async () => {
     const w = await setup()
     expect(w.status()).toBe('connecting')
@@ -823,5 +834,64 @@ describe('a phone that slept', () => {
     w.wake(60_000)
     await until(() => w.agent.opened.length === 2)
     expect(w.agent.opened).toHaveLength(2)
+  })
+})
+
+describe('the frame paths', () => {
+  const current = (w: World): Paths => {
+    const paths = w.onPaths.mock.calls.findLast((call) => call[0] !== undefined)?.[0]
+    if (!paths) throw new Error('no paths')
+    return paths
+  }
+
+  it('hands them over with each session and takes them back when it ends', async () => {
+    const w = await connected()
+    expect(w.onPaths).toHaveBeenCalledTimes(1)
+    expect(current(w).active()).toBe('relay')
+    w.agent.last.closeWith(1006)
+    await until(() => w.onPaths.mock.calls.length === 2)
+    expect(w.onPaths.mock.calls[1]).toEqual([undefined])
+  })
+
+  it('takes them back on stop and when a slept phone replaces the session', async () => {
+    const w = await connected()
+    w.wake(120_000)
+    await until(() => w.agent.opened.length === 2)
+    expect(w.onPaths.mock.calls.some((call) => call[0] === undefined)).toBe(true)
+    const before = w.onPaths.mock.calls.length
+    w.conn.stop()
+    expect(w.onPaths.mock.calls.length).toBe(before + 1)
+    expect(w.onPaths.mock.calls.at(-1)).toEqual([undefined])
+    w.conn.stop()
+    expect(w.onPaths.mock.calls.length).toBe(before + 1)
+  })
+
+  it('sends over the direct path once one is set, and the relay again after', async () => {
+    const w = await connected()
+    const direct: Uint8Array[] = []
+    current(w).useDirect((frame) => {
+      direct.push(frame)
+      w.agent.last.receive(frame)
+    })
+    w.conn.send({ t: 'lock' })
+    await until(() => direct.length === 1)
+    await until(() => w.agent.last.received.length === 1)
+    current(w).useDirect(undefined)
+    w.conn.send({ t: 'lock' })
+    await until(() => w.agent.last.received.length === 2)
+    expect(direct).toHaveLength(1)
+  })
+
+  it('ends the session when too many frames wait for a missing one', async () => {
+    const w = await connected()
+    const paths = current(w)
+    paths.merge()
+    for (let i = 0; i < 257; i++) {
+      const frame = new Uint8Array(30)
+      frame[0] = 1
+      new DataView(frame.buffer).setBigUint64(1, BigInt(1000 + i))
+      paths.receive(frame)
+    }
+    await until(() => w.status() === 'connecting')
   })
 })

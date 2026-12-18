@@ -399,7 +399,15 @@ describe('status and devices', () => {
       ['B', true, false],
       ['C', false, false],
     ])
-    expect(rig.agent.status()).toEqual({ sessions: 2, unlocked: 1, terminals: 0 })
+    expect(rig.agent.status()).toEqual({ sessions: 2, unlocked: 1, terminals: 0, notes: [] })
+  })
+})
+
+describe('the laptop notes in status', () => {
+  it('passes on why a feature is off', async () => {
+    const rig = await makeRig({ features: ['status'] })
+    rig.laptop.noteList = ['screen and input are off: grim not found']
+    expect(rig.agent.status().notes).toEqual(['screen and input are off: grim not found'])
   })
 })
 

@@ -26,6 +26,7 @@ function setup(features: string[] | undefined = ['term.owner'], status = 'connec
       createTerminal={fakeTerminals().create}
       viewport={new FakeViewport()}
       clipboard={{ readText: vi.fn(async () => ''), writeText: vi.fn(async () => {}) }}
+      commands={{ load: async () => [], save: async () => {} }}
       visible
     />,
   )

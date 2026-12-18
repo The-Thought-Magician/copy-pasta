@@ -4,8 +4,8 @@ import type { Socket } from 'node:net'
 import { extname, join, normalize } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-const { PORT, DIST, RELAY, HEADERS } = process.env
-if (!PORT || !DIST || !RELAY || !HEADERS) throw new Error('missing settings')
+const { PORT, DIST, RELAY, ICE, HEADERS } = process.env
+if (!PORT || !DIST || !RELAY || !ICE || !HEADERS) throw new Error('missing settings')
 
 const headers: Record<string, string> = JSON.parse(HEADERS)
 const types: Record<string, string> = {
@@ -18,6 +18,7 @@ const types: Record<string, string> = {
 }
 
 const relay: http.Server = (await import(pathToFileURL(RELAY).href)).default
+const ice: http.RequestListener = (await import(pathToFileURL(ICE).href)).default
 const sockets = new Set<Socket>()
 let dieAt = Infinity
 let base = 0
@@ -36,6 +37,7 @@ process.on('message', (message: { dieAfter: number }) => {
 
 const server = http.createServer(async (req, res) => {
   const path = new URL(req.url ?? '/', 'http://x').pathname
+  if (path === '/api/ice') return ice(req, res)
   const file = normalize(join(DIST, path === '/' ? 'index.html' : path))
   const body = file.startsWith(DIST) ? await readFile(file).catch(() => undefined) : undefined
   const cache = path === '/sw.js' ? { 'Cache-Control': 'no-cache' } : {}

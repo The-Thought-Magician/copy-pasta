@@ -1,7 +1,7 @@
 import { chmod, rm } from 'node:fs/promises'
 import { connect, createServer, type Server, type Socket } from 'node:net'
 import { isAbsolute } from 'node:path'
-import { describeAction } from '@copy-pasta/protocol'
+import { describeAction, MAX_DETAIL_TEXT, PUSH_KINDS } from '@copy-pasta/protocol'
 import { z } from 'zod'
 import type { Agent } from './agent.ts'
 import { errorCode, type Logger } from './log.ts'
@@ -10,8 +10,24 @@ const MAX_LINE = 1024 * 1024
 
 export type ControlAgent = Pick<
   Agent,
-  'status' | 'devices' | 'revoke' | 'setOwner' | 'activity' | 'sendText' | 'sendFile' | 'pair'
+  | 'status'
+  | 'devices'
+  | 'revoke'
+  | 'setOwner'
+  | 'activity'
+  | 'sendText'
+  | 'sendFile'
+  | 'pair'
+  | 'notify'
+  | 'ask'
 >
+
+// Where a hook runs: a pane of the copypasta tmux socket, or a terminal id.
+const terminalRef = z.union([
+  z.strictObject({ pane: z.string().regex(/^%\d{1,9}$/) }),
+  z.strictObject({ id: z.string().min(1).max(64) }),
+])
+export const MAX_ASK_SECONDS = 3600
 
 const requestSchema = z.discriminatedUnion('cmd', [
   z.strictObject({ cmd: z.literal('status') }),
@@ -20,6 +36,18 @@ const requestSchema = z.discriminatedUnion('cmd', [
   z.strictObject({ cmd: z.literal('revoke'), id: z.string().min(1).max(64) }),
   z.strictObject({ cmd: z.literal('owner'), id: z.string().min(1).max(64) }),
   z.strictObject({ cmd: z.literal('activity'), device: z.string().min(1).max(64).optional() }),
+  z.strictObject({
+    cmd: z.literal('notify'),
+    kind: z.enum(PUSH_KINDS),
+    terminal: terminalRef.optional(),
+  }),
+  z.strictObject({
+    cmd: z.literal('ask'),
+    tool: z.string().regex(/^[A-Za-z0-9_.:-]{1,64}$/),
+    detail: z.string().max(MAX_DETAIL_TEXT),
+    seconds: z.number().int().min(1).max(MAX_ASK_SECONDS),
+    terminal: terminalRef.optional(),
+  }),
   z.strictObject({ cmd: z.literal('send-text'), text: z.string(), secret: z.boolean() }),
   z.strictObject({
     cmd: z.literal('send-file'),
@@ -110,6 +138,7 @@ export async function listenControl(
           out(`phones connected: ${s.sessions}`)
           out(`unlocked: ${s.unlocked}`)
           out(`terminals: ${s.terminals}`)
+          for (const note of s.notes ?? []) out(note)
           return { ok: true }
         }
         case 'devices': {
@@ -136,6 +165,21 @@ export async function listenControl(
             out(`${stamp(entry.at)}  ${entry.name}  ${describeAction(entry.action, entry.detail)}`)
           }
           return { ok: true }
+        }
+        case 'notify': {
+          const sent = await agent.notify(request.kind, request.terminal)
+          return { ok: true, text: `sent to ${sent} ${sent === 1 ? 'device' : 'devices'}` }
+        }
+        case 'ask': {
+          const job = await agent.ask({
+            tool: request.tool,
+            detail: request.detail,
+            waitMs: request.seconds * 1000,
+            ...(request.terminal ? { ref: request.terminal } : {}),
+          })
+          // The hook was killed or gave up: stop asking the phones.
+          watch(() => job.cancel())
+          return { ok: true, text: await job.answer }
         }
         case 'send-text': {
           const device = await agent.sendText(request.text, request.secret)

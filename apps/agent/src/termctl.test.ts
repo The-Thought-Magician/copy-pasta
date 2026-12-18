@@ -172,6 +172,15 @@ describe('input, resize and detach', () => {
   })
 })
 
+describe('term.typed', () => {
+  it('logs how many characters a saved command typed, and nothing else', async () => {
+    const { control, sent, audited } = setup()
+    await control.handle({ t: 'term.typed', id: ID, length: 12 })
+    expect(audited).toEqual(['text.typed 12 characters'])
+    expect(sent).toEqual([])
+  })
+})
+
 describe('term.kill', () => {
   it('detaches locally and kills the session', async () => {
     const { terminals, control, sent } = setup()

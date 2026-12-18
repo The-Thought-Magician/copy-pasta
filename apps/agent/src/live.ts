@@ -1,4 +1,4 @@
-import { type AgentMessage, SCREEN_PART, toBase64Url } from '@copy-pasta/protocol'
+import { type AgentMessage, type PathName, SCREEN_PART, toBase64Url } from '@copy-pasta/protocol'
 import { type Desktop, DesktopError, type Frame, type Geometry } from './desktop.ts'
 import type { Timers } from './timers.ts'
 
@@ -7,10 +7,10 @@ import type { Timers } from './timers.ts'
 
 export type LinkSpeed = 'fast' | 'slow'
 
-// How fast the link to the phone is. The relay is slow; a direct link to the phone may answer 'fast'.
+// How fast the link to the phone is. The relay is slow; the direct link and TURN are fast.
 // This is the one place that decides it, and everything below follows it.
-export function linkSpeed(): LinkSpeed {
-  return 'slow'
+export function linkSpeed(path: PathName): LinkSpeed {
+  return path === 'relay' ? 'slow' : 'fast'
 }
 
 // The shortest time between two looks at the screen, and how many frames may wait for the phone.

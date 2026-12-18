@@ -75,8 +75,10 @@ function setup(options: { speed?: LinkSpeed } = {}) {
 }
 
 describe('the pace', () => {
-  it('assumes the relay until a direct link says otherwise', () => {
-    expect(linkSpeed()).toBe('slow')
+  it('is slow through the relay and fast on a direct link or through TURN', () => {
+    expect(linkSpeed('relay')).toBe('slow')
+    expect(linkSpeed('direct')).toBe('fast')
+    expect(linkSpeed('turn')).toBe('fast')
     expect(1000 / PACE.slow.everyMs).toBeLessThanOrEqual(3)
     expect(1000 / PACE.slow.everyMs).toBeGreaterThanOrEqual(2)
     expect(1000 / PACE.fast.everyMs).toBe(10)

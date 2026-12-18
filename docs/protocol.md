@@ -126,6 +126,7 @@ Phone to agent:
 | `term.input`               | `id`, `data` (up to 64 KiB)                                            |
 | `term.resize`              | `id`, `cols`, `rows`                                                   |
 | `term.detach`, `term.kill` | `id`                                                                   |
+| `term.typed`               | `id`, `length` (1 to 4096)                                             |
 | `term.read`                | `re`, `id`                                                             |
 | `term.line`                | `re`, `id`, `row` (0 to 299)                                           |
 | `power`                    | `re`, `action` (`shutdown`, `restart`, `sleep`, `hibernate` or `lock`) |
@@ -138,6 +139,7 @@ Phone to agent:
 | `dev.remove`               | `re`, `id`                                                             |
 | `term.who`                 | `re`                                                                   |
 | `activity.get`             | `re`, and `device` (a device id) to see only that device               |
+| `direct.offer`             | `re`, `sdp` (a WebRTC offer, see "Direct path")                        |
 
 Agent to phone:
 
@@ -187,15 +189,19 @@ Agent to phone:
 | `status.info`   | `re`, `uptime` (seconds), `battery` (`{ percent, charging }` or `null`)                   |
 | `screen.part`   | `shot`, `index` (0 to 7), `data` (1 byte to 160 KiB of the picture, base64url)            |
 | `screen.image`  | `re`, `parts`, `bytes`, `width`, `height`, `left`, `top`, `desktopWidth`, `desktopHeight` |
+| `direct.answer` | `re`, `sdp` (the answer to `direct.offer`)                                                |
 
 Either way:
 
-| `t`           | Fields                                                               |
-| ------------- | -------------------------------------------------------------------- |
-| `file.offer`  | `id`, `name` (1 to 255 characters), `size` (up to 100 MiB), `sha256` |
-| `file.ack`    | `id`, `offset`                                                       |
-| `file.done`   | `id`                                                                 |
-| `file.cancel` | `id`, `reason`                                                       |
+| `t`            | Fields                                                               |
+| -------------- | -------------------------------------------------------------------- |
+| `file.offer`   | `id`, `name` (1 to 255 characters), `size` (up to 100 MiB), `sha256` |
+| `file.ack`     | `id`, `offset`                                                       |
+| `file.done`    | `id`                                                                 |
+| `file.cancel`  | `id`, `reason`                                                       |
+| `direct.ice`   | `candidate` (an ICE candidate line, up to 1024 characters), `mid`    |
+| `direct.ready` | `fp` (SHA-256 fingerprint of the sender's DTLS certificate)          |
+| `direct.back`  | `next` (the counter the sender expects next)                         |
 
 `clip.list` answers `clip.history` with the clipboard history of Windows (what Win+V shows), newest first.
 `state` is `available`, `off` (turned off in Windows) or `unsupported`, and `items` is empty unless it is `available`.
@@ -286,16 +292,24 @@ Features today:
 | `status`          | `status.get`                                                            | `status.info`, or `error` with code `failed`                                                  |
 | `link`            | `link.open` with the `url`                                              | `ok` once the default browser was started, or `error` with code `failed`                      |
 | `term.text`       | `term.read`, `term.line`                                                | `term.text`, or `error` (see "Terminal text")                                                 |
+| `term.typed`      | `term.typed` with the `id` and the `length`                             | nothing (see "Saved commands")                                                                |
 | `screen`          | `screen.get`                                                            | `screen.part` messages, then `screen.image`, or `error`                                       |
 | `input`           | `input.mouse`, `input.drag`, `input.scroll`, `input.text`, `input.keys` | `ok`, or `error`                                                                              |
 | `screen.monitors` | `mon.get`, `mon.shot`                                                   | `mon.list`, or `screen.part` messages then `screen.image` (see "Monitors and live view")      |
 | `screen.live`     | `live.start`, `live.stop`, `live.ack`                                   | `ok`, then `live.part` and `live.image` frames, and `live.end` (see "Monitors and live view") |
 | `open.path`       | `open.path`, `open.place`                                               | `ok`, or `error`                                                                              |
 | `unlock`          | `desk.unlock`                                                           | `ok` once the Default desktop is back, or `error` (see "Windows helper")                      |
+| `notify`          | `push.get`, `push.set`, `push.modes`, `push.off`                        | `push.info` or `ok` (see "Notifications and approvals")                                       |
+| `approve`         | `ask.get`, `ask.answer`, `ask.begin`, `ask.approve`                     | `ask.list`, `ask.new`, `ask.gone` or `ok` (see "Notifications and approvals")                 |
 | `devices`         | `dev.get`                                                               | `dev.list` (see "Devices and activity")                                                       |
 | `devices.manage`  | `dev.disconnect`, `dev.remove`                                          | `ok`, or `error` with code `forbidden` or `unknown`                                           |
 | `term.owner`      | `term.who`                                                              | `term.owners`                                                                                 |
 | `activity`        | `activity.get`                                                          | `activity.list`                                                                               |
+| `direct`          | `direct.offer`, then `direct.ice`, `direct.ready`, `direct.back`        | `direct.answer`, then the same three (see "Direct path")                                      |
+
+`screen`, `input` and `open.path` are always listed on Windows with WSL.
+On Linux and macOS (experimental) the agent lists each only when its tools are present, checked at start and on every `features.get`, so a phone that connected before a tool was installed sees it at the next connection.
+The messages and limits are the same.
 
 `status.info` has the seconds since Windows (or the laptop) started, and the battery of the first battery, or `null` for a desktop.
 The phone asks when it connects and then every 60 seconds while the app is open and visible.
@@ -304,6 +318,57 @@ The phone asks when it connects and then every 60 seconds while the app is open 
 Both ends check it, and both use the serialized form (`URL.href`) from then on, so the agent never opens the text it was sent.
 A request that does not pass ends the session like any invalid message.
 The agent starts the default browser with the link as a single argument, never through a shell, and logs that a link was opened with its host only.
+
+## Direct path
+
+The feature `direct` lets the phone and the laptop move the session from the relay to a WebRTC data channel, for speed.
+The relay session stays up the whole time.
+It carries the signalling, it is where everything goes when the channel is gone, and it is the only path of an older phone or laptop.
+
+What goes over the data channel is the same sealed frames that go over the relay, made by the same channel with the same keys and counters.
+DTLS is an extra layer and is not the security boundary.
+There is one counter per direction, so a frame sent over either path is a frame of the same session.
+
+Rules:
+
+- The laptop lists `direct` only when its WebRTC library loaded.
+  The phone never sends a `direct.*` message before it saw the name, and the laptop never starts a path: it only answers an offer.
+- Every `direct.*` message travels over the encrypted relay session, and only after the unlock. The laptop answers an offer from a locked phone with `error` code `locked`, and silently ignores a `direct.ice` or `direct.ready` from one.
+  None of them extends the unlock.
+- The phone starts about 1.5 seconds after it is connected and unlocked, whatever tab is open.
+  It was chosen over starting when the Screen tab or a terminal opens because that would tie the network code to the tabs, and an idle data channel costs little.
+- ICE servers: the phone and the laptop each ask the relay, `GET /api/ice` with `Authorization: Bearer <relay token>`, which must be a `device:` token. The answer is `{ "iceServers": [{ "urls": [...], "username"?, "credential"? }] }`.
+  The relay returns the STUN server (`stun:stun.l.google.com:19302` unless `ICE_STUN` says otherwise) and, when `TURN_URLS` and `TURN_SECRET` are both set, a TURN entry with a login for about 10 minutes: username `<unix expiry>:<device id>`, credential `base64(HMAC-SHA1(TURN_SECRET, username))`, which is what coturn accepts with `use-auth-secret`.
+  The laptop signs a one minute token for the device it serves. If the request fails, both use the public STUN server alone.
+  ICE itself tries a direct pair first and a TURN relay candidate after that.
+
+Setting up:
+
+1. The phone sends `direct.offer` with its SDP, and the laptop answers `direct.answer` with its SDP.
+   An SDP is at most 16 KiB.
+2. Each end sends `direct.ice` for every candidate it finds, and adds those it receives. A `direct.ice` that comes before the remote description is held until it is set.
+3. When its data channel is open, each end sends `direct.ready` with the SHA-256 fingerprint of its own DTLS certificate.
+   The receiver compares it with the certificate fingerprint of the connection (on the laptop what libdatachannel reports for the remote certificate, on the phone what `getRemoteCertificates()` gives, and the SDP's fingerprint where the browser cannot say) and ends the attempt on a mismatch.
+4. An end starts sending frames over the data channel once its own channel is open and the other end's `direct.ready` matched. Each end switches by itself, at a frame boundary.
+
+A frame over the data channel is cut into pieces of at most 16 KiB, because a data channel message may be limited to 64 KiB and a frame may be 300 KiB.
+The first byte of a piece is `1` when more follow and `0` for the last; the pieces of one frame are sent one after the other on an ordered, reliable channel.
+
+Ordering:
+
+- Once an offer has been sent or received, each end puts the frames that arrive over either path in order by counter before it opens them, drops a counter it has already seen, and holds at most 256 frames or 8 MiB for a missing one.
+  Before that, frames go straight to the channel as always, so a phone or laptop without the feature behaves as before.
+- Frames that went over the data channel are kept (the newest 4 MiB). The other end can ask for them again.
+- When the data channel closes or fails, when the phone locks, when a piece is bad, or when a frame is missing for 3 seconds, an end switches its own sending to the relay and sends `direct.back` with `next`, the counter it expects next.
+  The one that gets `direct.back` sends again over the relay every kept frame from `next` on, switches to the relay too (answering with its own `direct.back` if it had not), and carries on.
+  A `direct.back` is handled even when the phone is locked.
+- If a frame is still missing after 12 seconds, or the kept frames no longer reach back to `next`, the end closes the session, and the phone reconnects as it does after any lost connection. A file transfer then resumes and terminals are still in tmux.
+
+File transfer and terminal output use the same frames, so they follow all of this without knowing which path they are on.
+The phone tries again 30 seconds after a failure, up to 3 times for each connection, and not at all for a laptop that did not list `direct`.
+
+The phone shows the path in its top bar: `Direct`, `TURN` (the connection goes through a TURN server) or `Relay`.
+The rest of the app reads `isFastPath()` from `apps/web/src/net/path.ts`, which is true on the first two, to pick a frame rate.
 
 ## Devices and activity
 
@@ -330,9 +395,82 @@ A phone that is not the owner is refused even for an id that does not exist, so 
 `activity.list` has `entries`, newest first, at most 200, each `{ at, id, name, action, detail }`.
 `at` is in milliseconds, `id` and `name` are those of the device, `action` is a name such as `file.received` and `detail` is a short text (up to 100 characters) or empty.
 `action` is any name of 1 to 32 characters of `a-z`, `0-9`, `.` and `-`, and the phone shows a name it does not know as it is, so a newer laptop never ends the session of an older phone.
-The names today: `paired`, `unlocked`, `locked`, `connected`, `disconnected`, `terminal.opened` (detail: the shell), `terminal.closed`, `file.sent` and `file.received` (detail: the size), `clip.read`, `clip.written`, `clip.history`, `link.opened` (detail: the host), `power` (detail: the action), `screen.viewed` (detail: empty for a picture, `live 42 s` for a live view, which is one entry written when it ends), `click.sent` (detail: `click`, `right`, `double`, `move`, `drag` or `scroll`), `keys.sent`, `text.typed` (detail: the number of characters), `laptop.unlocked` (nothing about the PIN), `path.opened` (detail: the place name for `open.place`, otherwise empty), `dropped` and `removed` (detail: who did it).
+The names today: `paired`, `unlocked`, `locked`, `connected`, `disconnected`, `terminal.opened` (detail: the shell), `terminal.closed`, `file.sent` and `file.received` (detail: the size), `clip.read`, `clip.written`, `clip.history`, `link.opened` (detail: the host), `power` (detail: the action), `screen.viewed` (detail: empty for a picture, `live 42 s` for a live view, which is one entry written when it ends), `click.sent` (detail: `click`, `right`, `double`, `move`, `drag` or `scroll`), `keys.sent`, `text.typed` (detail: the number of characters, also for a saved command typed into a terminal), `laptop.unlocked` (nothing about the PIN), `notification` (detail: `on` or `off`, when a phone changes its setting), `approval` (detail: `approved` or `denied`, then the terminal name), `path.opened` (detail: the place name for `open.place`, otherwise empty), `dropped` and `removed` (detail: who did it).
 `activity.get` with `device` lists only that device.
 A status read is never logged, and nothing the log holds is content: no text, file name, link beyond its host, or screen data.
+
+## Notifications and approvals
+
+Three features, `notify`, `approve` and `approve.verify`, listed in `features.info` only by a laptop that has a push key.
+A phone sends their requests only when the name is listed, and a laptop answers a request for a name it did not list with the error `unsupported`.
+Everything here needs an unlocked phone: before that the laptop answers `locked`.
+`push.get` and `ask.get` do not extend the unlock; the others do.
+
+Phone to agent:
+
+| `t`           | Fields                                                                                 |
+| ------------- | -------------------------------------------------------------------------------------- |
+| `push.get`    | `re`                                                                                   |
+| `push.set`    | `re`, `sub` (`endpoint`, `p256dh`, `auth` of the browser's push subscription), `modes` |
+| `push.modes`  | `re`, `modes`                                                                          |
+| `push.off`    | `re`                                                                                   |
+| `ask.get`     | `re`                                                                                   |
+| `ask.answer`  | `re`, `id` (a question id), `allow`                                                    |
+| `ask.begin`   | `re`, `id`                                                                             |
+| `ask.approve` | `re`, `id`, `assertion` (a WebAuthn assertion, as in `unlock`)                         |
+
+Agent to phone:
+
+| `t`             | Fields                                                                                                |
+| --------------- | ----------------------------------------------------------------------------------------------------- |
+| `push.info`     | `re`, `key` (the laptop's VAPID public key, 65 bytes), `on` (this device has a subscription), `modes` |
+| `ask.list`      | `re`, `asks` (up to 8)                                                                                |
+| `ask.challenge` | `re`, `id`, `nonce` (32 random bytes, base64url)                                                      |
+| `ask.new`       | `ask`                                                                                                 |
+| `ask.gone`      | `id`                                                                                                  |
+
+`modes` is `{ needs, done, command }`, each `loud`, `quiet` or `off`.
+`sub.endpoint` is an `https` address of at most 2048 characters without a user name or password; `http` is accepted only for `localhost` and `127.0.0.1`, for tests.
+`push.set` replaces the subscription and the choices of the asking device and answers `ok`.
+`push.modes` changes only the choices and answers the error `not_on` when the device has no subscription.
+`push.off` removes the subscription and answers `ok`.
+The laptop also drops a subscription when the device is removed, and when the push service answers 404 or 410.
+
+An `ask` is `{ id, tool, term, label, at, detail }`: `tool` is the tool name (at most 64 characters), `term` the terminal id or `null`, `label` its name on the phone such as `zsh 2` or `null`, and `detail` the text of the request, at most 2000 characters, such as the command.
+`ask.get` answers `ask.list` and starts the laptop's `ask.new` (a question came) and `ask.gone` (it was answered, cancelled or timed out) for that session.
+The phone sends `ask.get` again after every unlock, because a lock ends it.
+`ask.list` and `ask.new` carry laptop content, are in the GUARDED set and are dropped if the phone locks first; `ask.gone` carries only an id.
+`ask.answer` with `allow: false` (Deny) answers `ok` to the first answer, which also ends the waiting `copypasta ask`, and the error `gone` to any later one.
+`ask.answer` with `allow: true` is refused with the error `passkey_required`.
+
+An Approve is `ask.begin`, then `ask.approve`, and needs a fresh passkey check every time, also in an unlocked session.
+`ask.begin` answers `ask.challenge` with a random nonce for that question (the error `gone` if the question is not waiting).
+The phone asks its passkey, with user verification required, to sign the challenge `SHA-256(len("copypasta approve v1") || "copypasta approve v1" || len(id) || id || len(nonce) || nonce)`, where `id` and `nonce` are the decoded bytes, and sends it as `ask.approve`.
+The laptop checks it as it checks an unlock: the credential of that device, the origin and relying party, user presence and verification, and a counter that moves on, which it stores.
+The nonce is single use and valid for 60 seconds; a missing, used or old nonce gives the error `challenge`, and a signature that does not pass gives `passkey_failed`.
+Any attempt uses the nonce up, and a failed check counts toward the five failures that end the session, as in unlock.
+A good `ask.approve` answers `ok` as `ask.answer` does.
+The nonces end with the session.
+`ask.begin` and `ask.approve` need an unlocked phone and extend the unlock like the other requests.
+Any unlocked paired phone may answer, with its own passkey.
+
+The laptop lists `approve.verify` next to `approve` when it takes this.
+A phone that sees `approve` without `approve.verify` (an older laptop) approves with `ask.answer`, as before.
+An older phone sends `ask.answer` with `allow: true` to a newer laptop and gets `passkey_required`, so it can Deny but not Approve until it is updated; the web app updates on each load.
+
+The push itself is a Web Push message (RFC 8030, encrypted as RFC 8291 `aes128gcm`, signed as RFC 8292 VAPID), whose decrypted body is the JSON `{ k, host, term, label, tool?, ask?, quiet }`.
+`k` is `needs`, `done` or `command`, `host` the laptop name, `term` and `label` the terminal or `null`, `tool` the tool name and `ask` the question id (only for a question), and `quiet` whether the phone chose a silent one.
+The service worker builds the fixed title from `k` and `host`.
+It reads nothing else into a notification, and shows a plain message for a body it cannot read.
+Tapping the notification, or Approve or Deny on it, opens `/?term=<id>`, `/?ask=<id>` or `/?ask=<id>&answer=allow|deny`, or tells a running app the same through `postMessage`.
+Approve and Deny only open the app: Deny is `ask.answer`, and Approve starts the passkey check above, once the app is unlocked and shows the request.
+
+## Saved commands
+
+The phone keeps its saved commands itself and types them with ordinary `term.input`.
+A laptop that lists `term.typed` is also sent `term.typed` with the number of characters, right after a saved command was typed, so that the activity log can show `text.typed` with that number.
+It carries no text and gets no answer.
+A phone never sends it unless the name is listed, and an older laptop never sees it.
 
 ## Files
 

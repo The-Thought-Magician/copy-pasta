@@ -24,6 +24,8 @@ type Mode = 'click' | 'right' | 'drag' | 'scroll'
 type Props = {
   conn: Connection
   visible: boolean
+  // The stored id of the laptop in use, which the monitor choice is remembered under.
+  laptopId: string
   schedule(task: () => void, ms: number): () => void
   // Set only when the laptop listed "input" and "open.path".
   canInput: boolean
@@ -49,6 +51,7 @@ const NONE = -1
 export function ScreenTab({
   conn,
   visible,
+  laptopId,
   schedule,
   canInput,
   canOpen,
@@ -128,8 +131,7 @@ export function ScreenTab({
         .then(
           (list) => {
             if (!alive) return
-            const host = conn.getSnapshot().host
-            const picked = list.length > 1 ? loadChoice(host, list.length) : null
+            const picked = list.length > 1 ? loadChoice(laptopId, list.length) : null
             choiceRef.current = picked
             setMonitors(list.length > 1 ? list : [])
             setChoice(picked)
@@ -151,7 +153,7 @@ export function ScreenTab({
       setLoading(false)
       setNotice(undefined)
     }
-  }, [visible, refresh, show, canMonitors, conn])
+  }, [visible, refresh, show, canMonitors, conn, laptopId])
 
   useLive({
     conn,
@@ -225,7 +227,7 @@ export function ScreenTab({
   function pick(next: Choice) {
     choiceRef.current = next
     setChoice(next)
-    saveChoice(conn.getSnapshot().host, next)
+    saveChoice(laptopId, next)
     // The live view moves by itself; a still picture is taken again.
     if (!live.current) void refresh()
   }

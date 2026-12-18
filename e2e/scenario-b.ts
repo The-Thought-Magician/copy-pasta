@@ -72,6 +72,47 @@ export async function scenarioB(chrome: Chrome): Promise<void> {
     await shot(phone, 'clipboard-top-bar', '.statusbar')
     step('top bar: battery, charging and Windows uptime from the fake PowerShell')
 
+    // The direct path: the phone offers a WebRTC data channel to the agent on this machine, and the session moves to it.
+    const badge = page.locator('.path-badge')
+    const pathNow = async () => (await badge.innerText().catch(() => '')).trim()
+    const wsFrames = { count: 0 }
+    await phone.cdp.send('Network.enable')
+    phone.cdp.on('Network.webSocketFrameSent', () => wsFrames.count++)
+    phone.cdp.on('Network.webSocketFrameReceived', () => wsFrames.count++)
+    const roundTrip = async (text: string) => {
+      await ask('clip.set', { text, secret: false })
+      await page.getByRole('button', { name: 'Get from laptop' }).click()
+      await until(
+        `"${text}" on the phone`,
+        10_000,
+        async () =>
+          (await page
+            .locator('.received pre')
+            .innerText()
+            .catch(() => '')) === text,
+      )
+    }
+    await until('the Direct badge', 30_000, async () => (await pathNow()) === 'Direct')
+    await shot(phone, 'path-badge-direct', '.statusbar')
+    const framesBefore = wsFrames.count
+    await roundTrip('over the data channel')
+    assert.equal(
+      wsFrames.count,
+      framesBefore,
+      'no relay frames while the data channel carries the session',
+    )
+    step('direct path: the badge says Direct and a clipboard round trip uses no relay frames')
+
+    await page.evaluate(() =>
+      (window as unknown as { __channels: RTCDataChannel[] }).__channels[0]?.close(),
+    )
+    await until('the Relay badge', 30_000, async () => (await pathNow()) === 'Relay')
+    await roundTrip('back on the relay')
+    assert.ok(wsFrames.count > framesBefore, 'the relay carries the session again')
+    assert.match(await page.getByRole('status').first().innerText(), /^Connected to /)
+    await shot(phone, 'path-badge-relay', '.statusbar')
+    step('the data channel closes: the session carries on over the relay, same session')
+
     const link = page.getByLabel('Link to open')
     const openLink = page.getByRole('button', { name: 'Open on laptop' })
     const target = 'https://example.com/a?b=1&c=2%20d#frag'
@@ -365,9 +406,9 @@ export async function scenarioB(chrome: Chrome): Promise<void> {
         (entry) => entry.action === 'screen.viewed' && entry.detail.startsWith('live '),
       ).length
     const sessionsBefore = await viewed()
-    const framesBefore = (await desk()).frames
+    const liveFramesBefore = (await desk()).frames
     await page.getByRole('button', { name: 'Live', exact: true }).click()
-    await until('live frames again', 20_000, async () => (await desk()).frames > framesBefore)
+    await until('live frames again', 20_000, async () => (await desk()).frames > liveFramesBefore)
     await shot(phone, 'screen-live')
     step('the Live button starts the live view; frames reach the phone')
 
@@ -391,7 +432,12 @@ export async function scenarioB(chrome: Chrome): Promise<void> {
       'true',
     )
     assert.equal(
-      await page.evaluate((host) => localStorage.getItem(`copy-pasta:monitor:${host}`), hostname()),
+      await page.evaluate(() =>
+        Object.entries(localStorage)
+          .filter(([key]) => key.startsWith('copy-pasta:monitor:'))
+          .map(([, value]) => value)
+          .join(),
+      ),
       '2',
       'the choice was not remembered for this laptop',
     )
@@ -489,6 +535,12 @@ export async function scenarioB(chrome: Chrome): Promise<void> {
     await shot(phone, 'files-transfers')
     step('a 5 MB file each way, hashes equal')
 
+    // The next two tests kill the relay in the middle of a transfer, so they must run on the relay.
+    await ask('direct', { enabled: false })
+    await page.evaluate(() =>
+      (window as unknown as { __channels: RTCDataChannel[] }).__channels.at(-1)?.close(),
+    )
+    await until('the Relay badge', 30_000, async () => (await pathNow()) === 'Relay')
     phone.outage.open = true
     const resumeUp = makeFile(work, 'resume-up.bin', 5 * MB + 7)
     await stack.web.armDeath(2 * MB)
@@ -519,6 +571,14 @@ export async function scenarioB(chrome: Chrome): Promise<void> {
     await connected(page, hostname())
     phone.outage.open = false
     step('laptop to phone file resumes after the relay died in the middle')
+
+    await ask('direct', { enabled: true })
+    await until(
+      'the Direct badge after the reconnect',
+      60_000,
+      async () => (await pathNow()) === 'Direct',
+    )
+    step('the data channel comes back on its own with the new session')
 
     const pair = [makeFile(work, 'two-a.bin', 2 * MB), makeFile(work, 'two-b.bin', 2 * MB + 5)]
     await input.setInputFiles(pair)
@@ -570,6 +630,115 @@ export async function scenarioB(chrome: Chrome): Promise<void> {
     step('cancelling a power dialog sends nothing')
 
     await seen(page, 'The laptop screen is locked.')
+
+    // The share menu: the service worker takes a POST to /share, keeps it, and the app offers one tap.
+    const share = async (fields: Record<string, string>, file?: { name: string; body: string }) => {
+      await page.evaluate(() => navigator.serviceWorker.ready.then(() => undefined))
+      const kind = await page.evaluate(
+        async ([values, upload]) => {
+          const form = new FormData()
+          for (const [key, value] of Object.entries(values)) form.set(key, value)
+          if (upload) form.append('files', new File([upload.body], upload.name))
+          const reply = await fetch('/share', { method: 'POST', body: form, redirect: 'manual' })
+          return reply.type
+        },
+        [fields, file ?? null] as const,
+      )
+      assert.equal(kind, 'opaqueredirect', 'the service worker answers the share itself')
+      await page.goto(`${stack.web.origin}/`)
+      await page.getByRole('dialog', { name: 'Send to laptop' }).waitFor({ timeout: 20_000 })
+    }
+    const sheet = page.getByRole('dialog', { name: 'Send to laptop' })
+    await page.getByRole('button', { name: 'Lock', exact: true }).click()
+    await heading(page, 'Locked')
+    await share({ text: UNICODE })
+    await shot(phone, 'share-sheet')
+    assert.equal((await clip()).text, PASSWORD, 'nothing is sent before the tap')
+    await sheet.getByRole('button', { name: 'Copy to laptop clipboard' }).click()
+    await sheet.getByText('Copied to the laptop clipboard.').waitFor({ timeout: 30_000 })
+    // Windows keeps line ends as CR LF.
+    assert.equal((await clip()).text.replace(/\r\n/g, '\n'), UNICODE)
+    await sheet.getByRole('button', { name: 'Done' }).click()
+    await page.reload()
+    await connected(page, hostname())
+    assert.equal(await sheet.count(), 0, 'a sent share is gone after a reload')
+    step('share menu: text waits for one tap, unlocks first, then reaches the laptop clipboard')
+
+    await share({ text: 'look at this https://example.com/shared?x=1' })
+    await sheet.getByRole('button', { name: 'Open on laptop' }).click()
+    await sheet.getByText('Opened on the laptop.').waitFor({ timeout: 30_000 })
+    assert.equal((await ask<string[]>('links')).at(-1), 'https://example.com/shared?x=1')
+    step('share menu: a shared link opens on the laptop')
+
+    const body = 'a shared file\n'.repeat(500)
+    await share({}, { name: 'shared.txt', body })
+    await sheet.getByRole('button', { name: 'Send the file' }).click()
+    await sheet.getByText(/^Sending 1 of 1/).waitFor({ timeout: 30_000 })
+    await landed(downloads, 'shared.txt', createHash('sha256').update(body).digest('hex'))
+    step('share menu: a shared file lands in Downloads, hashes equal')
+    await sheet.getByRole('button', { name: 'Done' }).click()
+
+    const stored = <T = string>(key: string) =>
+      page.evaluate(
+        (name) =>
+          new Promise<T>((resolve, reject) => {
+            const open = indexedDB.open('copy-pasta', 1)
+            open.onerror = () => reject(open.error)
+            open.onsuccess = () => {
+              const get = open.result.transaction('device').objectStore('device').get(name)
+              get.onsuccess = () => resolve(get.result as T)
+              get.onerror = () => reject(get.error)
+            }
+          }),
+        key,
+      )
+    // A second laptop record (a copy of the first) shows the switcher and a real switch.
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve, reject) => {
+          const open = indexedDB.open('copy-pasta', 1)
+          open.onerror = () => reject(open.error)
+          open.onsuccess = () => {
+            const tx = open.result.transaction('device', 'readwrite')
+            const table = tx.objectStore('device')
+            const get = table.get('laptops')
+            get.onsuccess = () => {
+              const list = get.result as { id: string; host: string }[]
+              table.put(
+                [...list, { ...list[0], id: 'second', host: 'LAPTOP-EXAMPLE-TWO' }],
+                'laptops',
+              )
+            }
+            tx.oncomplete = () => resolve()
+            tx.onerror = () => reject(tx.error)
+          }
+        }),
+    )
+    await page.reload()
+    await connected(page, hostname())
+    const switcher = page.getByRole('button', { name: /Change laptop/ })
+    await switcher.click()
+    await shot(phone, 'laptop-switcher-open')
+    await page.getByRole('button', { name: 'LAPTOP-EXAMPLE-TWO' }).click()
+    await until(
+      'the other laptop to be selected',
+      10_000,
+      async () => (await stored('selected')) === 'second',
+    )
+    await connected(page, hostname())
+    await shot(phone, 'laptop-switcher-connected')
+    await page.getByText('Settings', { exact: true }).click()
+    await page.getByRole('button', { name: 'Forget this laptop' }).click()
+    await page.getByRole('button', { name: 'Forget', exact: true }).click()
+    await connected(page, hostname())
+    await until(
+      'only one laptop left',
+      10_000,
+      async () => (await stored<unknown[]>('laptops')).length === 1,
+    )
+    step(
+      'several laptops: the switcher lists both, a switch reconnects, Forget removes only one (the second record is a copy: one agent answers both)',
+    )
 
     // A second phone pairs, so that there is an owner and a device that is not.
     second = await openPhone(chrome, stack.web.origin)

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { Connection } from '../net/connection.ts'
+import type { SavedCommand } from '../storage.ts'
 import {
   applyModifiers,
   CTRL_KEYS,
@@ -14,6 +15,7 @@ import type { CreateTerminal, TerminalHandle } from '../terminal/xterm.ts'
 import type { Viewport } from '../viewport.ts'
 import { ConfirmDialog } from './ConfirmDialog.tsx'
 import { errorText } from './errors.ts'
+import { SavedCommands } from './SavedCommands.tsx'
 import { TerminalText } from './TerminalText.tsx'
 
 const MODIFIER_KEYS: { name: 'Ctrl' | 'Alt' | 'Shift'; field: keyof Modifiers }[] = [
@@ -29,6 +31,11 @@ const CTRL_ONLY: Modifiers = { ...NO_MODIFIERS, ctrl: true }
 // A tap on the toolbar must not move focus, so an open phone keyboard stays open.
 const keepFocus = (event: { preventDefault(): void }) => event.preventDefault()
 
+export type CommandStore = {
+  load(): Promise<SavedCommand[]>
+  save(commands: SavedCommand[]): Promise<void>
+}
+
 export type Target = { kind: 'new'; shell: 'zsh' | 'powershell' } | { kind: 'attach'; id: string }
 
 type Props = {
@@ -36,6 +43,8 @@ type Props = {
   createTerminal: CreateTerminal
   viewport: Viewport
   clipboard: { readText(): Promise<string>; writeText(text: string): Promise<void> }
+  // The saved commands of the laptop this terminal belongs to.
+  commands: CommandStore
   target: Target
   visible: boolean
   onLeave(): void
@@ -46,6 +55,7 @@ export function TerminalView({
   createTerminal,
   viewport,
   clipboard,
+  commands,
   target,
   visible,
   onLeave,
@@ -75,8 +85,12 @@ export function TerminalView({
   const [textCopied, setTextCopied] = useState<number | undefined>()
   const [textProblem, setTextProblem] = useState<string | undefined>()
   const textRound = useRef(0)
+  const [saved, setSaved] = useState<SavedCommand[]>([])
+  const [commandsOpen, setCommandsOpen] = useState(false)
+  const [commandsProblem, setCommandsProblem] = useState<string | undefined>()
   const reading = text !== undefined
   const hasTermText = snapshot.features?.includes('term.text') === true
+  const hasTyped = snapshot.features?.includes('term.typed') === true
 
   function setModifiers(next: Modifiers) {
     modifiers.current = next
@@ -315,6 +329,34 @@ export function TerminalView({
     handle.current?.focus()
   }
 
+  function openCommands() {
+    setCommandsProblem(undefined)
+    setCommandsOpen(true)
+    commands.load().then(setSaved, () => setCommandsProblem('Could not read the saved commands.'))
+  }
+
+  function changeCommands(next: SavedCommand[]) {
+    setSaved(next)
+    setCommandsProblem(undefined)
+    commands.save(next).catch(() => setCommandsProblem('Could not save the commands.'))
+  }
+
+  // The text goes in like a paste, so a shell that wants bracketed paste gets it; Enter follows as its own key.
+  function typeCommand(command: SavedCommand) {
+    const current = idRef.current
+    setCommandsOpen(false)
+    if (!current) return
+    handle.current?.settle()
+    hideLetters()
+    pasting.current = true
+    handle.current?.paste(command.text)
+    pasting.current = false
+    setModifiers(NO_MODIFIERS)
+    if (command.enter) sendInput('\r')
+    if (hasTyped) conn.send({ t: 'term.typed', id: current, length: command.text.length })
+    handle.current?.focus()
+  }
+
   function leave() {
     if (idRef.current) conn.send({ t: 'term.detach', id: idRef.current })
     onLeave()
@@ -356,6 +398,11 @@ export function TerminalView({
             onClick={() => void showText(id)}
           >
             {loadingText ? 'Loading text' : 'Text'}
+          </button>
+        )}
+        {id && !ended && (
+          <button type="button" className="btn" onClick={openCommands}>
+            Commands
           </button>
         )}
         {id && !ended && (
@@ -449,6 +496,15 @@ export function TerminalView({
           </button>
         )}
       </div>
+      {commandsOpen && (
+        <SavedCommands
+          commands={saved}
+          onChange={changeCommands}
+          onUse={typeCommand}
+          onClose={() => setCommandsOpen(false)}
+          problem={commandsProblem}
+        />
+      )}
       {closing && id && (
         <ConfirmDialog
           title="Close this terminal?"

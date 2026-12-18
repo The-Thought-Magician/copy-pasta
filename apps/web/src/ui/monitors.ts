@@ -22,10 +22,10 @@ function store(): Storage | undefined {
   }
 }
 
-export function loadChoice(host: string, count: number): Choice {
+export function loadChoice(laptopId: string, count: number): Choice {
   let saved: string | null | undefined
   try {
-    saved = store()?.getItem(KEY + host)
+    saved = store()?.getItem(KEY + laptopId)
   } catch {
     return null
   }
@@ -34,10 +34,10 @@ export function loadChoice(host: string, count: number): Choice {
   return Number.isInteger(number) && number >= 1 && number <= count ? number : null
 }
 
-export function saveChoice(host: string, choice: Choice): void {
+export function saveChoice(laptopId: string, choice: Choice): void {
   try {
-    if (choice === null) store()?.removeItem(KEY + host)
-    else store()?.setItem(KEY + host, String(choice))
+    if (choice === null) store()?.removeItem(KEY + laptopId)
+    else store()?.setItem(KEY + laptopId, String(choice))
   } catch {
     // A phone that cannot keep it just asks again next time.
   }

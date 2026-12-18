@@ -37,6 +37,9 @@ export async function startChrome(base: string): Promise<Chrome> {
       '--disable-dev-shm-usage',
       '--password-store=basic',
       '--mute-audio',
+      // The laptop program is on this machine: let the data channel use its real address, not a hidden one.
+      '--disable-features=WebRtcHideLocalIpsWithMdns',
+      '--allow-loopback-in-peer-connection',
       'about:blank',
     ],
     { env: { PATH: process.env.PATH, HOME: home, TMPDIR: home, LANG: 'C.UTF-8' } },
@@ -81,6 +84,17 @@ export async function openPhone(chrome: Chrome, origin: string): Promise<Phone> 
     hasTouch: true,
     colorScheme: 'light',
     acceptDownloads: true,
+  })
+  // Keeps the data channels of the page so that a test can close one.
+  await context.addInitScript(() => {
+    const channels: RTCDataChannel[] = []
+    ;(window as unknown as { __channels: RTCDataChannel[] }).__channels = channels
+    const make = RTCPeerConnection.prototype.createDataChannel
+    RTCPeerConnection.prototype.createDataChannel = function (...args) {
+      const channel = make.apply(this, args)
+      channels.push(channel)
+      return channel
+    }
   })
   const page = await context.newPage()
   const cdp = await context.newCDPSession(page)

@@ -2,12 +2,14 @@ import type { Channel } from '@copy-pasta/protocol'
 import {
   type AgentMessage,
   type Assertion,
+  createPaths,
   decodeFrame,
   decodeMessage,
   encodeControlFrame,
   encodeMessage,
   FEATURES_HINT,
   type FileChunk,
+  type Paths,
   type PhoneHandshake,
   type PhoneMessage,
   randomId,
@@ -49,6 +51,8 @@ export type Connection = {
   getSnapshot(): Snapshot
   onMessage(listener: (message: AgentMessage | FileChunk) => void): () => void
   unlock(): Promise<void>
+  // A fresh passkey check of this device for a challenge the laptop made, as an Approve needs.
+  assert(challenge: Uint8Array): Promise<Assertion>
   lock(): void
   send(message: PhoneMessage | FileChunk): boolean
   request(build: (re: string) => Extract<PhoneMessage, { re: string }>): Promise<AgentMessage>
@@ -63,6 +67,8 @@ export type ConnectionDeps = {
   random(): number
   now(): number
   wake(callback: (hiddenMs: number) => void): () => void
+  // Told about the frame paths of each session, and with undefined when it ends. The direct path uses it.
+  onPaths?(paths: Paths | undefined): void
 }
 
 export class RequestError extends Error {
@@ -82,6 +88,7 @@ export class ConnectionLostError extends Error {
 
 type Session = {
   transport: Transport
+  paths: Paths
   handshake: PhoneHandshake
   channel: Channel | undefined
   transcript: Uint8Array<ArrayBuffer> | undefined
@@ -137,6 +144,11 @@ export function createConnection(deps: ConnectionDeps): Connection {
     for (const listener of listeners) listener()
   }
 
+  function closePaths(target: Session): void {
+    target.paths.close()
+    deps.onPaths?.(undefined)
+  }
+
   function failPending(): void {
     for (const entry of pending.values()) {
       entry.cancelTimeout()
@@ -147,7 +159,7 @@ export function createConnection(deps: ConnectionDeps): Connection {
 
   function enqueue(target: Session, channel: Channel, message: PhoneMessage | FileChunk): void {
     target.outbox = target.outbox.then(async () => {
-      target.transport.send(await channel.seal(encodeMessage(message)))
+      target.paths.send(await channel.seal(encodeMessage(message)))
     })
     target.outbox.catch(() => drop(target))
   }
@@ -180,6 +192,7 @@ export function createConnection(deps: ConnectionDeps): Connection {
     generation += 1
     target.cancelTimeout()
     target.transport.close()
+    closePaths(target)
     failPending()
     if (code === 'identity') {
       giveUp('identity-failed')
@@ -204,6 +217,7 @@ export function createConnection(deps: ConnectionDeps): Connection {
     session = undefined
     old.cancelTimeout()
     old.transport.close()
+    closePaths(old)
     failPending()
     void connect()
   }
@@ -340,8 +354,18 @@ export function createConnection(deps: ConnectionDeps): Connection {
     }
     if (mine !== generation) return
     const cancelTimeout = deps.schedule(() => drop(next), HANDSHAKE_MS)
+    // Frames come over the relay and, once the direct path is up, over that too.
+    const paths = createPaths({
+      relay: (frame) => next.transport.send(frame),
+      deliver: (frame) => {
+        next.inbox = next.inbox.then(() => receive(next, frame)).catch(() => drop(next))
+      },
+      schedule: deps.schedule,
+      failed: () => drop(next),
+    })
     const next: Session = {
       handshake,
+      paths,
       channel: undefined,
       transcript: undefined,
       inbox: Promise.resolve(),
@@ -352,7 +376,7 @@ export function createConnection(deps: ConnectionDeps): Connection {
           if (next === session) next.transport.send(encodeControlFrame(handshake.hello))
         },
         onMessage(bytes) {
-          next.inbox = next.inbox.then(() => receive(next, bytes)).catch(() => drop(next))
+          next.paths.receive(bytes)
         },
         onClose(code) {
           end(next, code)
@@ -360,6 +384,7 @@ export function createConnection(deps: ConnectionDeps): Connection {
       }),
     }
     session = next
+    deps.onPaths?.(paths)
   }
 
   return {
@@ -385,6 +410,7 @@ export function createConnection(deps: ConnectionDeps): Connection {
       unsubscribeWake?.()
       session?.cancelTimeout()
       session?.transport.close()
+      if (session) closePaths(session)
       session = undefined
       failPending()
     },
@@ -414,6 +440,7 @@ export function createConnection(deps: ConnectionDeps): Connection {
         update({ unlocking: false, problem: { kind, message: kind } })
       }
     },
+    assert: (challenge) => deps.passkeys.assert(challenge, credentials.credentialId),
     lock() {
       send({ t: 'lock' })
     },

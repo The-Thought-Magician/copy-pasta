@@ -45,6 +45,7 @@ function setup(options: Options = {}) {
     conn,
     schedule: scheduler.schedule,
     visible: true,
+    laptopId: 'LAPTOP',
     canInput: true,
     canOpen: true,
     canUnlock: false,
