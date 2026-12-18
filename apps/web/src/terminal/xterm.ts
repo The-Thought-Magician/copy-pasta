@@ -83,7 +83,7 @@ export const createXterm: CreateTerminal = (container) => {
   // xterm.js does not scroll on touch, so a finger's travel is turned into rows by hand.
   let font = DEFAULT_FONT
   const rowPx = () => rowHeight(font)
-  let track: { from: Point; last: Point } | undefined
+  let track: { from: Point; last: Point; scrolling: boolean } | undefined
   // Two fingers came down: until every finger is up, nothing else is a drag or a flick.
   let pinch: { size: number; apart: number } | undefined
   const pointOf = (touch: { clientX: number; clientY: number }): Point => ({
@@ -126,7 +126,7 @@ export const createXterm: CreateTerminal = (container) => {
       }
       fingerY = touch?.clientY
       const from = touch ? pointOf(touch) : undefined
-      track = from && { from, last: from }
+      track = from && { from, last: from, scrolling: false }
     },
     { passive: false },
   )
@@ -157,7 +157,8 @@ export const createXterm: CreateTerminal = (container) => {
       }
       if (fingerY === undefined || !touch || !track) return
       track.last = pointOf(touch)
-      if (!mayScroll(track.from, track.last.t)) return
+      if (!mayScroll(track.from, track.last)) return
+      track.scrolling = true
       if (term.modes.mouseTrackingMode === 'none') {
         const rows = Math.trunc((fingerY - touch.clientY) / rowPx())
         if (rows === 0) return
@@ -194,7 +195,8 @@ export const createXterm: CreateTerminal = (container) => {
     if (selecting && anchor && !dragged) {
       for (const listener of [...tapListeners]) listener(anchor.row)
     }
-    const direction = track ? flick(track.from, { ...track.last, t: Date.now() }) : undefined
+    const direction =
+      track && !track.scrolling ? flick(track.from, { ...track.last, t: Date.now() }) : undefined
     if (direction) for (const listener of [...flickListeners]) listener(direction)
     anchor = undefined
     fingerY = undefined

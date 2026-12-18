@@ -32,9 +32,14 @@ describe('flick', () => {
     expect(flick(at(0, 0, 0), at(0, -31, 50))).toBe('up')
   })
 
+  it('ignores a stroke longer than 80 px, which is a scroll', () => {
+    expect(flick(at(0, 0, 0), at(0, -80, 50))).toBe('up')
+    expect(flick(at(0, 0, 0), at(0, -81, 50))).toBeUndefined()
+  })
+
   it('ignores a slow stroke', () => {
-    expect(flick(at(0, 0, 0), at(0, -100, FLICK_MS))).toBeUndefined()
-    expect(flick(at(0, 0, 0), at(0, -100, FLICK_MS - 1))).toBe('up')
+    expect(flick(at(0, 0, 0), at(0, -60, FLICK_MS))).toBeUndefined()
+    expect(flick(at(0, 0, 0), at(0, -60, FLICK_MS - 1))).toBe('up')
   })
 
   it('has the arrow keys the key row sends', () => {
@@ -49,8 +54,14 @@ describe('flick', () => {
 
 describe('mayScroll', () => {
   it('waits until the stroke can no longer be a flick', () => {
-    expect(mayScroll(at(0, 0, 1000), 1000 + FLICK_MS - 1)).toBe(false)
-    expect(mayScroll(at(0, 0, 1000), 1000 + FLICK_MS)).toBe(true)
+    expect(mayScroll(at(0, 0, 1000), at(0, -50, 1000 + FLICK_MS - 1))).toBe(false)
+    expect(mayScroll(at(0, 0, 1000), at(0, -50, 1000 + FLICK_MS))).toBe(true)
+  })
+
+  it('does not wait once the stroke is too long to be a flick', () => {
+    expect(mayScroll(at(0, 0, 0), at(0, -80, 10))).toBe(false)
+    expect(mayScroll(at(0, 0, 0), at(0, -81, 10))).toBe(true)
+    expect(mayScroll(at(0, 0, 0), at(81, 0, 10))).toBe(true)
   })
 })
 

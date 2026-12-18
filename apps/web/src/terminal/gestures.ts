@@ -1,5 +1,7 @@
 export const FLICK_MS = 250
 export const FLICK_PX = 30
+// A longer stroke is a deliberate scroll, however fast.
+export const FLICK_MAX_PX = 80
 
 export const MIN_FONT = 10
 export const MAX_FONT = 22
@@ -18,18 +20,21 @@ export const ARROWS: Record<Direction, string> = {
   left: '\u001b[D',
 }
 
-// A quick, short stroke is a flick in the direction the finger went; anything slower is a drag.
+// A quick, short stroke (30 to 80 px) is a flick in the direction the finger went; anything slower or longer is a drag.
 export function flick(from: Point, to: Point): Direction | undefined {
   if (to.t - from.t >= FLICK_MS) return undefined
   const dx = to.x - from.x
   const dy = to.y - from.y
-  if (Math.max(Math.abs(dx), Math.abs(dy)) <= FLICK_PX) return undefined
+  const reach = Math.max(Math.abs(dx), Math.abs(dy))
+  if (reach <= FLICK_PX || reach > FLICK_MAX_PX) return undefined
   if (Math.abs(dy) >= Math.abs(dx)) return dy < 0 ? 'up' : 'down'
   return dx < 0 ? 'left' : 'right'
 }
 
-// Until a finger has been down this long it may still turn out to be a flick, so it does not scroll yet.
-export const mayScroll = (from: Point, now: number): boolean => now - from.t >= FLICK_MS
+// Until a finger has been down this long, or gone this far, it may still turn out to be a flick, so it does not scroll yet.
+export const mayScroll = (from: Point, to: Point): boolean =>
+  to.t - from.t >= FLICK_MS ||
+  Math.max(Math.abs(to.x - from.x), Math.abs(to.y - from.y)) > FLICK_MAX_PX
 
 export const clampFont = (size: number): number =>
   Math.min(MAX_FONT, Math.max(MIN_FONT, Math.round(size)))
