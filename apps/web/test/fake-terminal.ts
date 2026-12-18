@@ -14,6 +14,10 @@ export class FakeTerminal implements TerminalHandle {
   calls: string[] = []
   pending = ''
   scrolled = false
+  selecting = false
+  selected = ''
+  screenText = ''
+  cleared = 0
 
   markScrolled(): void {
     this.scrolled = true
@@ -64,6 +68,23 @@ export class FakeTerminal implements TerminalHandle {
 
   focus(): void {
     this.focused += 1
+  }
+
+  setSelecting(on: boolean): void {
+    this.selecting = on
+  }
+
+  selection(): string {
+    return this.selected
+  }
+
+  screen(): string {
+    return this.screenText
+  }
+
+  clearSelection(): void {
+    this.cleared += 1
+    this.selected = ''
   }
 
   dispose(): void {

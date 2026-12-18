@@ -22,6 +22,7 @@ const MODIFIER_KEYS: { name: 'Ctrl' | 'Alt' | 'Shift'; field: keyof Modifiers }[
 ]
 
 const LETTERS_MS = 2000
+const COPIED_MS = 3000
 const CTRL_ONLY: Modifiers = { ...NO_MODIFIERS, ctrl: true }
 
 // A tap on the toolbar must not move focus, so an open phone keyboard stays open.
@@ -33,7 +34,7 @@ type Props = {
   conn: Connection
   createTerminal: CreateTerminal
   viewport: Viewport
-  clipboard: { readText(): Promise<string> }
+  clipboard: { readText(): Promise<string>; writeText(text: string): Promise<void> }
   target: Target
   visible: boolean
   onLeave(): void
@@ -61,6 +62,10 @@ export function TerminalView({
   const [held, setHeld] = useState(NO_MODIFIERS)
   const [letters, setLetters] = useState(false)
   const [ended, setEnded] = useState(false)
+  const [selecting, setSelecting] = useState(false)
+  const selectingRef = useRef(false)
+  const [copied, setCopied] = useState<number | undefined>()
+  const copiedTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const [problem, setProblem] = useState<string | undefined>()
   const [closing, setClosing] = useState(false)
 
@@ -120,11 +125,13 @@ export function TerminalView({
   }
 
   useEffect(() => () => clearTimeout(letterTimer.current), [])
+  useEffect(() => () => clearTimeout(copiedTimer.current), [])
 
   useEffect(() => {
     if (!element) return
     const terminal = createTerminal(element)
     handle.current = terminal
+    terminal.setSelecting(selectingRef.current)
     if (target.kind === 'attach') terminal.markScrolled()
     const off = terminal.onData((data) => send.current(data))
     size.current = terminal.fit()
@@ -184,6 +191,35 @@ export function TerminalView({
     return viewport.subscribe(refit)
   }, [conn, viewport, visible])
 
+  function select(on: boolean) {
+    selectingRef.current = on
+    setSelecting(on)
+    handle.current?.setSelecting(on)
+  }
+
+  async function copy() {
+    const terminal = handle.current
+    if (!terminal) return
+    // The selection if there is one; otherwise the rows on screen, so a long line can be lifted in one tap.
+    const text = terminal.selection() || terminal.screen()
+    if (!text) {
+      setProblem('There is nothing to copy yet.')
+      return
+    }
+    try {
+      await clipboard.writeText(text)
+    } catch {
+      setProblem('Could not copy. Allow clipboard access and try again.')
+      return
+    }
+    setProblem(undefined)
+    terminal.clearSelection()
+    select(false)
+    clearTimeout(copiedTimer.current)
+    setCopied(text.length)
+    copiedTimer.current = setTimeout(() => setCopied(undefined), COPIED_MS)
+  }
+
   async function paste() {
     let text: string
     try {
@@ -214,6 +250,17 @@ export function TerminalView({
         <button type="button" className="btn" onClick={leave}>
           Back
         </button>
+        <button
+          type="button"
+          className="btn"
+          aria-pressed={selecting}
+          onClick={() => select(!selecting)}
+        >
+          Select
+        </button>
+        <button type="button" className="btn" onClick={() => void copy()}>
+          Copy
+        </button>
         {id && !ended && (
           <button type="button" className="btn danger" onClick={() => setClosing(true)}>
             Close this terminal
@@ -222,7 +269,16 @@ export function TerminalView({
       </div>
       {problem && <p role="alert">{problem}</p>}
       {ended && <p role="status">This session has ended.</p>}
-      <div ref={setElement} className="term" />
+      <div className="screen">
+        <div ref={setElement} className="term" />
+        {(selecting || copied !== undefined) && (
+          <p className="hint" role="status">
+            {selecting
+              ? 'Drag over the text to select it, then tap Copy.'
+              : `Copied ${copied} characters.`}
+          </p>
+        )}
+      </div>
       <div
         role="toolbar"
         aria-label="Terminal keys"

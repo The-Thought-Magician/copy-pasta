@@ -9,7 +9,7 @@ type Props = {
   conn: Connection
   createTerminal: CreateTerminal
   viewport: Viewport
-  clipboard: { readText(): Promise<string> }
+  clipboard: { readText(): Promise<string>; writeText(text: string): Promise<void> }
   visible: boolean
 }
 

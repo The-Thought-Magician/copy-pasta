@@ -328,6 +328,13 @@ textarea:not(.xterm-helper-textarea) {
   height: 100%;
 }
 
+.screen {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
 .term {
   flex: 1;
   min-height: 0;
@@ -335,6 +342,21 @@ textarea:not(.xterm-helper-textarea) {
   border-radius: 8px;
   overflow: hidden;
   touch-action: none;
+}
+
+/* Over the terminal rather than above it: a line that comes and goes would resize the shell. */
+.hint {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  left: 8px;
+  margin: 0;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: #000000cc;
+  color: #ffffff;
+  font-size: 13px;
+  pointer-events: none;
 }
 
 .keys {
