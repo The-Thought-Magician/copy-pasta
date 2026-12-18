@@ -34,6 +34,8 @@ WSLg sets `WAYLAND_DISPLAY` too, so the kernel check decides before the display 
 | Battery            | `Win32_Battery` through PowerShell         | `/sys/class/power_supply/BAT*`                              | `pmset -g batt`                                       |
 | Uptime             | `LastBootUpTime` of Windows, not of WSL    | `/proc/uptime`                                              | `sysctl -n kern.boottime`                             |
 | Open a link        | `rundll32.exe url.dll,FileProtocolHandler` | `xdg-open`                                                  | `open`                                                |
+| Screen and input   | PowerShell, `user32` (`SendInput`)         | not offered                                                 | not offered                                           |
+| Open a path        | `explorer.exe`, `rundll32.exe`, `wslpath`  | not offered                                                 | not offered                                           |
 | Starts at sign-in  | systemd user unit and a scheduled task     | systemd user unit after `graphical-session.target`          | launchd LaunchAgent                                   |
 
 Every command runs through one helper with a program and an argument list, never a shell string.
@@ -91,6 +93,20 @@ The message formats are in [protocol.md](protocol.md).
   Both ends accept only `http` and `https` links of at most 2048 characters without a user name or password, checked with the WHATWG URL parser, and open the serialized form.
   The program is started with the link as one argument and never through a shell: `cmd /c start` is avoided because it would read `&` as a second command.
   The log says only that a link was opened and its host, never the link.
+- Screen: on Windows, a tab shows the whole virtual desktop, all monitors, as a JPEG. The laptop captures it with a PowerShell script on standard input (`System.Drawing` `CopyFromScreen`, after `SetProcessDPIAware`), scales it to at most 1600 pixels wide, and encodes it at quality 70, then 55 and 40 if it is over 700 KB, so that it fits what the program helper keeps of the output (1 MiB).
+  The script first checks that a person could see the desktop (`OpenInputDesktop` and the name of that desktop). On the lock screen or a Windows security prompt, or with no interactive desktop, it says so in plain words and sends no picture.
+  The picture never touches the disk of the laptop and is never logged. The phone keeps it as a blob in memory and drops it on lock, disconnect or leaving the tab.
+  A frame is limited to about 300 KB, so the picture goes in `screen.part` messages of at most 160 KiB, then a `screen.image` that gives the size of the picture and where the desktop sits.
+  It does not reuse the file chunks: those need an offer, a hash, acknowledgements and storage, the phone's file code would list the picture as a transfer, and nothing here must survive a reconnect.
+  The parts carry no `re`, so the phone's request waits for the last message and every part has arrived by then.
+- Input: with the picture on the phone, a tap, a double tap, a right click, a drag or a swipe becomes one request in pixels of the picture. The laptop maps the pixel to the whole virtual desktop (0 to 65535, as `SendInput` wants with `MOUSEEVENTF_VIRTUALDESK`), using the size of the last picture it sent to that device, so a phone that never took a picture cannot click.
+  Text is typed with `KEYEVENTF_UNICODE`, one UTF-16 unit at a time, never `SendKeys`, which reads `+ ^ % ~ { }` as commands. Keys come from a fixed list and are sent with the modifiers held around them.
+  The C# for `SendInput` is compiled by PowerShell with `Add-Type`. The script receives only numbers from the request, so no received text can become a command.
+  Windows does not let injected input reach the secure desktop (lock screen, UAC, Ctrl+Alt+Del), and it ignores input aimed at a window that runs as administrator while the program does not. The agent reports the first case in plain words and does not try to get around either.
+  Scripts run one at a time, because two would fight over the pointer.
+- Open a path: a field and four quick buttons (Documents, Downloads, Desktop and the WSL home folder). A drive path or a Linux path is checked to exist, converted with `wslpath`, and given as one argument to `explorer.exe` for a folder or `rundll32.exe url.dll,FileProtocolHandler` for a file, never through `cmd /c start`.
+  A file is opened by its default program, which runs it if it is a program. A paired phone can already start any program from a terminal, so this adds no access. Network paths (`\\host`) are refused.
+  The log says only that a path was opened.
 - Features: the phone learns what the laptop can do from a hint and a list (see "Features" in `docs/protocol.md`), so a feature the laptop lacks is hidden, not broken, and any mix of old and new phone and laptop keeps working.
 
 ## Starting at sign-in
@@ -108,5 +124,5 @@ Tests are written first.
 Vitest fails the build below 100% lines, branches, functions and statements of our own code.
 Tests use fake power commands, and fake programs in a temporary folder where real process behaviour matters, such as the clipboard holder.
 `pnpm test:e2e` runs the real app, relay, Redis and agent together in headless Chrome, with a virtual passkey.
-Its first run uses real WSL and PowerShell terminals; its second uses a fake Windows for the clipboard, files and power.
+Its first run uses real WSL and PowerShell terminals; its second uses a fake Windows for the clipboard, files, power, the screen, input and opening paths. The fake screen is a drawn picture, and no input is ever sent to a real desktop.
 It needs Chrome, `redis-server`, tmux and 3 GB of free memory, and is not part of `pnpm test`.

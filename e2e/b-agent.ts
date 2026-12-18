@@ -1,15 +1,17 @@
 import { hostname } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { randomBytes, toBase64Url } from '@copy-pasta/protocol'
 import { Redis } from 'ioredis'
 import { createAgent } from '../apps/agent/src/agent.ts'
 import { createBus, retryDelay } from '../apps/agent/src/bus.ts'
 import { createClipboard, POWERSHELL } from '../apps/agent/src/clipboard.ts'
+import { createWindowsDesktop } from '../apps/agent/src/desktop.ts'
 import { createDownloadsFinder } from '../apps/agent/src/downloads.ts'
 import { createInbox } from '../apps/agent/src/inbox.ts'
 import { createWindowsLinks } from '../apps/agent/src/links.ts'
 import { makeLogger } from '../apps/agent/src/log.ts'
 import { openSource } from '../apps/agent/src/outbox.ts'
+import { createWindowsPaths } from '../apps/agent/src/paths.ts'
 import { createPower } from '../apps/agent/src/power.ts'
 import type { Run } from '../apps/agent/src/run.ts'
 import { createWindowsStatus } from '../apps/agent/src/status.ts'
@@ -17,6 +19,7 @@ import { loadConfig, loadIdentity, openDevices, rpIdOf } from '../apps/agent/src
 import type { Terminals } from '../apps/agent/src/terminals.ts'
 import { realTimers } from '../apps/agent/src/timers.ts'
 import { webauthn } from '../apps/agent/src/webauthn.ts'
+import { FAKE_DESKTOP, FAKE_HEIGHT, FAKE_JPEG, FAKE_WIDTH } from './lib/fake-screen.ts'
 
 // The real agent modules with Windows replaced: the clipboard lives in memory, power commands are recorded,
 // and the Downloads folder is a temporary one. Terminals are not part of this run.
@@ -33,6 +36,15 @@ let history: { enabled: boolean; items: HistoryItem[]; calls: number } = {
 }
 let statusReply = '172800\n34 6\n'
 const links: string[] = []
+// What the fake Windows was asked to do on the desktop and in Explorer. No input is ever really sent.
+const desk = {
+  shots: 0,
+  plays: [] as number[][],
+  state: 'ok',
+  explorer: [] as string[],
+  files: [] as string[],
+}
+const root = dirname(process.env.DOWNLOADS ?? '')
 const power: { file: string; args: readonly string[]; input?: string }[] = []
 const done = { code: 0, stdout: '', stderr: '' }
 
@@ -59,7 +71,26 @@ const run: Run = async (file, args, options) => {
   if (file === POWERSHELL) {
     if (input.includes('Win32_Battery')) return { ...done, stdout: statusReply }
     if (input.includes('GetHistoryItemsAsync')) return { ...done, stdout: historyReply(input) }
-    if (input.includes('shell:Downloads')) return { ...done, stdout: 'C:\\Users\\e2e\\Downloads\n' }
+    const known = input.match(/NameSpace\('shell:(Downloads|Personal|Desktop)'\)/)?.[1]
+    if (known) {
+      const name = known === 'Personal' ? 'Documents' : known
+      return { ...done, stdout: `C:\\Users\\e2e\\${name}\n` }
+    }
+    if (input.includes('CopyFromScreen')) {
+      if (desk.state !== 'ok') return { ...done, stdout: `${desk.state}\n` }
+      desk.shots += 1
+      const size = `0 0 ${FAKE_DESKTOP.width} ${FAKE_DESKTOP.height} ${FAKE_WIDTH} ${FAKE_HEIGHT}`
+      return {
+        ...done,
+        stdout: `ok\n${size}\n${FAKE_JPEG.length}\n${FAKE_JPEG.toString('base64')}\n`,
+      }
+    }
+    const play = input.match(/\[CpWin\]::Play\(\[int\[\]\]@\(([-0-9,]*)\)\)/)
+    if (play) {
+      if (desk.state !== 'ok') return { ...done, stdout: `${desk.state}\n` }
+      desk.plays.push((play[1] ?? '').split(',').filter(Boolean).map(Number))
+      return { ...done, stdout: 'ok\n' }
+    }
     if (input.includes('ContainsText()')) {
       const body = Buffer.from(clip.text).toString('base64')
       return { ...done, stdout: `${clip.secret ? 1 : 0}\n${body}\n` }
@@ -75,9 +106,26 @@ const run: Run = async (file, args, options) => {
       return done
     }
   }
-  if (file === '/usr/bin/wslpath') return { ...done, stdout: `${downloadsDir}\n` }
+  if (file === '/usr/bin/wslpath') {
+    const [flag, path = ''] = args
+    // A Windows path under C:\Users\e2e is a folder of the fake home; a Linux path becomes a drive path.
+    if (flag === '-u') {
+      const parts = path
+        .replace(/^C:\\Users\\e2e\\?/, '')
+        .split('\\')
+        .filter(Boolean)
+      return { ...done, stdout: `${join(root, ...parts)}\n` }
+    }
+    return { ...done, stdout: `C:\\wsl${path.replaceAll('/', '\\')}\n` }
+  }
+  if (file.endsWith('/explorer.exe')) {
+    desk.explorer.push(String(args[0]))
+    return { ...done, code: 1 }
+  }
   if (file.endsWith('/rundll32.exe') && args[0] === 'url.dll,FileProtocolHandler') {
-    links.push(String(args[1]))
+    const target = String(args[1])
+    if (/^https?:/.test(target)) links.push(target)
+    else desk.files.push(target)
     return done
   }
   if (file.endsWith('/shutdown.exe') || file.endsWith('/rundll32.exe')) {
@@ -126,9 +174,11 @@ agent = createAgent({
   clipboard: createClipboard(run),
   power: createPower({ run, wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)) }),
   laptop: {
-    features: ['status', 'link'],
+    features: ['status', 'link', 'screen', 'input', 'open.path'],
     status: createWindowsStatus(run),
     links: createWindowsLinks(run),
+    desktop: createWindowsDesktop(run),
+    paths: createWindowsPaths({ run, home: join(root, 'home'), prefixes: [root] }),
   },
   inbox,
   openSource,
@@ -180,6 +230,11 @@ async function handle(request: Request): Promise<unknown> {
       return null
     case 'links':
       return links
+    case 'desk':
+      return desk
+    case 'desk.state':
+      desk.state = request.reply ?? 'ok'
+      return null
     case 'power':
       return power
     case 'send-file': {
