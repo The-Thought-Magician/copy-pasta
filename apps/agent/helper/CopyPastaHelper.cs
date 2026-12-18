@@ -282,6 +282,9 @@ namespace CopyPasta
     [DllImport("user32.dll", EntryPoint = "GetUserObjectInformationW", SetLastError = true)]
     static extern bool GetUserObjectInformation(IntPtr handle, int index, byte[] info, uint length, out uint needed);
     [DllImport("kernel32.dll")] static extern uint WTSGetActiveConsoleSessionId();
+    [DllImport("wtsapi32.dll", EntryPoint = "WTSQuerySessionInformationW", SetLastError = true)]
+    static extern bool WTSQuerySessionInformation(IntPtr server, uint session, int infoClass, out IntPtr buffer, out uint bytes);
+    [DllImport("wtsapi32.dll")] static extern void WTSFreeMemory(IntPtr memory);
     [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
     [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
     [DllImport("kernel32.dll")] static extern uint WaitForSingleObject(IntPtr handle, uint ms);
@@ -370,6 +373,18 @@ namespace CopyPasta
       string name = NameOf(desktop);
       if (!SetThreadDesktop(desktop)) { CloseDesktop(desktop); return null; }
       return name;
+    }
+
+    // True when Windows reports the console session as locked. Windows 10 and 11 draw the lock curtain (the clock
+    // and picture) on the Default desktop, so the desktop name alone does not tell. False when it cannot be read.
+    public static bool SessionLocked()
+    {
+      IntPtr buffer;
+      uint bytes;
+      // WTSSessionInfoEx: Level at 0, then (8-byte aligned) SessionId at 8, SessionState at 12, SessionFlags at 16 (0 is locked).
+      if (!WTSQuerySessionInformation(IntPtr.Zero, WTSGetActiveConsoleSessionId(), 25, out buffer, out bytes)) return false;
+      try { return bytes >= 20 && Marshal.ReadInt32(buffer, 0) == 1 && Marshal.ReadInt32(buffer, 16) == 0; }
+      finally { WTSFreeMemory(buffer); }
     }
 
     public static string InputDesktopName()
@@ -557,7 +572,17 @@ namespace CopyPasta
     // The PIN is read here, held in this process only, cleared after use and never written or logged.
     static string Unlock(string desktop)
     {
-      if (desktop == "Default") return Json.Ok(new Dictionary<string, object> { { "unlocked", true }, { "already", true } });
+      if (desktop == "Default" && !Native.SessionLocked())
+        return Json.Ok(new Dictionary<string, object> { { "unlocked", true }, { "already", true } });
+      if (desktop == "Default")
+      {
+        // The lock curtain: a key press brings up the sign-in screen on the Winlogon desktop.
+        Native.Nudge();
+        Thread.Sleep(300);
+        Native.Tap(0x20);
+        for (int waited = 0; waited < 4000 && Native.InputDesktopName() != "Winlogon"; waited += 200) Thread.Sleep(200);
+        desktop = Native.AttachInputDesktop();
+      }
       if (desktop != "Winlogon") return Json.Fail("no_desktop");
       if (Running("consent")) return Json.Fail("uac_prompt");
       if (!Running("LogonUI")) return Json.Fail("no_desktop");
@@ -583,7 +608,7 @@ namespace CopyPasta
       for (int waited = 0; waited < 7000; waited += 300)
       {
         Thread.Sleep(300);
-        if (Native.InputDesktopName() == "Default")
+        if (Native.InputDesktopName() == "Default" && !Native.SessionLocked())
           return Json.Ok(new Dictionary<string, object> { { "unlocked", true }, { "already", false } });
       }
       return Json.Ok(new Dictionary<string, object> { { "unlocked", false }, { "already", false } });
