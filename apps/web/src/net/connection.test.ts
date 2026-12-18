@@ -181,7 +181,7 @@ describe('handshake and state', () => {
 
   it('drops a connection whose first frame is not a handshake message', async () => {
     const w = await setup()
-    w.agent.autoState = false
+    w.agent.answerHello = false
     w.conn.start()
     await until(() => w.agent.opened.length === 1)
     w.agent.last.sendRaw(new Uint8Array(30).fill(1, 0, 1))

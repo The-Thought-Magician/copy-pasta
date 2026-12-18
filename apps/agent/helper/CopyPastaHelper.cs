@@ -302,9 +302,10 @@ namespace CopyPasta
     [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
     static extern SafePipeHandle CreateNamedPipe(string name, uint openMode, uint pipeMode, uint maxInstances, uint outSize, uint inSize, uint timeout, ref SECURITY_ATTRIBUTES attributes);
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool GetNamedPipeServerProcessId(SafePipeHandle pipe, out uint pid);
-    [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
-    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-    static extern bool QueryFullProcessImageName(IntPtr process, uint flags, StringBuilder name, ref int size);
+    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern IntPtr OpenSCManager(string machine, string database, uint access);
+    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern IntPtr OpenService(IntPtr manager, string name, uint access);
+    [DllImport("advapi32.dll", SetLastError = true)] static extern bool QueryServiceStatusEx(IntPtr service, int level, byte[] buffer, int size, out int needed);
+    [DllImport("advapi32.dll")] static extern bool CloseServiceHandle(IntPtr handle);
 
     // One more instance of the pipe. The first one is made with FILE_FLAG_FIRST_PIPE_INSTANCE, so it fails if the name is taken;
     // the later ones need the right to create instances, which the pipe ACL gives to SYSTEM only.
@@ -327,27 +328,30 @@ namespace CopyPasta
       finally { Marshal.FreeHGlobal(memory); }
     }
 
-    // True when the process that serves this pipe runs the installed helper exe, which only administrators can write,
-    // and, if its token can be read, runs as SYSTEM. A program of the user cannot be that process.
+    // True when the process that serves this pipe is the one the service manager runs as the copypasta-helper service.
+    // Only an administrator can create or change that service, and any user may ask for its process id;
+    // a user cannot open a SYSTEM process to read its exe path, so the path is not used.
     public static bool ServerIsHelper(NamedPipeClientStream pipe)
     {
       uint pid;
-      if (!GetNamedPipeServerProcessId(pipe.SafePipeHandle, out pid)) return false;
-      IntPtr process = OpenProcess(0x1000, false, pid);
-      if (process == IntPtr.Zero) return false;
+      if (!GetNamedPipeServerProcessId(pipe.SafePipeHandle, out pid) || pid == 0) return false;
+      IntPtr manager = OpenSCManager(null, null, 0x1);
+      if (manager == IntPtr.Zero) return false;
       try
       {
-        StringBuilder name = new StringBuilder(1024);
-        int size = name.Capacity;
-        if (!QueryFullProcessImageName(process, 0, name, ref size)) return false;
-        if (!string.Equals(name.ToString(), Paths.ProgramExe, StringComparison.OrdinalIgnoreCase)) return false;
-        // A user normally cannot open the token of a SYSTEM process; if it can, it must be SYSTEM's.
-        IntPtr token;
-        if (!OpenProcessToken(process, 0x8, out token)) return true;
-        try { return new WindowsIdentity(token).User.Equals(new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null)); }
-        finally { CloseHandle(token); }
+        IntPtr service = OpenService(manager, Paths.ServiceName, 0x4);
+        if (service == IntPtr.Zero) return false;
+        try
+        {
+          // SERVICE_STATUS_PROCESS: nine DWORDs, dwProcessId at byte 28.
+          byte[] status = new byte[36];
+          int needed;
+          if (!QueryServiceStatusEx(service, 0, status, status.Length, out needed)) return false;
+          return BitConverter.ToUInt32(status, 4) == 4 && BitConverter.ToUInt32(status, 28) == pid;
+        }
+        finally { CloseServiceHandle(service); }
       }
-      finally { CloseHandle(process); }
+      finally { CloseServiceHandle(manager); }
     }
 
     static bool Send(INPUT[] inputs) { return SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(INPUT))) == inputs.Length; }
