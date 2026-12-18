@@ -546,6 +546,19 @@ describe('flicks and pinches', () => {
     handle.dispose()
   })
 
+  it('scrolls at once for a long quick swipe and sends no arrow, even if it ends short', () => {
+    const scroll = vi.spyOn(Terminal.prototype, 'scrollLines')
+    const { container, handle, seen } = flicks()
+    touches(container, 'touchstart', at(100, 400))
+    vi.advanceTimersByTime(10)
+    touches(container, 'touchmove', at(100, 400 - 17 * 10))
+    expect(scroll).toHaveBeenLastCalledWith(10)
+    touches(container, 'touchmove', at(100, 400 - 40))
+    touches(container, 'touchend')
+    expect(seen).toEqual([])
+    handle.dispose()
+  })
+
   it('keeps scrolling for a slow drag and sends no arrow', () => {
     const scroll = vi.spyOn(Terminal.prototype, 'scrollLines')
     const { container, handle, seen } = flicks()
