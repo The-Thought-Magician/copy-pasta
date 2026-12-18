@@ -182,6 +182,20 @@ describe('AskPrompt', () => {
     expect(screen.queryByRole('status')).toBeNull()
   })
 
+  it('hides what happened after four seconds', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      const { conn, user } = await setup({ asks: [ask(A)] })
+      await user.click(screen.getByRole('button', { name: 'Approve' }))
+      await act(async () => conn.last.resolve({ t: 'ok', re: 'r2' }))
+      expect(await screen.findByRole('status')).toHaveTextContent('Approved.')
+      await act(async () => vi.advanceTimersByTime(4100))
+      expect(screen.queryByRole('status')).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('denies, and says when the question is no longer waiting', async () => {
     const { conn, user } = await setup({ asks: [ask(A)] })
     await user.click(screen.getByRole('button', { name: 'Deny' }))
