@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import type { Page } from 'playwright-core'
+import type { Locator, Page } from 'playwright-core'
 import type { Phone } from './phone.ts'
 import { scratch } from './stack.ts'
 import { sleep, until } from './util.ts'
@@ -48,12 +48,22 @@ async function frame(page: Page): Promise<string[]> {
         found.push(`the ${name} is not fully on screen`)
     }
     inside('top bar', bar)
-    if (document.querySelector('.overlay')) {
-      // A dialog stays above the tab bar.
+    if (document.querySelector('.overlay, .sheet-layer')) {
+      // A dialog or a sheet stays above the tab bar.
       if (tabs) {
         const box = tabs.getBoundingClientRect()
         const top = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)
-        if (!top?.closest('.overlay')) found.push('the tab bar is above a dialog')
+        if (!top?.closest('.overlay, .sheet-layer')) found.push('the tab bar is above a dialog')
+      }
+      // A sheet rests on the bottom edge and does not outgrow the screen.
+      const sheet = document.querySelector('.sheet')
+      if (sheet) {
+        const box = sheet.getBoundingClientRect()
+        if (Math.abs(box.bottom - high) > 1)
+          found.push(`the sheet ends at ${box.bottom} of ${high}`)
+        if (box.top < 0) found.push('the sheet is taller than the screen')
+        if (box.left < -0.5 || box.right > wide + 0.5)
+          found.push('the sheet is wider than the screen')
       }
       return found
     }
@@ -157,11 +167,25 @@ export async function heading(page: Page, name: string | RegExp, ms = WAIT): Pro
 }
 
 export async function connected(page: Page, host: string, ms = WAIT): Promise<void> {
-  await page
-    .locator('.topbar-state')
-    .filter({ hasText: /^(Direct|TURN|Relay)$/ })
-    .waitFor({ timeout: ms })
+  await page.locator('.topbar-state[data-path]').waitFor({ timeout: ms })
   await page.locator('.laptop-switch-name').filter({ hasText: host }).waitFor({ timeout: ms })
+}
+
+// A focused item is fully between the top bar and the tab bar, not hidden under either.
+export async function focusClear(page: Page, target: Locator): Promise<void> {
+  await target.focus()
+  const found = await page.evaluate(() => {
+    const element = document.activeElement
+    if (!element) return 'nothing has focus'
+    const box = element.getBoundingClientRect()
+    const bar = document.querySelector('.topbar')?.getBoundingClientRect()
+    const tabs = document.querySelector('.tabbar')?.getBoundingClientRect()
+    if (bar && box.top < bar.bottom - 1) return `the focused item is under the top bar (${box.top})`
+    if (tabs && box.bottom > tabs.top + 1)
+      return `the focused item is under the tab bar (${box.bottom})`
+    return ''
+  })
+  assert.equal(found, '', 'focused item hidden')
 }
 
 export function spaced(code: string): string {

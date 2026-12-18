@@ -63,7 +63,7 @@ describe('StatePanel', () => {
         onRetry={() => {}}
       />,
     )
-    expect(screen.getByRole('heading', { name: 'Connecting' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Reconnecting' })).toBeInTheDocument()
     expect(screen.queryByRole('button')).toBeNull()
   })
 

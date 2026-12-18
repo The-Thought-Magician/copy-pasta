@@ -125,4 +125,18 @@ describe('BottomSheet', () => {
     await user.keyboard('a')
     expect(screen.getByRole('dialog')).toBeInTheDocument()
   })
+
+  it('closes quietly when what had focus before it cannot take focus back', () => {
+    const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+    icon.setAttribute('tabindex', '0')
+    document.body.append(icon)
+    icon.focus()
+    const { unmount } = render(
+      <BottomSheet title="T" onClose={() => {}}>
+        <button type="button">One</button>
+      </BottomSheet>,
+    )
+    unmount()
+    expect(document.body).toBeInTheDocument()
+  })
 })

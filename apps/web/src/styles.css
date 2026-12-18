@@ -214,8 +214,7 @@ select {
 .btn:disabled,
 input:disabled,
 textarea:disabled,
-select:disabled,
-.list-row:disabled {
+select:disabled {
   opacity: 0.4;
   cursor: not-allowed;
 }
@@ -282,6 +281,11 @@ select:disabled,
   background: transparent;
   border: 0;
   border-radius: 0;
+}
+
+.list-row:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
 }
 
 button.list-row:active {
@@ -780,41 +784,11 @@ textarea:not(.xterm-helper-textarea) {
   grid-column: span 2;
 }
 
-.transfers {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.field {
-  position: relative;
-}
-
 .transfer {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 16px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-}
-
-.history {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.history-box {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+  gap: var(--s2);
+  padding: var(--s3) var(--s4);
 }
 
 .history-item {
@@ -825,13 +799,13 @@ textarea:not(.xterm-helper-textarea) {
   width: 100%;
   min-width: 0;
   min-height: 44px;
-  padding: 8px 14px;
+  padding: var(--s2) var(--s4);
   font: inherit;
   text-align: left;
   color: var(--fg);
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: 8px;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
 }
 
 .history-preview {
@@ -862,31 +836,25 @@ textarea:not(.xterm-helper-textarea) {
   z-index: 1;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: var(--s6);
   overflow-y: auto;
+  scroll-padding: var(--s6) 0;
   padding: calc(env(safe-area-inset-top) + 8px) calc(env(safe-area-inset-right) + 16px)
-    calc(env(safe-area-inset-bottom) + 8px) calc(env(safe-area-inset-left) + 16px);
+    calc(env(safe-area-inset-bottom) + 16px) calc(env(safe-area-inset-left) + 16px);
   background: var(--bg);
   color: var(--fg);
-}
-
-.device-list,
-.activity-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
 }
 
 .device {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 16px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
+  gap: var(--s1);
+}
+
+.nav-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
 }
 
 .device-name {
@@ -900,7 +868,7 @@ textarea:not(.xterm-helper-textarea) {
 
 .device-tag {
   padding: 0 8px;
-  font-size: 0.8rem;
+  font-size: var(--fs-footnote);
   font-weight: 400;
   color: var(--muted);
   border: 1px solid var(--line);
@@ -909,20 +877,18 @@ textarea:not(.xterm-helper-textarea) {
 
 .device-line {
   color: var(--muted);
-  font-size: 0.9rem;
+  font-size: var(--fs-secondary);
 }
 
 .activity-item {
   display: flex;
   flex-direction: column;
-  padding-bottom: 8px;
-  border-bottom: 1px solid var(--line);
   overflow-wrap: anywhere;
 }
 
 .activity-time {
   color: var(--muted);
-  font-size: 0.85rem;
+  font-size: var(--fs-footnote);
 }
 
 .devices-screen .field select {
@@ -984,32 +950,9 @@ textarea:not(.xterm-helper-textarea) {
   border: 0;
 }
 
-.more-group {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-width: 0;
-}
-
-.more-actions {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
-  gap: 8px;
-}
-
-.more-line,
-.more-note {
-  color: var(--muted);
-  font-size: 0.9rem;
-}
-
-.notify-kind {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  width: 100%;
+.notify-kind select {
+  flex: none;
+  max-width: 50%;
 }
 
 .ask {
