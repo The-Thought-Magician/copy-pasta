@@ -320,6 +320,7 @@ export function ScreenTab({
         <ScreenPad
           ref={pad}
           picture={picture}
+          monitor={choice}
           mode={mode}
           schedule={schedule}
           onAct={act}

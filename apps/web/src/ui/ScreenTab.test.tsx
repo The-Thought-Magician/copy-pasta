@@ -536,6 +536,32 @@ describe('the size of the room', () => {
   })
 })
 
+describe('another monitor', () => {
+  it('puts the pointer back in the middle and undoes the zoom', async () => {
+    const { conn, user, scheduler } = setup({ canMonitors: true })
+    await act(async () =>
+      conn.waiting[0]?.resolve({
+        t: 'mon.list',
+        re: 'r1',
+        monitors: [
+          { id: 1, left: 0, top: 0, width: 1920, height: 1080, primary: true, dpi: 96 },
+          { id: 2, left: 1920, top: 0, width: 1920, height: 1080, primary: false, dpi: 96 },
+        ],
+      }),
+    )
+    await serve(conn)
+    finger('Down', 1, 100, 100)
+    finger('Move', 1, 200, 100)
+    finger('Up', 1, 200, 100)
+    await menu(user, 'Zoom in')
+    await user.click(screen.getByRole('button', { name: 'Monitor 2' }))
+    expect((picture().parentElement as HTMLElement).style.transform).toContain('scale(1)')
+    tap(10, 10)
+    act(() => scheduler.fireMs(300))
+    expect(last(conn)).toMatchObject({ action: 'click', x: 800, y: 450 })
+  })
+})
+
 describe('the keyboard button', () => {
   it('keeps the focus where it is when it is pressed', async () => {
     await ready()
