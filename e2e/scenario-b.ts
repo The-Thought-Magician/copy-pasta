@@ -390,7 +390,7 @@ export async function scenarioB(chrome: Chrome): Promise<void> {
     assert.deepEqual(dragged.slice(0, 9), [0, ...middle, 1, 2, 0, 5, 60, 0])
     assert.deepEqual(dragged.slice(-3), [1, 4, 0])
     assert.ok(
-      (dragged.at(-6) ?? 0) > middle[0],
+      (dragged.at(-8) ?? 0) > middle[0],
       'the drag did not end to the right of where it began',
     )
     step('double-tap and hold, then moving, drags from the pointer')
