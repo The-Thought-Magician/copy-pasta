@@ -72,9 +72,11 @@ await build({
 // 4. The relay and the ICE helper, each as one self-contained file: the protocol package is raw TypeScript, so
 // everything but node's own modules (and ws's optional native helpers) is bundled in.
 const iceFunc = join(output, 'functions', 'api', 'ice.func')
+// The entry files live in entry/, not api/: Vercel builds every file under api/ as its own function, unbundled,
+// and those replace the bundled ones written here.
 for (const [entry, outDir, limit] of [
-  ['api/ws.ts', func, maxDuration],
-  ['api/ice.ts', iceFunc, 10],
+  ['entry/ws.ts', func, maxDuration],
+  ['entry/ice.ts', iceFunc, 10],
 ]) {
   await build({
     root,
