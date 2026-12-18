@@ -281,19 +281,21 @@ Rules for a new feature:
 
 Features today:
 
-| Name             | Phone sends                                                             | Agent answers                                                            |
-| ---------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------------------ |
-| `status`         | `status.get`                                                            | `status.info`, or `error` with code `failed`                             |
-| `link`           | `link.open` with the `url`                                              | `ok` once the default browser was started, or `error` with code `failed` |
-| `term.text`      | `term.read`, `term.line`                                                | `term.text`, or `error` (see "Terminal text")                            |
-| `screen`         | `screen.get`                                                            | `screen.part` messages, then `screen.image`, or `error`                  |
-| `input`          | `input.mouse`, `input.drag`, `input.scroll`, `input.text`, `input.keys` | `ok`, or `error`                                                         |
-| `open.path`      | `open.path`, `open.place`                                               | `ok`, or `error`                                                         |
-| `unlock`         | `desk.unlock`                                                           | `ok` once the Default desktop is back, or `error` (see "Windows helper") |
-| `devices`        | `dev.get`                                                               | `dev.list` (see "Devices and activity")                                  |
-| `devices.manage` | `dev.disconnect`, `dev.remove`                                          | `ok`, or `error` with code `forbidden` or `unknown`                      |
-| `term.owner`     | `term.who`                                                              | `term.owners`                                                            |
-| `activity`       | `activity.get`                                                          | `activity.list`                                                          |
+| Name              | Phone sends                                                             | Agent answers                                                                                 |
+| ----------------- | ----------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| `status`          | `status.get`                                                            | `status.info`, or `error` with code `failed`                                                  |
+| `link`            | `link.open` with the `url`                                              | `ok` once the default browser was started, or `error` with code `failed`                      |
+| `term.text`       | `term.read`, `term.line`                                                | `term.text`, or `error` (see "Terminal text")                                                 |
+| `screen`          | `screen.get`                                                            | `screen.part` messages, then `screen.image`, or `error`                                       |
+| `input`           | `input.mouse`, `input.drag`, `input.scroll`, `input.text`, `input.keys` | `ok`, or `error`                                                                              |
+| `screen.monitors` | `mon.get`, `mon.shot`                                                   | `mon.list`, or `screen.part` messages then `screen.image` (see "Monitors and live view")      |
+| `screen.live`     | `live.start`, `live.stop`, `live.ack`                                   | `ok`, then `live.part` and `live.image` frames, and `live.end` (see "Monitors and live view") |
+| `open.path`       | `open.path`, `open.place`                                               | `ok`, or `error`                                                                              |
+| `unlock`          | `desk.unlock`                                                           | `ok` once the Default desktop is back, or `error` (see "Windows helper")                      |
+| `devices`         | `dev.get`                                                               | `dev.list` (see "Devices and activity")                                                       |
+| `devices.manage`  | `dev.disconnect`, `dev.remove`                                          | `ok`, or `error` with code `forbidden` or `unknown`                                           |
+| `term.owner`      | `term.who`                                                              | `term.owners`                                                                                 |
+| `activity`        | `activity.get`                                                          | `activity.list`                                                                               |
 
 `status.info` has the seconds since Windows (or the laptop) started, and the battery of the first battery, or `null` for a desktop.
 The phone asks when it connects and then every 60 seconds while the app is open and visible.
@@ -328,7 +330,7 @@ A phone that is not the owner is refused even for an id that does not exist, so 
 `activity.list` has `entries`, newest first, at most 200, each `{ at, id, name, action, detail }`.
 `at` is in milliseconds, `id` and `name` are those of the device, `action` is a name such as `file.received` and `detail` is a short text (up to 100 characters) or empty.
 `action` is any name of 1 to 32 characters of `a-z`, `0-9`, `.` and `-`, and the phone shows a name it does not know as it is, so a newer laptop never ends the session of an older phone.
-The names today: `paired`, `unlocked`, `locked`, `connected`, `disconnected`, `terminal.opened` (detail: the shell), `terminal.closed`, `file.sent` and `file.received` (detail: the size), `clip.read`, `clip.written`, `clip.history`, `link.opened` (detail: the host), `power` (detail: the action), `screen.viewed`, `click.sent` (detail: `click`, `right`, `double`, `move`, `drag` or `scroll`), `keys.sent`, `text.typed` (detail: the number of characters), `laptop.unlocked` (nothing about the PIN), `path.opened` (detail: the place name for `open.place`, otherwise empty), `dropped` and `removed` (detail: who did it).
+The names today: `paired`, `unlocked`, `locked`, `connected`, `disconnected`, `terminal.opened` (detail: the shell), `terminal.closed`, `file.sent` and `file.received` (detail: the size), `clip.read`, `clip.written`, `clip.history`, `link.opened` (detail: the host), `power` (detail: the action), `screen.viewed` (detail: empty for a picture, `live 42 s` for a live view, which is one entry written when it ends), `click.sent` (detail: `click`, `right`, `double`, `move`, `drag` or `scroll`), `keys.sent`, `text.typed` (detail: the number of characters), `laptop.unlocked` (nothing about the PIN), `path.opened` (detail: the place name for `open.place`, otherwise empty), `dropped` and `removed` (detail: who did it).
 `activity.get` with `device` lists only that device.
 A status read is never logged, and nothing the log holds is content: no text, file name, link beyond its host, or screen data.
 
@@ -386,6 +388,53 @@ After `ok` the phone takes a new picture, after about 400 ms.
 The agent checks that the path exists (`error` with code `not_found` if not), converts it with `wslpath`, and opens a folder in File Explorer or a file in its default program, as one argument and never through a shell.
 The answer is `ok` or `error` with code `failed`. Both requests count as use of the phone.
 The log says only that a path was opened.
+
+## Monitors and live view
+
+Two features that only a laptop on Windows lists, and only after the phone has learned them through `features.info`: `screen.monitors` and `screen.live`.
+A phone that does not know the names never sends their messages, and an older laptop never lists them, so `screen.get`, `screen.part` and `screen.image` work as before and show the whole desktop.
+A request for a feature the laptop did not list gets `error` with code `unsupported`.
+All of it needs an unlocked phone, and none of it extends the unlock.
+
+### Monitors
+
+`mon.get` has `re` and is answered by `mon.list`: `monitors`, 1 to 16 entries of `{ id, left, top, width, height, primary, dpi }`.
+`id` counts from 1, the main monitor first and then the others from left to right, and the entries are in that order.
+`left` and `top` are in pixels of the virtual desktop and are negative for a monitor left of or above the main one.
+`dpi` is the effective DPI of that monitor, 96 at 100 percent scaling.
+The list can change at any moment, so the phone asks again whenever the Screen tab opens.
+The phone shows the buttons `1`, `2` and so on and `All` only when there is more than one monitor.
+
+`mon.shot` has `re` and `monitor`, a number from 1 to 16 or `null` for the whole desktop.
+It is answered like `screen.get`, with `screen.part` messages and then `screen.image`, or with `error`: `no_monitor` when that number is not there, and the errors of `screen.get`.
+The picture shows that monitor only, scaled to at most 1600 pixels wide, as before.
+`left`, `top`, `desktopWidth` and `desktopHeight` of `screen.image` still describe the virtual desktop, not the monitor.
+Pointer requests (`input.mouse`, `input.drag`, `input.scroll`) use pixels of the picture of the last `screen.image`, as before, and the laptop places them on that monitor.
+The laptop keeps which part of the desktop the picture shows for that and never sends it.
+
+### Live view
+
+`live.start` has `re` and `monitor` as for `mon.shot`, and is answered by `ok`.
+The laptop then sends `live.part` messages (`frame`, `index`, `data`, as `screen.part`) and a `live.image` (`frame`, `parts`, `bytes`, `width`, `height`) for each frame.
+`frame` counts up from 1 for the live view, and carries on when the phone sends `live.start` again for another monitor.
+A frame is sent only when the screen changed since the last frame, so a quiet screen costs nothing on the link.
+A phone that sends `live.start` while a live view runs moves it to the new monitor; it is still one live view.
+
+The phone sends `live.ack` with the `frame` after it has drawn the frame, or has dropped it because it did not arrive whole.
+It has no `re` and no answer.
+The laptop keeps at most 2 unacknowledged frames over a fast link and 1 over the relay, and looks at the screen at most every 100 ms and every 400 ms.
+When acknowledgements come late (over 1.2 seconds), the next frames are encoded at a lower quality and a smaller width, in four steps from 70 at 1600 pixels to 40 at 640 pixels, and they step back up after five acknowledgements within 0.4 seconds.
+The size of a frame can change, so a pointer request is placed on the picture of the last frame that was acknowledged, not the last one sent.
+Until the first acknowledgement it is placed on the picture of the last `screen.image`, if any.
+
+`live.stop` has `re` and is answered by `ok`; it is safe when nothing runs.
+The laptop also ends the live view, without a message, when the phone locks, disconnects or its unlock runs out.
+It ends it with `live.end` (`reason`, a short word) when it cannot go on: `desktop_locked`, `no_desktop`, `no_monitor`, `idle` (no acknowledgement for 2 minutes), `unsupported` or `failed`.
+A phone treats a reason it does not know like `failed`.
+The phone asks for the live view only while the Screen tab and the page are on screen, and sends `live.stop` when either leaves.
+
+`live.part` and `live.image` carry laptop content, so they are in the set of messages that go only to an unlocked phone and are dropped if it locks first, and nothing in them is logged.
+The log gets one `screen.viewed` entry for a live view when it ends, with `live` and the duration in seconds, and none for a frame.
 
 ## Windows helper
 

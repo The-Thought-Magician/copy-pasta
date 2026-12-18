@@ -8,6 +8,7 @@ import { createBus, retryDelay } from '../apps/agent/src/bus.ts'
 import { createClipboard, POWERSHELL } from '../apps/agent/src/clipboard.ts'
 import { createWindowsDesktop } from '../apps/agent/src/desktop.ts'
 import { createDownloadsFinder } from '../apps/agent/src/downloads.ts'
+import { createFastDesktop } from '../apps/agent/src/fastdesktop.ts'
 import {
   createHelper,
   createHelperDesktop,
@@ -27,6 +28,7 @@ import { loadConfig, loadIdentity, openDevices, rpIdOf } from '../apps/agent/src
 import type { Terminals } from '../apps/agent/src/terminals.ts'
 import { realTimers } from '../apps/agent/src/timers.ts'
 import { webauthn } from '../apps/agent/src/webauthn.ts'
+import type { Worker } from '../apps/agent/src/worker.ts'
 import { FAKE_DESKTOP, FAKE_HEIGHT, FAKE_JPEG, FAKE_WIDTH } from './lib/fake-screen.ts'
 
 // The real agent modules with Windows replaced: the clipboard lives in memory, power commands are recorded,
@@ -55,6 +57,11 @@ const desk = {
   helper: true,
   pin: true,
   unlocks: 0,
+  // The fake Windows worker: what it was asked to look at, how often the screen changed, and how many polls found nothing new.
+  version: 0,
+  looks: [] as { monitor: number; live: boolean }[],
+  frames: 0,
+  same: 0,
 }
 const root = dirname(process.env.DOWNLOADS ?? '')
 const power: { file: string; args: readonly string[]; input?: string }[] = []
@@ -109,6 +116,56 @@ function helperReply(input: string): string {
       return JSON.stringify({ ok: false, code: 'bad_request' })
   }
 }
+
+// The worker of the fast path with two monitors: the main one 1920 by 1080, and a smaller one to its left.
+// A frame is a drawn picture that never changes; `version` says whether the screen changed.
+const MONITORS = [
+  { id: 1, left: 0, top: 0, width: 1920, height: 1080, primary: true, dpi: 96 },
+  { id: 2, left: -1280, top: 0, width: 1280, height: 720, primary: false, dpi: 144 },
+]
+const VIRTUAL = { left: -1280, top: 0, width: 3200, height: 1080 }
+
+function workerReply(request: {
+  op: string
+  monitor?: number
+  since?: string
+  quality?: number
+  ops?: number[]
+}) {
+  if (request.op === 'monitors') return { ok: true, monitors: MONITORS }
+  if (desk.state !== 'ok') return { ok: false, code: desk.state }
+  if (request.op === 'input') {
+    desk.plays.push(request.ops ?? [])
+    return { ok: true }
+  }
+  const which = request.monitor ?? 0
+  const area = which === 0 ? VIRTUAL : MONITORS[which - 1]
+  if (!area) return { ok: false, code: 'no_monitor' }
+  const live = request.quality !== undefined
+  desk.looks.push({ monitor: which, live })
+  const hash = `v${desk.version}-${which}`
+  if (request.since === hash) {
+    desk.same += 1
+    return { ok: true, same: true, hash }
+  }
+  if (live) desk.frames += 1
+  return {
+    ok: true,
+    hash,
+    left: VIRTUAL.left,
+    top: VIRTUAL.top,
+    desktopWidth: VIRTUAL.width,
+    desktopHeight: VIRTUAL.height,
+    areaLeft: area.left,
+    areaTop: area.top,
+    areaWidth: area.width,
+    areaHeight: area.height,
+    width: FAKE_WIDTH,
+    height: FAKE_HEIGHT,
+    jpeg: FAKE_JPEG.toString('base64'),
+  }
+}
+const fakeWorker: Worker = { call: async (request) => workerReply(request as never), close() {} }
 
 const run: Run = async (file, args, options) => {
   const input = options?.input ?? ''
@@ -229,13 +286,22 @@ agent = createAgent({
   power: createPower({ run, wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)) }),
   laptop: {
     get features() {
-      return ['status', 'link', 'screen', 'input', 'open.path', ...helperState.features()]
+      return [
+        'status',
+        'link',
+        'screen',
+        'input',
+        'open.path',
+        'screen.monitors',
+        'screen.live',
+        ...helperState.features(),
+      ]
     },
     refresh: helperState.refresh,
     unlock: helperState.unlock,
     status: createWindowsStatus(run),
     links: createWindowsLinks(run),
-    desktop: createHelperDesktop(helper, createWindowsDesktop(run)),
+    desktop: createHelperDesktop(helper, createFastDesktop(fakeWorker, createWindowsDesktop(run))),
     paths: createWindowsPaths({ run, home: join(root, 'home'), prefixes: [root] }),
   },
   inbox,
@@ -297,6 +363,9 @@ async function handle(request: Request): Promise<unknown> {
       return links
     case 'desk':
       return desk
+    case 'desk.change':
+      desk.version += 1
+      return null
     case 'desk.state':
       desk.state = request.reply ?? 'ok'
       return null

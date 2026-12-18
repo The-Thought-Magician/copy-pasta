@@ -201,6 +201,9 @@ export async function scenarioB(chrome: Chrome): Promise<void> {
       explorer: string[]
       files: string[]
       unlocks: number
+      looks: { monitor: number; live: boolean }[]
+      frames: number
+      same: number
     }
     const desk = () => ask<Desk>('desk')
     const img = page.getByRole('img', { name: 'The laptop screen' })
@@ -238,12 +241,9 @@ export async function scenarioB(chrome: Chrome): Promise<void> {
       4,
       0,
     ])
-    await until(
-      'the screen refreshed after the click',
-      10_000,
-      async () => (await desk()).shots === 2,
-    )
-    step('a tap sends a left click at the mapped point, then the screen refreshes')
+    await until('live frames reached the phone', 10_000, async () => (await desk()).frames >= 1)
+    assert.equal((await desk()).shots, 1, 'the phone took a picture after the click, live is on')
+    step('a tap sends a left click at the mapped point; the live view shows the result')
 
     const text = 'a+b ^c %d ~e {f} é 🎉'
     await page.getByLabel('Text to type').fill(text)
@@ -350,6 +350,110 @@ export async function scenarioB(chrome: Chrome): Promise<void> {
     await img.waitFor({ timeout: 20_000 })
     assert.equal((await desk()).shots, shots + 1)
     step('lock drops the picture from the page; unlocking reads it again once')
+
+    // Two monitors and the live view, from the fake worker. The Live button was turned off by the locked laptop above.
+    const monitorGroup = page.getByRole('group', { name: 'Monitor' })
+    await monitorGroup.waitFor({ timeout: 10_000 })
+    assert.equal(await monitorGroup.getByRole('button').count(), 3)
+    assert.equal(
+      await page.getByRole('button', { name: 'All' }).getAttribute('aria-pressed'),
+      'true',
+      'the whole desktop is the first choice',
+    )
+    const viewed = async () =>
+      (await ask<{ action: string; detail: string }[]>('activity')).filter(
+        (entry) => entry.action === 'screen.viewed' && entry.detail.startsWith('live '),
+      ).length
+    const sessionsBefore = await viewed()
+    const framesBefore = (await desk()).frames
+    await page.getByRole('button', { name: 'Live', exact: true }).click()
+    await until('live frames again', 20_000, async () => (await desk()).frames > framesBefore)
+    await shot(phone, 'screen-live')
+    step('the Live button starts the live view; frames reach the phone')
+
+    // The screen does not change: the laptop polls and sends nothing. Then it changes: one frame.
+    await until('a quiet screen', 10_000, async () => (await desk()).same >= 2)
+    const quiet = (await desk()).frames
+    await sleep(1500)
+    assert.equal((await desk()).frames, quiet, 'frames went out while the screen did not change')
+    await ask('desk.change')
+    await until('a frame after the change', 10_000, async () => (await desk()).frames > quiet)
+    step('live view sends a frame only when the screen changed')
+
+    await page.getByRole('button', { name: 'Monitor 2', exact: true }).click()
+    await until('live frames of monitor 2', 10_000, async () =>
+      (await desk()).looks.some((look) => look.live && look.monitor === 2),
+    )
+    assert.equal(
+      await page
+        .getByRole('button', { name: 'Monitor 2', exact: true })
+        .getAttribute('aria-pressed'),
+      'true',
+    )
+    assert.equal(
+      await page.evaluate((host) => localStorage.getItem(`copy-pasta:monitor:${host}`), hostname()),
+      '2',
+      'the choice was not remembered for this laptop',
+    )
+    await shot(phone, 'screen-monitor-2')
+    // A tap in the middle of the monitor is placed on that monitor, which sits left of the main one.
+    const frameBox = (await img.boundingBox()) ?? { x: 0, y: 0, width: 1, height: 1 }
+    const around = { x: Math.floor(frameBox.width / 4), y: Math.floor(frameBox.height / 2) }
+    const mx = Math.floor((around.x / frameBox.width) * FAKE_WIDTH)
+    const my = Math.floor((around.y / frameBox.height) * FAKE_HEIGHT)
+    const placed = (n: number, start: number, extent: number, size: number, whole: number) =>
+      Math.min(65535, Math.round(((start + ((n + 0.5) * extent) / size) * 65536) / whole))
+    const expected = [
+      0,
+      placed(mx, 0, 1280, FAKE_WIDTH, 3200),
+      placed(my, 0, 720, FAKE_HEIGHT, 1080),
+      1,
+      2,
+      0,
+      1,
+      4,
+      0,
+    ]
+    // The taps follow the frame that the phone showed last, so the first ones may still use the old picture.
+    await until('a tap placed on monitor 2', 20_000, async () => {
+      await img.click({ position: around })
+      await sleep(400)
+      return JSON.stringify((await desk()).plays.at(-1)) === JSON.stringify(expected)
+    })
+    step('Monitor 2: only that monitor is watched, remembered, and taps land on it')
+
+    await page.getByRole('button', { name: 'All', exact: true }).click()
+    await until(
+      'live frames of the whole desktop again',
+      10_000,
+      async () => (await desk()).looks.at(-1)?.monitor === 0,
+    )
+    assert.equal(await viewed(), sessionsBefore, 'switching monitor ended the live view')
+    await page.getByRole('button', { name: 'Monitor 1' }).click()
+    await page.getByRole('button', { name: 'Refresh' }).click()
+    await until('a single picture of monitor 1', 10_000, async () =>
+      (await desk()).looks.some((look) => !look.live && look.monitor === 1),
+    )
+    step('All and Monitor 1 work, and Refresh still takes one picture of the chosen monitor')
+
+    await page.getByRole('tab', { name: 'Files' }).click()
+    await until(
+      'one log entry for the live view',
+      10_000,
+      async () => (await viewed()) === sessionsBefore + 1,
+    )
+    const polls = (await desk()).looks.length
+    await sleep(1500)
+    assert.equal(
+      (await desk()).looks.length,
+      polls,
+      'the laptop kept watching after the tab changed',
+    )
+    const [entry] = (await ask<{ action: string; detail: string }[]>('activity')).filter(
+      (e) => e.action === 'screen.viewed' && e.detail.startsWith('live '),
+    )
+    assert.match(entry?.detail ?? '', /^live \d+ s$/)
+    step('leaving the tab stops the live view, with one log entry for the whole view')
 
     await page.getByRole('tab', { name: 'Files' }).click()
     const input = page.locator('input[type=file]')
