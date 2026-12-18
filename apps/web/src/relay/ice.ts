@@ -48,6 +48,7 @@ export async function turnLogin(
   return { username, credential: Buffer.from(mac).toString('base64') }
 }
 
+export const LAPTOP_SUB = 'device:laptop'
 export async function iceServers(
   config: IceConfig,
   device: string,
@@ -88,8 +89,11 @@ export function createIceHandler(options: {
       bearer(req.headers.authorization),
       now(),
     )
-    if (!claims?.sub.startsWith('device:')) return answer(401)
-    const device = claims.sub.slice('device:'.length)
-    answer(200, JSON.stringify({ iceServers: await iceServers(options.ice, device, now()) }))
+    // Only the laptop gets a TURN login from here. The relay cannot tell that a phone was removed, and the token of a
+    // removed phone stays valid for months, so a phone gets the STUN servers only and asks the laptop for a TURN login.
+    const laptop = claims?.sub === LAPTOP_SUB
+    if (!laptop && !claims?.sub.startsWith('device:')) return answer(401)
+    const config = laptop ? options.ice : { ...options.ice, turnSecret: undefined }
+    answer(200, JSON.stringify({ iceServers: await iceServers(config, 'laptop', now()) }))
   }
 }

@@ -1,4 +1,4 @@
-import { type IceServer, type Peer, sdpFingerprint } from '@copy-pasta/protocol'
+import { type IceServer, type Peer, sdpFingerprint, usableServers } from '@copy-pasta/protocol'
 import type {
   DataChannel,
   IceServer as NdIceServer,
@@ -28,7 +28,7 @@ const URL_PATTERN = /^(stun|turn|turns):([^:/?]+|\[[^\]]+\])(?::(\d+))?(?:\?tran
 // libdatachannel wants TURN servers as parts, so a user name with a colon in it is not misread as part of the URL.
 export function toRtcServers(servers: IceServer[]): (string | NdIceServer)[] {
   const out: (string | NdIceServer)[] = []
-  for (const server of servers) {
+  for (const server of usableServers(servers)) {
     for (const url of server.urls) {
       const match = URL_PATTERN.exec(url)
       if (!match) continue

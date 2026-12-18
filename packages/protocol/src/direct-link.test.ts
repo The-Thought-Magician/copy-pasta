@@ -247,6 +247,19 @@ describe('falling back to the relay', () => {
     expect(paths.active()).toBe('relay')
   })
 
+  it('answers one back for each attempt, so that nobody can make it resend again and again', () => {
+    const { link, paths, relayed } = lone()
+    link.attach(fakePeer())
+    paths.send(frame(0))
+    link.handle({ t: 'direct.back', next: 0 })
+    link.handle({ t: 'direct.back', next: 0 })
+    link.handle({ t: 'direct.back', next: 0 })
+    expect(relayed.map(counterOf)).toEqual([0])
+    link.attach(fakePeer())
+    link.handle({ t: 'direct.back', next: 0 })
+    expect(relayed.map(counterOf)).toEqual([0])
+  })
+
   it('tells the other end about a missing frame even without a peer', () => {
     const { link, signals } = lone()
     link.stalled()

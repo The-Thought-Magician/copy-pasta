@@ -109,13 +109,18 @@ function call(options: {
 describe('the ice handler', () => {
   const sign = (sub: string, exp = NOW + 60_000) => signToken(SECRET, { sub, exp })
 
-  it('answers a paired device with servers, and never lets anyone cache them', async () => {
-    const out = await call({ authorization: `Bearer ${await sign('device:abc')}`, turn: true })
+  it('gives the laptop servers with a TURN login, and never lets anyone cache them', async () => {
+    const out = await call({ authorization: `Bearer ${await sign('device:laptop')}`, turn: true })
     expect(out.status).toBe(200)
     expect(out.headers['Cache-Control']).toBe('no-store')
     const parsed = JSON.parse(out.body)
     expect(parsed.iceServers).toHaveLength(2)
-    expect(parsed.iceServers[1].username).toBe(`${NOW / 1000 + TURN_TTL_SECONDS}:abc`)
+    expect(parsed.iceServers[1].username).toBe(`${NOW / 1000 + TURN_TTL_SECONDS}:laptop`)
+  })
+
+  it('gives a phone the STUN servers only, because the relay cannot know that it was removed', async () => {
+    const out = await call({ authorization: `Bearer ${await sign('device:abc')}`, turn: true })
+    expect(JSON.parse(out.body)).toEqual({ iceServers: [{ urls: [STUN_DEFAULT] }] })
   })
 
   it('answers with STUN only when TURN is not set up', async () => {

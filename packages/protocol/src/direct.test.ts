@@ -9,8 +9,9 @@ import {
   STUN_DEFAULT,
   sdpFingerprint,
   splitFrame,
+  usableServers,
 } from './direct.ts'
-import { decodeMessage, encodeMessage } from './messages.ts'
+import { type AgentMessage, decodeMessage, encodeMessage } from './messages.ts'
 
 const FP = Array.from({ length: 32 }, (_, i) => i.toString(16).padStart(2, '0').toUpperCase()).join(
   ':',
@@ -117,5 +118,72 @@ describe('fetchIceServers', () => {
 
   it('has a strict schema', () => {
     expect(iceServersSchema.safeParse({ iceServers: [{ urls: [] }] }).success).toBe(false)
+  })
+})
+
+describe('usableServers', () => {
+  const turn = (url: string) => ({ urls: [url], username: 'u', credential: 'c' })
+
+  it('keeps public addresses and names', () => {
+    const list = [
+      { urls: ['stun:stun.example.com:3478'] },
+      turn('turn:203.0.113.7:3478?transport=udp'),
+      turn('turns:turn.example.com:5349'),
+      turn('turn:[2001:db8::1]:3478'),
+      turn('turn:172.32.0.1'),
+      turn('turn:100.63.0.1'),
+    ]
+    expect(usableServers(list)).toEqual(list)
+  })
+
+  it.each([
+    'turn:127.0.0.1:3478',
+    'turn:10.1.2.3',
+    'turn:192.168.1.5:3478',
+    'turn:172.16.0.1',
+    'turn:172.31.255.1',
+    'turn:169.254.1.1',
+    'turn:100.64.0.1',
+    'turn:100.127.255.1',
+    'turn:0.0.0.0',
+    'turn:224.0.0.1',
+    'turn:255.255.255.255',
+    'turn:localhost:3478',
+    'turn:LOCALHOST.:3478',
+    'turn:box.localhost',
+    'turn:[::1]:3478',
+    'turn:[::]',
+    'turn:[fe80::1]',
+    'turn:[fc00::1]',
+    'turn:[fd12:3456::1]',
+    'turn:[ff02::1]',
+    'turn:[::ffff:10.0.0.1]',
+    'turn:[::ffff:127.0.0.1]',
+    'stun:192.168.0.1:3478',
+  ])('drops %s', (url) => {
+    expect(usableServers([turn(url)])).toEqual([])
+  })
+
+  it('drops a url that is not a server url, and only the bad urls of a server', () => {
+    expect(usableServers([turn('http://x')])).toEqual([])
+    expect(usableServers([{ urls: ['stun:10.0.0.1', 'stun:stun.example.com'] }])).toEqual([
+      { urls: ['stun:stun.example.com'] },
+    ])
+  })
+})
+
+describe('the ice messages', () => {
+  it('are one request and one answer, and take no other field', () => {
+    const list: AgentMessage = {
+      t: 'ice.list',
+      re: 'a',
+      iceServers: [{ urls: ['stun:s.example.com'] }],
+    }
+    expect(decodeMessage(encodeMessage({ t: 'ice.get', re: 'a' }), 'phone')).toEqual({
+      t: 'ice.get',
+      re: 'a',
+    })
+    expect(decodeMessage(encodeMessage(list), 'agent')).toEqual(list)
+    expect(() => encodeMessage({ t: 'ice.get', re: 'a', x: 1 } as never)).toThrow()
   })
 })

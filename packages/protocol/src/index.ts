@@ -36,10 +36,12 @@ export type { DirectSignal, Fetch, IceServer } from './direct.ts'
 export {
   createReassembler,
   FEATURE_DIRECT,
+  FEATURE_ICE,
   fetchIceServers,
   STUN_DEFAULT,
   sdpFingerprint,
   splitFrame,
+  usableServers,
 } from './direct.ts'
 export type { DirectLink, DirectLinkDeps, PathName, Peer } from './direct-link.ts'
 export { createDirectLink } from './direct-link.ts'

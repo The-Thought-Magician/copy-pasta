@@ -1,3 +1,4 @@
+import { createHmac } from 'node:crypto'
 import {
   createReassembler,
   decodeMessage,
@@ -11,6 +12,7 @@ import {
 import { describe, expect, it, vi } from 'vitest'
 import { makeRig, type Phone, SECRET } from '../test/rig.ts'
 import type { DirectHost, PeerEvents } from './rtc.ts'
+import type { OwnTurn } from './turnlogin.ts'
 
 const FP = Array.from({ length: 32 }, (_, i) => i.toString(16).padStart(2, '0').toUpperCase()).join(
   ':',
@@ -49,7 +51,7 @@ class FakeHost implements DirectHost {
   }
 }
 
-function setup(withDirect = true) {
+function setup(withDirect = true, turn?: () => Promise<OwnTurn | undefined>) {
   const host = new FakeHost()
   const requests: { url: string; authorization: string | undefined }[] = []
   const fetcher: Fetch = async (url, init) => {
@@ -64,12 +66,12 @@ function setup(withDirect = true) {
   return {
     host,
     requests,
-    options: { features: [], ...(withDirect ? { direct: { host, fetch: fetcher } } : {}) },
+    options: { features: [], ...(withDirect ? { direct: { host, fetch: fetcher, turn } } : {}) },
   }
 }
 
-async function ready(withDirect = true) {
-  const world = setup(withDirect)
+async function ready(withDirect = true, turn?: () => Promise<OwnTurn | undefined>) {
+  const world = setup(withDirect, turn)
   const rig = await makeRig(world.options)
   const phone = await rig.addDevice()
   await phone.ready()
@@ -126,6 +128,7 @@ describe('the direct feature', () => {
       await world.phone.sendMessage({ t: 'features.get', re: 'f' })
       const info = await world.phone.nextOfKind('features.info')
       expect(info.features.includes('direct')).toBe(withDirect)
+      expect(info.features.includes('ice')).toBe(withDirect)
     }
   })
 
@@ -141,7 +144,7 @@ describe('the direct feature', () => {
     expect(requests[0]?.url).toBe('https://paste.example.com/api/ice')
     const token = requests[0]?.authorization?.replace('Bearer ', '')
     expect(await verifyToken(SECRET, token, rig.timers.now())).toMatchObject({
-      sub: `device:${phone.device.id}`,
+      sub: 'device:laptop',
     })
     host.events?.onAnswer('answer-sdp')
     host.events?.onCandidate('candidate:1', '0')
@@ -151,6 +154,69 @@ describe('the direct feature', () => {
       candidate: 'candidate:1',
       mid: '0',
     })
+  })
+
+  it('gives a phone the STUN servers and a TURN login that this laptop makes, not the relay one', async () => {
+    const own: OwnTurn = {
+      urls: ['turn:turn.example.com:3478?transport=udp'],
+      secret: 'a-long-secret-0123456789',
+    }
+    const { phone, rig } = await ready(true, async () => own)
+    await phone.sendMessage({ t: 'ice.get', re: 'i1' })
+    const list = await phone.nextOfKind('ice.list')
+    expect(list.re).toBe('i1')
+    // The relay's answer had a TURN entry with a login, and it is not passed on.
+    expect(list.iceServers).toHaveLength(1)
+    const [turn] = list.iceServers
+    expect(turn?.urls).toEqual(own.urls)
+    const expiry = Math.floor(rig.timers.now() / 1000) + 600
+    expect(turn?.username).toBe(`${expiry}:${phone.device.id}`)
+    expect(turn?.credential).toBe(
+      createHmac('sha1', own.secret)
+        .update(turn?.username ?? '')
+        .digest('base64'),
+    )
+  })
+
+  it('gives a phone the list of the relay as it is when there is no home TURN server', async () => {
+    const world = setup()
+    const fetcher: Fetch = async () => ({
+      ok: true,
+      json: async () => ({
+        iceServers: [
+          { urls: ['stun:s.example.com'] },
+          { urls: ['turn:t.example.com'], username: 'u', credential: 'c' },
+        ],
+      }),
+    })
+    const rig = await makeRig({ features: [], direct: { host: world.host, fetch: fetcher } })
+    const phone = await rig.addDevice()
+    await phone.ready()
+    await phone.sendMessage({ t: 'ice.get', re: 'i2' })
+    expect((await phone.nextOfKind('ice.list')).iceServers).toEqual([
+      { urls: ['stun:s.example.com'] },
+      { urls: ['turn:t.example.com'], username: 'u', credential: 'c' },
+    ])
+  })
+
+  it('refuses the server list to a locked phone and to a laptop without WebRTC', async () => {
+    const world = setup()
+    const rig = await makeRig(world.options)
+    const locked = await rig.addDevice()
+    await locked.handshake()
+    await locked.sendMessage({ t: 'ice.get', re: 'i3' })
+    expect(await locked.next()).toMatchObject({ t: 'error', code: 'locked', re: 'i3' })
+    const { phone } = await ready(false)
+    await phone.sendMessage({ t: 'ice.get', re: 'i4' })
+    expect(await phone.nextOfKind('error')).toMatchObject({ code: 'unsupported', re: 'i4' })
+  })
+
+  it('says failed when it cannot make the server list', async () => {
+    const { phone } = await ready(true, async () => {
+      throw new Error('boom')
+    })
+    await phone.sendMessage({ t: 'ice.get', re: 'i5' })
+    expect(await phone.nextOfKind('error')).toMatchObject({ code: 'failed', re: 'i5' })
   })
 
   it('refuses an offer while locked, and does not extend the unlock', async () => {
@@ -325,6 +391,46 @@ describe('moving the session to the data channel', () => {
     await phone.sendMessage({ t: 'direct.back', next: 0 })
     await flush()
     expect(host.peer.closed).toBe(false)
+  })
+
+  it('drops an offer that is still waiting for the servers when the phone locks', async () => {
+    const host = new FakeHost()
+    let release: () => void = () => undefined
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const fetcher: Fetch = async () => {
+      await gate
+      return { ok: true, json: async () => ({ iceServers: [] }) }
+    }
+    const rig = await makeRig({ features: [], direct: { host, fetch: fetcher } })
+    const phone = await rig.addDevice()
+    await phone.ready()
+    await phone.sendMessage({ t: 'direct.offer', re: 'o8', sdp: 'offer-sdp' })
+    await phone.sendMessage({ t: 'direct.ice', candidate: 'candidate:early', mid: '0' })
+    await phone.sendMessage({ t: 'lock' })
+    await flush()
+    release()
+    await flush()
+    expect(host.offers).toHaveLength(0)
+  })
+
+  it('sends frames again once for a direct attempt, and not after a lock', async () => {
+    const { host, phone, rig } = await switched()
+    await phone.sendMessage({ t: 'clip.get', re: 'lost' })
+    await flush()
+    const lost = host.peer.sent.splice(0)
+    const counter = Number(new DataView(lost[0]?.buffer ?? new ArrayBuffer(0), 2).getBigUint64(0))
+    const published = () => rig.published.filter((entry) => entry.message.event === 'data').length
+    const before = published()
+    await phone.sendMessage({ t: 'direct.back', next: counter })
+    await flush()
+    const once = published()
+    expect(once).toBeGreaterThan(before)
+    await phone.sendMessage({ t: 'direct.back', next: counter })
+    await phone.sendMessage({ t: 'direct.back', next: 0 })
+    await flush()
+    expect(published()).toBe(once)
   })
 
   it('falls back when a frame is missing for too long, then ends the session', async () => {

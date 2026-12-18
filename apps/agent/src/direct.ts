@@ -14,12 +14,20 @@ const MAX_HELD = 64
 
 export type DirectMessage = Extract<
   PhoneMessage,
-  { t: 'direct.offer' | 'direct.ice' | 'direct.ready' | 'direct.back' }
+  { t: 'direct.offer' | 'direct.ice' | 'direct.ready' | 'direct.back' | 'ice.get' }
 >
 
 export type DirectControlDeps = {
   // Absent when the laptop cannot do WebRTC, so that the feature is not listed.
-  direct: { host: DirectHost; servers(): Promise<IceServer[]> } | undefined
+  direct:
+    | {
+        host: DirectHost
+        // For the laptop's own connection.
+        servers(): Promise<IceServer[]>
+        // For the phone of this session, made on the laptop.
+        phoneServers(): Promise<IceServer[]>
+      }
+    | undefined
   paths: Paths
   // The path the session talks over changed: relay, direct or turn.
   onPath(path: PathName): void
@@ -106,16 +114,45 @@ export function createDirectControl(deps: DirectControlDeps): DirectControl {
     }
   }
 
+  async function servers(message: Extract<DirectMessage, { t: 'ice.get' }>): Promise<void> {
+    const { direct } = deps
+    if (!direct) {
+      await post({
+        t: 'error',
+        code: 'unsupported',
+        message: 'this laptop cannot do that',
+        re: message.re,
+      })
+      return
+    }
+    try {
+      await post({ t: 'ice.list', re: message.re, iceServers: await direct.phoneServers() })
+    } catch (error) {
+      log('direct.servers_failed', { code: errorCode(error) })
+      await post({
+        t: 'error',
+        code: 'failed',
+        message: 'could not make the server list',
+        re: message.re,
+      })
+    }
+  }
+
   return {
     async handle(message) {
-      if (message.t === 'direct.offer') void offer(message)
+      if (message.t === 'ice.get') await servers(message)
+      else if (message.t === 'direct.offer') void offer(message)
       else if (settling && message.t !== 'direct.back') {
         if (held.length < MAX_HELD) held.push(message)
       } else link.handle(message)
     },
     stalled: () => link.stalled(),
     lock() {
+      generation += 1
+      settling = false
+      held = []
       link.lost()
+      paths.forget()
     },
     dispose() {
       generation += 1

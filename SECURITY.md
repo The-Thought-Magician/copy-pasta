@@ -30,8 +30,9 @@ What others can see:
   The public STUN server is `stun.l.google.com` by default; set `ICE_STUN` to use another, or `none`.
 - Your own TURN server, if you set one up, sees the same: both IP addresses, timing, sizes and encrypted bytes, and the device id, which is part of the login name and ends up in the server's logs.
   It cannot read or change them, because it never has a session key.
-- The TURN login is made by the relay with `TURN_SECRET`, lasts about 10 minutes, and goes only to a paired device that holds a valid relay token (the phone, and the laptop on its behalf).
-  The relay does not know whether a phone is unlocked, so a locked phone can also get a login. It still cannot read anything, because it has no session key.
+- A phone gets its TURN login from the laptop, inside the encrypted session, and only while it is unlocked, so a phone that was removed or is locked gets none.
+  With the home TURN server the laptop makes the login itself, for 10 minutes, from its own `turn-secret`.
+  The relay's `/api/ice` gives a phone's token the STUN servers only, because a relay token lives up to 90 days and the relay cannot know that a phone was removed. Only the laptop's own token gets the TURN login that the relay makes from `TURN_SECRET`; with a TURN server other than the home one, the laptop hands that login to the unlocked phone.
   The relay never stores it. Anyone who holds `TURN_SECRET` can use your TURN server, so keep it as secret as `RELAY_SECRET`.
 
 ## Notifications and approvals
@@ -96,7 +97,7 @@ Install it only if you accept the following.
   A request without a valid login gets a refusal and no relay.
   The Windows firewall rules allow those ports to this one program, on Private and Public networks.
   Nothing in WSL is exposed, and WSL's networking is unchanged.
-- Logins: the relay makes a login that lasts 10 minutes for a paired phone or laptop, from `TURN_SECRET` (user name `<expiry>:<id>`, password the HMAC-SHA1 of the user name, as coturn's "TURN REST API").
+- Logins: the laptop makes a login that lasts 10 minutes for the unlocked phone it serves, from `turn-secret`, and the relay makes one for the laptop from `TURN_SECRET` (user name `<expiry>:<id>`, password the HMAC-SHA1 of the user name, as coturn's "TURN REST API").
   The server refuses an expired login, one without an id, and one that lies more than 48 hours ahead.
   Whoever holds `TURN_SECRET` can make logins, so it is kept like `RELAY_SECRET`: a 0600 file in `~/.config/copy-pasta`, a Vercel environment variable, and a file in `C:\ProgramData\copy-pasta-turn` that only SYSTEM, administrators and the service can read.
   It is never put on a command line: the installer hands it to the administrator window through a file in your Windows temp folder, checked against a hash, and deletes that file afterwards.

@@ -11,6 +11,7 @@ import {
   encodeControlFrame,
   encodeMessage,
   FEATURE_DIRECT,
+  FEATURE_ICE,
   FEATURES_HINT,
   type Fetch,
   type FileChunk,
@@ -49,6 +50,7 @@ import { createTermControl } from './termctl.ts'
 import type { Terminals } from './terminals.ts'
 import type { Timers } from './timers.ts'
 import { createTransfers, type Held, type SendJob } from './transfers.ts'
+import { type OwnTurn, turnServer } from './turnlogin.ts'
 import type { Verifier } from './webauthn.ts'
 import type { Windows } from './window.ts'
 
@@ -59,6 +61,8 @@ const MAX_QUEUED_FRAMES = 256
 const MAX_QUEUED_BYTES = 5 * 1024 * 1024
 const MAX_UNLOCK_FAILURES = 5
 const ICE_TOKEN_MS = 60_000
+// The token of the laptop for /api/ice. A phone has a device id of 22 random characters, so no phone can have this one, and a phone gets STUN only.
+const ICE_SUB = 'device:laptop'
 
 const GUARDED = new Set([
   'term.output',
@@ -80,6 +84,7 @@ const GUARDED = new Set([
   'file.chunk',
   'direct.answer',
   'direct.ice',
+  'ice.list',
   'ask.list',
   'ask.new',
 ])
@@ -101,6 +106,7 @@ const PASSIVE = new Set([
   'term.who',
   'activity.get',
   'direct.offer',
+  'ice.get',
   'direct.ice',
   'direct.ready',
   'direct.back',
@@ -137,7 +143,9 @@ export type SessionCtx = {
   roster?: Roster | undefined
   activity?: Activity | undefined
   // WebRTC for the direct path. Absent when the laptop cannot do it, so that the feature is not listed.
-  direct?: { host: DirectHost; fetch: Fetch } | undefined
+  direct?:
+    | { host: DirectHost; fetch: Fetch; turn?: (() => Promise<OwnTurn | undefined>) | undefined }
+    | undefined
   // Absent when the laptop has no push key, so that notifications and approvals are not listed.
   push?: PushHub | undefined
   // Whether this device may unlock the laptop from the Screen tab.
@@ -343,18 +351,29 @@ export function createSession(ctx: SessionCtx, conn: Uint8Array, target: Target)
     })
 
     const { direct } = ctx
+    // The relay's list is asked for with a token that only the laptop can make, and that is the only one it gives TURN to.
+    const relayList = (from: NonNullable<typeof direct>) => async () =>
+      fetchIceServers(
+        from.fetch,
+        ctx.config.origin,
+        await signToken(ctx.config.relaySecret, { sub: ICE_SUB, exp: timers.now() + ICE_TOKEN_MS }),
+      )
     const directControl = createDirectControl({
       direct: direct && {
         host: direct.host,
-        servers: async () =>
-          fetchIceServers(
-            direct.fetch,
-            ctx.config.origin,
-            await signToken(ctx.config.relaySecret, {
-              sub: `device:${current.id}`,
-              exp: timers.now() + ICE_TOKEN_MS,
-            }),
-          ),
+        servers: relayList(direct),
+        // The phone gets its TURN login from this laptop, never from the relay: the relay cannot know that a device was
+        // removed, and the laptop does. With the home TURN server that is a login made here for this phone. With another
+        // TURN server it is the login that the relay made for the laptop, which only an unlocked paired phone is handed.
+        phoneServers: async () => {
+          const own = await direct.turn?.()
+          const relay = await relayList(direct)()
+          if (!own) return relay
+          return [
+            ...relay.filter((server) => server.username === undefined),
+            turnServer(own, current.id, timers.now()),
+          ]
+        },
       },
       paths,
       onPath: (next) => {
@@ -371,7 +390,7 @@ export function createSession(ctx: SessionCtx, conn: Uint8Array, target: Target)
       TERM_TEXT_FEATURE,
       TERM_TYPED_FEATURE,
       ...deviceFeatures(ctx),
-      ...(ctx.direct ? [FEATURE_DIRECT] : []),
+      ...(ctx.direct ? [FEATURE_DIRECT, FEATURE_ICE] : []),
       ...pushFeatures(ctx),
     ]
     const desktopControl = createDesktopControl({
@@ -593,6 +612,7 @@ export function createSession(ctx: SessionCtx, conn: Uint8Array, target: Target)
           return
         }
         case 'direct.offer':
+        case 'ice.get':
         case 'direct.ice':
         case 'direct.ready':
         case 'direct.back':

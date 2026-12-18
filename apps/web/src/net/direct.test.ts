@@ -54,9 +54,9 @@ function fakePeer(events: PeerEvents): Fake {
   return peer
 }
 
-function setup(options: { webrtc?: boolean; withPaths?: boolean } = {}) {
+function setup(options: { webrtc?: boolean; withPaths?: boolean; ice?: boolean } = {}) {
   const conn = new FakeConnection()
-  conn.set({ status: 'connected', features: ['direct'] })
+  conn.set({ status: 'connected', features: options.ice ? ['direct', 'ice'] : ['direct'] })
   const scheduler = new FakeScheduler()
   const relayed: Uint8Array[] = []
   const delivered: Uint8Array[] = []
@@ -153,6 +153,41 @@ describe('when it starts', () => {
     expect(w.conn.waiting[0]?.message).toEqual({ t: 'direct.offer', re: 'r1', sdp: 'offer-sdp' })
     expect(w.peers).toHaveLength(1)
     expect(w.createPeer.mock.calls[0]?.[0]).toEqual([{ urls: ['stun:s.example.com'] }])
+  })
+
+  it('asks the laptop for the servers when it can give them, and leaves out the ones on a private network', async () => {
+    const w = setup({ ice: true })
+    w.scheduler.fireMs(START_MS)
+    await until(() => w.conn.waiting.length === 1)
+    expect(w.conn.last.message).toMatchObject({ t: 'ice.get' })
+    expect(w.servers).not.toHaveBeenCalled()
+    w.conn.last.resolve({
+      t: 'ice.list',
+      re: 'r1',
+      iceServers: [
+        { urls: ['turn:turn.example.com:3478'], username: '1:d', credential: 'c' },
+        { urls: ['turn:192.168.1.9:3478'], username: '1:d', credential: 'c' },
+      ],
+    })
+    await until(() => w.conn.waiting.length === 2)
+    expect(w.conn.waiting[1]?.message).toMatchObject({ t: 'direct.offer' })
+    expect(w.createPeer.mock.calls[0]?.[0]).toEqual([
+      { urls: ['turn:turn.example.com:3478'], username: '1:d', credential: 'c' },
+    ])
+  })
+
+  it('uses the relay list when the laptop does not answer with servers, or does not answer', async () => {
+    for (const fail of ['error', 'reject'] as const) {
+      const w = setup({ ice: true })
+      w.scheduler.fireMs(START_MS)
+      await until(() => w.conn.waiting.length === 1)
+      if (fail === 'error')
+        w.conn.last.resolve({ t: 'error', code: 'failed', message: 'x', re: 'r1' })
+      else w.conn.last.reject(new Error('closed'))
+      await until(() => w.createPeer.mock.calls.length === 1)
+      expect(w.servers).toHaveBeenCalledTimes(1)
+      expect(w.createPeer.mock.calls[0]?.[0]).toEqual([{ urls: ['stun:s.example.com'] }])
+    }
   })
 
   it('ignores an answer that is not one', async () => {

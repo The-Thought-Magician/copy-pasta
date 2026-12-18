@@ -3,9 +3,11 @@ import {
   createDirectLink,
   type DirectLink,
   FEATURE_DIRECT,
+  FEATURE_ICE,
   fetchIceServers,
   type IceServer,
   type Paths,
+  usableServers,
 } from '@copy-pasta/protocol'
 import type { Connection } from './connection.ts'
 import { setPath } from './path.ts'
@@ -60,6 +62,20 @@ export function startDirect(deps: DirectDeps): { stop(): void } {
     setPath('relay')
   }
 
+  // The laptop makes the list, with a TURN login for this phone, while it is unlocked. Without that feature, or when the
+  // laptop does not answer, the relay's list is used: public STUN servers only.
+  async function serverList(): Promise<IceServer[]> {
+    if (conn.getSnapshot().features?.includes(FEATURE_ICE)) {
+      try {
+        const answer = await conn.request((re) => ({ t: 'ice.get', re }))
+        if (answer.t === 'ice.list') return answer.iceServers
+      } catch {
+        // The relay's list is the fallback.
+      }
+    }
+    return deps.servers()
+  }
+
   async function begin(): Promise<void> {
     clear()
     const paths = deps.paths()
@@ -77,7 +93,7 @@ export function startDirect(deps: DirectDeps): { stop(): void } {
     })
     link = mine
     paths.onStall(() => mine.stalled())
-    const servers = await deps.servers()
+    const servers = usableServers(await serverList())
     const peer = link === mine ? deps.createPeer(servers, events(mine)) : undefined
     if (!peer) return
     mine.attach(peer)
