@@ -177,24 +177,26 @@ export function ApprovalsPage({ conn, features, asks, onBack, onOpenTerminal }: 
           {lists.rules !== undefined && lists.rules.length > 0 && (
             <ul className="list">
               {lists.rules.map((rule) => (
-                <li key={rule} className="list-row">
-                  <span className="list-label approvals-rule">{rule}</span>
-                  <button
-                    type="button"
-                    className="btn text"
-                    aria-label={`Edit ${rule}`}
-                    onClick={() => setEditing({ old: rule })}
-                  >
-                    Edit
-                  </button>
-                  <button
-                    type="button"
-                    className="btn text danger"
-                    aria-label={`Delete ${rule}`}
-                    onClick={() => void remove(rule)}
-                  >
-                    Delete
-                  </button>
+                <li key={rule}>
+                  <div className="list-row approvals-row">
+                    <span className="list-label approvals-rule">{rule}</span>
+                    <button
+                      type="button"
+                      className="btn text"
+                      aria-label={`Edit ${rule}`}
+                      onClick={() => setEditing({ old: rule })}
+                    >
+                      Edit
+                    </button>
+                    <button
+                      type="button"
+                      className="btn text danger"
+                      aria-label={`Delete ${rule}`}
+                      onClick={() => void remove(rule)}
+                    >
+                      Delete
+                    </button>
+                  </div>
                 </li>
               ))}
             </ul>
@@ -213,14 +215,16 @@ export function ApprovalsPage({ conn, features, asks, onBack, onOpenTerminal }: 
           ) : (
             <ul className="list">
               {[...lists.answers].reverse().map((item) => (
-                <li key={`${item.at}-${item.tool}-${item.by}`} className="list-row">
-                  <span className="list-label">
-                    {item.tool}
-                    {item.label ? ` in ${item.label}` : ''}
-                    <span className="list-detail">
-                      {item.allow ? 'Allowed' : 'Denied'} by {item.by} · {formatWhen(item.at)}
+                <li key={`${item.at}-${item.tool}-${item.by}`}>
+                  <div className="list-row">
+                    <span className="list-label">
+                      {item.tool}
+                      {item.label ? ` in ${item.label}` : ''}
+                      <span className="list-detail">
+                        {item.allow ? 'Allowed' : 'Denied'} by {item.by} · {formatWhen(item.at)}
+                      </span>
                     </span>
-                  </span>
+                  </div>
                 </li>
               ))}
             </ul>

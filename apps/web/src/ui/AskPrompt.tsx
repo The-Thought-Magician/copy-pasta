@@ -84,6 +84,13 @@ export function AskPrompt({ conn, asks, now = Date.now }: Props) {
     }
   }
 
+  // The result of an answer goes away by itself.
+  useEffect(() => {
+    if (!notice) return
+    const timer = setTimeout(() => setNotice(undefined), 4000)
+    return () => clearTimeout(timer)
+  }, [notice, setNotice])
+
   const status = notice && (
     <p role="status" className="ask-notice">
       {notice}{' '}

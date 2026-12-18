@@ -1678,3 +1678,31 @@ textarea.desk-field {
 .menu-item:not(:disabled):active {
   background: var(--pressed);
 }
+
+.approvals-row {
+  min-height: 44px;
+  padding-block: 0;
+}
+
+.approvals-row .btn.text {
+  flex: none;
+  padding-inline: var(--s2);
+}
+
+/* The result of an answer: a full-width line above the tab bar, not part of the page. */
+.ask {
+  position: fixed;
+  z-index: 20;
+  right: calc(env(safe-area-inset-right) + var(--s3));
+  bottom: calc(env(safe-area-inset-bottom) + 64px);
+  left: calc(env(safe-area-inset-left) + var(--s3));
+}
+
+.ask .ask-notice {
+  justify-content: space-between;
+  flex-wrap: nowrap;
+  padding: var(--s2) var(--s2) var(--s2) var(--s4);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-control);
+}
