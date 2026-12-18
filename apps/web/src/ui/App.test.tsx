@@ -6,6 +6,7 @@ import { FakeConnection } from '../../test/fake-connection.ts'
 import { FakeViewport, fakeTerminals } from '../../test/fake-terminal.ts'
 import { fakeTransfers } from '../../test/fake-transfers.ts'
 import { FakeScheduler } from '../../test/scheduler.ts'
+import { createIntentStore, type Intent } from '../intent.ts'
 import type { Shared } from '../share.ts'
 import type { Laptop } from '../storage.ts'
 import { App } from './App.tsx'
@@ -27,7 +28,13 @@ async function laptop(id: string, host = ''): Promise<Laptop> {
 }
 
 async function setup(
-  options: { standalone?: boolean; paired?: number; initialCode?: string; share?: Shared } = {},
+  options: {
+    standalone?: boolean
+    paired?: number
+    initialCode?: string
+    share?: Shared
+    intent?: Intent
+  } = {},
 ) {
   let all = await Promise.all(
     Array.from({ length: options.paired ?? 0 }, (_, i) =>
@@ -62,6 +69,8 @@ async function setup(
     selected = id
   })
   const clearShare = vi.fn(async () => {})
+  const intent = createIntentStore(options.intent)
+  const tagOf = async (l: Laptop) => `tag-of-${l.id}`
   const loadLaptops = vi.fn(async () => ({ laptops: all, selected }))
   let finish: ((ok: boolean) => void) | undefined
   const pair = vi.fn(() => ({
@@ -79,6 +88,8 @@ async function setup(
       selectedId={selected}
       share={options.share}
       now={() => Date.now()}
+      intent={intent}
+      tagOf={tagOf}
       camera={{
         open: async () => ({ stream: {} as MediaStream, read: () => undefined, stop: () => {} }),
       }}
@@ -96,6 +107,7 @@ async function setup(
     forget,
     select,
     clearShare,
+    intent,
     loadLaptops,
     pair,
     addLaptop: async () => {
@@ -250,5 +262,33 @@ describe('App with something shared', () => {
     const s = await setup({ share: shared() })
     expect(screen.getByRole('status')).toHaveTextContent('Nothing was sent. Pair a laptop first')
     expect(s.clearShare).toHaveBeenCalledOnce()
+  })
+})
+
+describe('App with a tap on a notification', () => {
+  // The fake tag of laptop l2 is 'tag-of-l2'; a real tag is 8 hex digits, which only the intent parser checks.
+  it('switches to the laptop that sent it before the question or terminal is shown', async () => {
+    const s = await setup({ paired: 2, intent: { laptop: 'tag-of-l2', term: 'T' } })
+    await waitFor(() => expect(s.select).toHaveBeenCalledWith('l2'))
+    await waitFor(() => expect(s.startSession.mock.calls.at(-1)?.[0].id).toBe('l2'))
+    expect(s.intent.get()).toEqual({ term: 'T' })
+  })
+
+  it('stays on the selected laptop for an unknown tag, and still passes the rest on', async () => {
+    const s = await setup({ paired: 2, intent: { laptop: 'nothing', ask: 'Q' } })
+    await waitFor(() => expect(s.intent.get()).toEqual({ ask: 'Q' }))
+    expect(s.select).not.toHaveBeenCalled()
+    expect(s.startSession).toHaveBeenCalledOnce()
+  })
+
+  it('does not switch when the laptop that sent it is already the one open', async () => {
+    const s = await setup({ paired: 2, intent: { laptop: 'tag-of-l1' } })
+    await waitFor(() => expect(s.intent.get()).toBeUndefined())
+    expect(s.select).not.toHaveBeenCalled()
+  })
+
+  it('drops the tag when no laptop is paired', async () => {
+    const s = await setup({ intent: { laptop: 'tag-of-l1' } })
+    await waitFor(() => expect(s.intent.get()).toBeUndefined())
   })
 })

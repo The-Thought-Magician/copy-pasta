@@ -184,6 +184,7 @@ export function createAgent(deps: AgentDeps): Agent {
         devices,
         terminals,
         host: deps.host,
+        agentKey: deps.identity.publicKey,
         unixShell: deps.system && deps.system.os !== 'wsl' ? 'shell' : 'zsh',
         subject: deps.config.origin,
         now: timers.now,

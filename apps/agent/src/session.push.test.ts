@@ -1,4 +1,4 @@
-import { approveChallenge, DEFAULT_MODES, toBase64Url } from '@copy-pasta/protocol'
+import { approveChallenge, DEFAULT_MODES, laptopTag, toBase64Url } from '@copy-pasta/protocol'
 import { describe, expect, it } from 'vitest'
 import { makeRig, type Phone } from '../test/rig.ts'
 import { decrypt, phone as fakePhone } from '../test/webpush.ts'
@@ -261,6 +261,7 @@ describe('notifications', () => {
     expect(JSON.parse(decrypt(rig.pushed[0]?.body as Uint8Array, ua))).toEqual({
       k: 'done',
       host: 'laptop',
+      laptop: await laptopTag(rig.identity.publicKey),
       term: ID,
       label: 'zsh 1',
       quiet: false,

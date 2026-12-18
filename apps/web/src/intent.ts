@@ -1,26 +1,31 @@
 // What a tap on a notification asks the app to do: show a terminal, show a permission question, or answer it.
-export type Intent = { term?: string; ask?: string; answer?: 'allow' | 'deny' }
+// `laptop` is the tag of the laptop that sent the push; the app switches to it first.
+export type Intent = { laptop?: string; term?: string; ask?: string; answer?: 'allow' | 'deny' }
 
 const ID = /^[A-Za-z0-9_-]{22}$/
+const TAG = /^[0-9a-f]{8}$/
 
 function fromFields(fields: {
+  laptop?: unknown
   term?: unknown
   ask?: unknown
   answer?: unknown
 }): Intent | undefined {
   const intent: Intent = {}
+  if (typeof fields.laptop === 'string' && TAG.test(fields.laptop)) intent.laptop = fields.laptop
   if (typeof fields.term === 'string' && ID.test(fields.term)) intent.term = fields.term
   if (typeof fields.ask === 'string' && ID.test(fields.ask)) {
     intent.ask = fields.ask
     // An answer means something only for a question.
     if (fields.answer === 'allow' || fields.answer === 'deny') intent.answer = fields.answer
   }
-  return intent.term || intent.ask ? intent : undefined
+  return intent.laptop || intent.term || intent.ask ? intent : undefined
 }
 
 export function intentFromUrl(search: string): Intent | undefined {
   const params = new URLSearchParams(search)
   return fromFields({
+    laptop: params.get('laptop'),
     term: params.get('term'),
     ask: params.get('ask'),
     answer: params.get('answer'),
@@ -44,7 +49,7 @@ export function takeIntent(
   const intent = intentFromUrl(location.search)
   if (!intent) return undefined
   const params = new URLSearchParams(location.search)
-  for (const name of ['term', 'ask', 'answer']) params.delete(name)
+  for (const name of ['laptop', 'term', 'ask', 'answer']) params.delete(name)
   const rest = params.toString()
   history.replaceState(null, '', location.pathname + (rest ? `?${rest}` : '') + location.hash)
   return intent
@@ -54,7 +59,7 @@ export type IntentStore = {
   get(): Intent | undefined
   set(intent: Intent): void
   // Removes what was handled; the other part stays for whoever handles it.
-  done(part: 'term' | 'ask'): void
+  done(part: 'laptop' | 'term' | 'ask'): void
   subscribe(listener: () => void): () => void
 }
 
@@ -70,12 +75,15 @@ export function createIntentStore(initial?: Intent): IntentStore {
     set: (intent) => change(intent),
     done(part) {
       if (!current) return
-      const { term, ask, answer } = current
+      const { laptop, term, ask, answer } = current
+      const keep = laptop ? { laptop } : {}
       const next: Intent =
-        part === 'term'
-          ? { ...(ask ? { ask } : {}), ...(answer ? { answer } : {}) }
-          : { ...(term ? { term } : {}) }
-      change(next.term || next.ask ? next : undefined)
+        part === 'laptop'
+          ? { ...(term ? { term } : {}), ...(ask ? { ask } : {}), ...(answer ? { answer } : {}) }
+          : part === 'term'
+            ? { ...keep, ...(ask ? { ask } : {}), ...(answer ? { answer } : {}) }
+            : { ...keep, ...(term ? { term } : {}) }
+      change(next.laptop || next.term || next.ask ? next : undefined)
     },
     subscribe(listener) {
       listeners.add(listener)

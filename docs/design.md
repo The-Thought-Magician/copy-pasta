@@ -195,6 +195,8 @@ The message formats are in [protocol.md](protocol.md).
 - Approvals (feature `approve`): the `PermissionRequest` hook of Claude Code runs `copypasta ask`, which sends the tool name and the request to the agent and waits.
   The agent pushes a `needs` notification with Approve and Deny and shows the question to every unlocked phone that has the app open (`ask.get`, then `ask.new` and `ask.gone`).
   Approve and Deny in the notification only open the app on `/?ask=<id>&answer=allow` (or `deny`).
+  With several laptops on one phone, each push carries the laptop's tag, the first 8 hex digits of the SHA-256 of its public key, which the phone already stores; the tap opens that laptop first.
+  The tag is public and the push stays readable only by the phone, so it adds nothing an eavesdropper could use; an old phone ignores the field.
   A locked phone asks for the passkey first and the app shows the whole request.
   Deny is `ask.answer` over the unlocked session.
   Approve needs a fresh passkey check every time, even when unlocked: the app asks `ask.begin`, the laptop makes a single-use nonce for that question, the passkey signs a challenge made from the question id and the nonce, and the laptop verifies it as it does an unlock (user verification required, counter moved on) before it approves.

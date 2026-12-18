@@ -144,9 +144,12 @@ export async function notifyChecks(phone: Phone, stack: Stack): Promise<void> {
     )
     const label = String(lastPayload().label)
     assert.match(label, /^zsh [12]$/)
+    const laptop = String(lastPayload().laptop)
+    assert.match(laptop, /^[0-9a-f]{8}$/)
     assert.deepEqual(lastPayload(), {
       k: 'done',
       host: hostname(),
+      laptop,
       term: first,
       label,
       quiet: false,
@@ -155,6 +158,7 @@ export async function notifyChecks(phone: Phone, stack: Stack): Promise<void> {
     assert.deepEqual(lastPayload(), {
       k: 'command',
       host: hostname(),
+      laptop,
       term: null,
       label: null,
       quiet: false,

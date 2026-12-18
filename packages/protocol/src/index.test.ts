@@ -58,6 +58,7 @@ describe('public API', () => {
         'connChannel',
         'decodeFrame',
         'decodeMessage',
+        'laptopTag',
         'decodeToAgent',
         'decodeToConn',
         'describeAction',
