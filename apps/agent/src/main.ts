@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { existsSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
 import { homedir, hostname, release } from 'node:os'
 import { join } from 'node:path'
 import type { ReadStream } from 'node:tty'
@@ -13,6 +14,7 @@ import { type Agent, createAgent } from './agent.ts'
 import { createBus, retryDelay } from './bus.ts'
 import { askYesNo, runCli } from './cli.ts'
 import { callControl, listenControl } from './control.ts'
+import { createHelperCtl } from './helperctl.ts'
 import { createInbox } from './inbox.ts'
 import { readRelaySecret, runInit } from './init.ts'
 import { makeLogger } from './log.ts'
@@ -156,6 +158,17 @@ const code = await runCli(process.argv.slice(2), {
       readStdin,
     }),
   relaySecret: () => readRelaySecret(dir, process.stdout.isTTY === true),
+  helper: async (action) => {
+    if (detectOs({ platform: process.platform, release: release() }) !== 'wsl') {
+      throw new Error('the Windows helper needs Windows with WSL')
+    }
+    return createHelperCtl({
+      run,
+      readSource: () =>
+        readFile(fileURLToPath(new URL('../helper/CopyPastaHelper.cs', import.meta.url))),
+      exists: existsSync,
+    }).perform(action)
+  },
   write: (text) => process.stdout.write(text),
 })
 process.exit(code)

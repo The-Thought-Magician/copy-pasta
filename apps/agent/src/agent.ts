@@ -187,8 +187,12 @@ export function createAgent(deps: AgentDeps): Agent {
     newId: deps.newId,
   })
 
+  // Only the owner device may unlock the laptop from the Screen tab.
+  const mayUnlock = (deviceId: string): boolean => ownerId() === deviceId
+
   const ctx: SessionCtx = {
     ...deps,
+    mayUnlock,
     system: deps.system ?? WSL_SYSTEM,
     windows,
     pairing,

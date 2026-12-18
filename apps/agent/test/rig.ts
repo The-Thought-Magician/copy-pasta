@@ -140,6 +140,21 @@ export class FakeLaptop {
       this.actionGeometry.push(geometry)
     },
   }
+  // The Windows helper: what it looks at again, and the unlocks it was asked for.
+  refreshes = 0
+  refreshAdds: string[] | undefined
+  unlocks = 0
+  unlockFailure: Error | undefined
+  refresh = async () => {
+    this.refreshes += 1
+    if (this.refreshAdds) {
+      this.features = [...this.features.filter((name) => name !== 'unlock'), ...this.refreshAdds]
+    }
+  }
+  unlock = async () => {
+    this.unlocks += 1
+    if (this.unlockFailure) throw this.unlockFailure
+  }
   places: string[] = []
   paths = {
     open: async (path: string) => {

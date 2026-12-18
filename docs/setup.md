@@ -233,6 +233,33 @@ To start it now, in PowerShell: `Start-ScheduledTask -TaskName 'copy-pasta keep 
   `copypasta owner <id>` makes another phone the owner.
 - On Linux and macOS the Power tab lists only what that system can do, and the Terminal tab has no PowerShell button.
 
+## Windows helper (optional)
+
+Without it, the Screen tab cannot show or touch the lock screen, a User Account Control prompt or an elevated window, because Windows keeps those away from programs that run as you.
+The helper is a small Windows service that can.
+Read the warning in `SECURITY.md` first: with the helper installed, any program that runs as your Windows user can ask it to click "Yes" on a UAC prompt or to unlock the screen.
+
+Run these in WSL.
+Each one that changes Windows opens one UAC prompt, then an administrator PowerShell window that tells you what it did and waits for Enter.
+
+```sh
+copypasta helper install    # compile, install the service, stay awake on mains power
+copypasta helper set-pin    # type the unlock PIN into the administrator window
+copypasta helper status     # installed, running, PIN stored
+copypasta helper clear-pin  # delete the stored PIN
+copypasta helper uninstall  # remove everything and restore the power settings
+```
+
+- `install` compiles `apps/agent/helper/CopyPastaHelper.cs` with the .NET Framework compiler in `C:\Windows\Microsoft.NET\Framework64\v4.0.30319\`, copies the exe to `C:\Program Files\copy-pasta\`, and creates the auto-start service `copypasta-helper`.
+  It also sets the laptop to never sleep or hibernate while plugged in (`powercfg /change standby-timeout-ac 0` and `hibernate-timeout-ac 0`) after saving the old values. Battery settings stay as they are.
+- `set-pin` stores the PIN of your Windows account, encrypted, in `C:\ProgramData\copy-pasta\pin.dat`. The PIN is typed only in the administrator window.
+  The phone then shows an Unlock laptop button on the Screen tab, for the first phone you paired.
+  The unlock works with a PIN sign-in; a password or a fingerprint-only account cannot use it.
+- `uninstall` stops and removes the service, deletes its files and the PIN, and puts the old power settings back.
+- Update the helper after a `git pull` by running `copypasta helper install` again.
+
+The agent needs no restart: it looks again each time a phone connects.
+
 ## Update
 
 ```sh
@@ -256,6 +283,8 @@ rm ~/.config/systemd/user/copypasta.service ~/.local/bin/copypasta
 rm -r ~/.config/copy-pasta
 tmux -L copypasta kill-server
 ```
+
+If you installed the Windows helper, run `copypasta helper uninstall` first.
 
 In PowerShell on Windows:
 

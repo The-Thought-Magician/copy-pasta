@@ -8,6 +8,12 @@ import { createBus, retryDelay } from '../apps/agent/src/bus.ts'
 import { createClipboard, POWERSHELL } from '../apps/agent/src/clipboard.ts'
 import { createWindowsDesktop } from '../apps/agent/src/desktop.ts'
 import { createDownloadsFinder } from '../apps/agent/src/downloads.ts'
+import {
+  createHelper,
+  createHelperDesktop,
+  createHelperState,
+  HELPER_EXE,
+} from '../apps/agent/src/helper.ts'
 import { createInbox } from '../apps/agent/src/inbox.ts'
 import { createWindowsLinks } from '../apps/agent/src/links.ts'
 import { makeLogger } from '../apps/agent/src/log.ts'
@@ -45,6 +51,10 @@ const desk = {
   state: 'ok',
   explorer: [] as string[],
   files: [] as string[],
+  // The fake Windows helper: it answers while `helper` is true, and it counts the unlocks it was asked for.
+  helper: true,
+  pin: true,
+  unlocks: 0,
 }
 const root = dirname(process.env.DOWNLOADS ?? '')
 const power: { file: string; args: readonly string[]; input?: string }[] = []
@@ -68,8 +78,41 @@ function historyReply(input: string): string {
   return found.kind === 'text' ? `ok\n${b64(found.text)}\n` : 'not_text\n'
 }
 
+// The helper's client mode: the same replies as the real one, with a picture and input recorded like the PowerShell fake.
+// While the desktop is not `ok` it says it is not there, so the plain PowerShell path (and its locked messages) is used.
+function helperReply(input: string): string {
+  const request = JSON.parse(input) as { op: string; ops?: number[] }
+  if (!desk.helper || desk.state !== 'ok') return JSON.stringify({ ok: false, code: 'unavailable' })
+  switch (request.op) {
+    case 'status':
+      return JSON.stringify({ ok: true, pin: desk.pin })
+    case 'capture':
+      desk.shots += 1
+      return JSON.stringify({
+        ok: true,
+        desktop: 'Default',
+        left: 0,
+        top: 0,
+        desktopWidth: FAKE_DESKTOP.width,
+        desktopHeight: FAKE_DESKTOP.height,
+        width: FAKE_WIDTH,
+        height: FAKE_HEIGHT,
+        jpeg: FAKE_JPEG.toString('base64'),
+      })
+    case 'input':
+      desk.plays.push(request.ops ?? [])
+      return JSON.stringify({ ok: true })
+    case 'unlock':
+      desk.unlocks += 1
+      return JSON.stringify({ ok: true, unlocked: true })
+    default:
+      return JSON.stringify({ ok: false, code: 'bad_request' })
+  }
+}
+
 const run: Run = async (file, args, options) => {
   const input = options?.input ?? ''
+  if (file === HELPER_EXE) return { ...done, stdout: `${helperReply(input)}\n` }
   if (file === POWERSHELL) {
     if (input.includes('Win32_Battery')) return { ...done, stdout: statusReply }
     if (input.includes('GetHistoryItemsAsync')) return { ...done, stdout: historyReply(input) }
@@ -171,6 +214,8 @@ const bus = createBus({
 })
 const downloads = createDownloadsFinder(run, [downloadsDir])
 const inbox = createInbox({ downloads, timers: realTimers, log })
+const helper = createHelper(run)
+const helperState = createHelperState(helper)
 agent = createAgent({
   identity,
   config,
@@ -183,10 +228,14 @@ agent = createAgent({
   clipboard: createClipboard(run),
   power: createPower({ run, wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)) }),
   laptop: {
-    features: ['status', 'link', 'screen', 'input', 'open.path'],
+    get features() {
+      return ['status', 'link', 'screen', 'input', 'open.path', ...helperState.features()]
+    },
+    refresh: helperState.refresh,
+    unlock: helperState.unlock,
     status: createWindowsStatus(run),
     links: createWindowsLinks(run),
-    desktop: createWindowsDesktop(run),
+    desktop: createHelperDesktop(helper, createWindowsDesktop(run)),
     paths: createWindowsPaths({ run, home: join(root, 'home'), prefixes: [root] }),
   },
   inbox,

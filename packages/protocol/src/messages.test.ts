@@ -90,6 +90,7 @@ const phoneSamples: PhoneMessageType[] = [
   { t: 'open.path', re: 'r16', path: '/home/me/docs' },
   { t: 'open.place', re: 'r17', place: 'documents' },
   { t: 'open.place', re: 'r17', place: 'home' },
+  { t: 'desk.unlock', re: 'r18' },
 ]
 
 const agentSamples: AgentMessageType[] = [
@@ -331,6 +332,8 @@ describe('desktop messages', () => {
     ['a control character in a path', { t: 'open.path', re: 'r', path: '/home/a\nb' }],
     ['a path over 1024 characters', { t: 'open.path', re: 'r', path: `/${'a'.repeat(1024)}` }],
     ['an unknown place', { t: 'open.place', re: 'r', place: 'music' }],
+    ['a PIN field on desk.unlock', { t: 'desk.unlock', re: 'r', pin: '1234' }],
+    ['desk.unlock without re', { t: 'desk.unlock' }],
   ])('rejects %s', (_name, message) => {
     expect(() => decodeMessage(json(message), 'phone')).toThrow(ProtocolError)
   })

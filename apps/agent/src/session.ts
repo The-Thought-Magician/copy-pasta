@@ -106,6 +106,8 @@ export type SessionCtx = {
   // Absent when the laptop keeps no device list or log, so that the features are not listed.
   roster?: Roster | undefined
   activity?: Activity | undefined
+  // Whether this device may unlock the laptop from the Screen tab.
+  mayUnlock(deviceId: string): boolean
   inbox: Inbox
   openSource: typeof openSource
   pairing: Pairing
@@ -271,6 +273,7 @@ export function createSession(ctx: SessionCtx, conn: Uint8Array, target: Target)
     const desktopControl = createDesktopControl({
       laptop: () => ctx.laptop,
       allowed: () => !closed && ctx.windows.isOpen(current.id),
+      mayUnlock: () => ctx.mayUnlock(current.id),
       post,
       log,
       who,
@@ -413,6 +416,8 @@ export function createSession(ctx: SessionCtx, conn: Uint8Array, target: Target)
         case 'sys.get':
           return post({ t: 'sys.info', re: message.re, ...ctx.system })
         case 'features.get':
+          // The Windows helper may have been installed, or a PIN stored, since the last look.
+          await ctx.laptop?.refresh?.()
           return post({ t: 'features.info', re: message.re, features: [...features()] })
         case 'status.get': {
           if (!ctx.laptop || !features().includes('status')) return unsupported(message.re)
@@ -456,6 +461,7 @@ export function createSession(ctx: SessionCtx, conn: Uint8Array, target: Target)
         case 'input.keys':
         case 'open.path':
         case 'open.place':
+        case 'desk.unlock':
           return desktopControl.handle(message)
         case 'power': {
           if (!ctx.system.power.includes(message.action)) {

@@ -83,6 +83,7 @@ export const ACTIONS = {
   clickSent: 'click.sent',
   keysSent: 'keys.sent',
   textTyped: 'text.typed',
+  laptopUnlocked: 'laptop.unlocked',
   pathOpened: 'path.opened',
   // Reserved for features that are not built yet.
   notification: 'notification',
@@ -110,6 +111,7 @@ const LABELS: Record<string, string> = {
   'click.sent': 'sent a click',
   'keys.sent': 'sent keys',
   'text.typed': 'typed text',
+  'laptop.unlocked': 'unlocked the laptop',
   'path.opened': 'opened a path',
   notification: 'notification',
   approval: 'approval',

@@ -25,7 +25,16 @@ export type Desktop = {
 }
 
 export type DesktopCode =
-  'desktop_locked' | 'no_desktop' | 'input_blocked' | 'no_screen' | 'out_of_range' | 'failed'
+  | 'desktop_locked'
+  | 'no_desktop'
+  | 'input_blocked'
+  | 'no_screen'
+  | 'out_of_range'
+  | 'failed'
+  | 'unlock_failed'
+  | 'uac_prompt'
+  | 'no_pin'
+  | 'no_helper'
 
 const MESSAGES: Record<DesktopCode, string> = {
   desktop_locked:
@@ -36,6 +45,12 @@ const MESSAGES: Record<DesktopCode, string> = {
   no_screen: 'Refresh the screen first, then try again.',
   out_of_range: 'That point is outside the screen picture. Refresh the screen and try again.',
   failed: 'The laptop could not do that.',
+  unlock_failed:
+    'The laptop did not unlock. The PIN may be wrong, or the lock screen wants something else. Use the laptop.',
+  uac_prompt:
+    'A Windows security prompt is showing, not the lock screen. Answer it on the screen, or use the laptop.',
+  no_pin: 'No PIN is stored for unlocking. Run "copypasta helper set-pin" on the laptop.',
+  no_helper: 'The Windows helper is not running.',
 }
 
 export class DesktopError extends Error {
@@ -106,11 +121,19 @@ export function parseCapture(stdout: string): Shot {
     number,
   ]
   const jpeg = Buffer.from(body, 'base64')
+  if (String(jpeg.length) !== length) throw new DesktopError('failed')
+  return checkShot({ width, height, left, top, desktopWidth, desktopHeight }, jpeg)
+}
+
+// What a picture must be before it goes to the phone, whoever took it.
+export function checkShot(geometry: Geometry, jpeg: Buffer): Shot {
+  const { width, height, desktopWidth, desktopHeight } = geometry
   const isJpeg = jpeg[0] === 0xff && jpeg[1] === 0xd8 && jpeg[2] === 0xff
-  const whole = String(jpeg.length) === length && jpeg.length <= MAX_JPEG
   const sane = width >= 1 && width <= 1600 && height >= 1 && height <= 8192 && desktopWidth >= 1
-  if (!isJpeg || !whole || !sane || desktopHeight < 1) throw new DesktopError('failed')
-  return { jpeg, width, height, left, top, desktopWidth, desktopHeight }
+  if (!isJpeg || jpeg.length > MAX_JPEG || !sane || desktopHeight < 1) {
+    throw new DesktopError('failed')
+  }
+  return { jpeg, ...geometry }
 }
 
 const VK: Record<string, number> = {

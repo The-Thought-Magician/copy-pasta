@@ -23,12 +23,15 @@ type Handled = Extract<
       | 'input.keys'
       | 'open.path'
       | 'open.place'
+      | 'desk.unlock'
   }
 >
 
 type Deps = {
   laptop(): Laptop | undefined
   allowed(): boolean
+  // May this phone unlock the laptop? See mayUnlock in agent.ts.
+  mayUnlock(): boolean
   post(message: AgentMessage): Promise<void>
   log: Logger
   who: Record<string, string>
@@ -47,6 +50,7 @@ export type DesktopControl = {
 export function createDesktopControl({
   laptop,
   allowed,
+  mayUnlock,
   post,
   log,
   who,
@@ -125,8 +129,26 @@ export function createDesktopControl({
     return post({ t: 'ok', re: message.re })
   }
 
+  // Types the stored PIN on the lock screen. The PIN is read and typed inside the helper: it is never
+  // in this process, in a log or in a message, and the log says only that an unlock was asked for.
+  async function unlock(re: string): Promise<void> {
+    const current = laptop()
+    await current?.refresh?.()
+    if (!current?.unlock || !listed('unlock')) return unsupported(re)
+    if (!mayUnlock()) return fail(re, 'forbidden', 'Only the owner device can unlock the laptop.')
+    try {
+      await current.unlock()
+    } catch (error) {
+      return failed(re, error, 'unlock')
+    }
+    log('unlock.done', who)
+    audit(ACTIONS.laptopUnlocked)
+    return post({ t: 'ok', re })
+  }
+
   return {
     handle(message) {
+      if (message.t === 'desk.unlock') return unlock(message.re)
       if (message.t === 'screen.get') return screen(message.re)
       if (message.t === 'open.path' || message.t === 'open.place') return open(message)
       return input(message)

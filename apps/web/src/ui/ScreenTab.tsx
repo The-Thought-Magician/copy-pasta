@@ -4,6 +4,7 @@ import type { Connection } from '../net/connection.ts'
 import { errorText } from './errors.ts'
 import { ScreenKeys } from './ScreenKeys.tsx'
 import { ScreenText } from './ScreenText.tsx'
+import { ScreenUnlock } from './ScreenUnlock.tsx'
 import {
   type Gesture,
   isTap,
@@ -24,6 +25,8 @@ type Props = {
   // Set only when the laptop listed "input" and "open.path".
   canInput: boolean
   canOpen: boolean
+  // Set only when the laptop listed "unlock".
+  canUnlock: boolean
 }
 
 const MODES: [Mode, string][] = [
@@ -37,7 +40,7 @@ const DOUBLE_TAP_MS = 300
 const DOUBLE_TAP_DISTANCE = 30
 const NONE = -1
 
-export function ScreenTab({ conn, visible, schedule, canInput, canOpen }: Props) {
+export function ScreenTab({ conn, visible, schedule, canInput, canOpen, canUnlock }: Props) {
   const [picture, setPicture] = useState<Picture | undefined>()
   const [loading, setLoading] = useState(false)
   const [notice, setNotice] = useState<Notice | undefined>()
@@ -246,6 +249,7 @@ export function ScreenTab({ conn, visible, schedule, canInput, canOpen }: Props)
       <p className="desk-note" role={notice ? (notice.error ? 'alert' : 'status') : undefined}>
         {notice?.text}
       </p>
+      {canUnlock && <ScreenUnlock send={send} />}
       {canInput && <ScreenKeys send={send} />}
       <ScreenText
         send={send}

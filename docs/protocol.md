@@ -286,18 +286,14 @@ Features today:
 | `status`         | `status.get`                                                            | `status.info`, or `error` with code `failed`                             |
 | `link`           | `link.open` with the `url`                                              | `ok` once the default browser was started, or `error` with code `failed` |
 | `term.text`      | `term.read`, `term.line`                                                | `term.text`, or `error` (see "Terminal text")                            |
+| `screen`         | `screen.get`                                                            | `screen.part` messages, then `screen.image`, or `error`                  |
+| `input`          | `input.mouse`, `input.drag`, `input.scroll`, `input.text`, `input.keys` | `ok`, or `error`                                                         |
+| `open.path`      | `open.path`, `open.place`                                               | `ok`, or `error`                                                         |
+| `unlock`         | `desk.unlock`                                                           | `ok` once the Default desktop is back, or `error` (see "Windows helper") |
 | `devices`        | `dev.get`                                                               | `dev.list` (see "Devices and activity")                                  |
 | `devices.manage` | `dev.disconnect`, `dev.remove`                                          | `ok`, or `error` with code `forbidden` or `unknown`                      |
 | `term.owner`     | `term.who`                                                              | `term.owners`                                                            |
 | `activity`       | `activity.get`                                                          | `activity.list`                                                          |
-| Name             | Phone sends                                                             | Agent answers                                                            |
-| -----------      | ----------------------------------------------------------------------- | ------------------------------------------------------------------------ |
-| `status`         | `status.get`                                                            | `status.info`, or `error` with code `failed`                             |
-| `link`           | `link.open` with the `url`                                              | `ok` once the default browser was started, or `error` with code `failed` |
-| `term.text`      | `term.read`, `term.line`                                                | `term.text`, or `error` (see "Terminal text")                            |
-| `screen`         | `screen.get`                                                            | `screen.part` messages, then `screen.image`, or `error`                  |
-| `input`          | `input.mouse`, `input.drag`, `input.scroll`, `input.text`, `input.keys` | `ok`, or `error`                                                         |
-| `open.path`      | `open.path`, `open.place`                                               | `ok`, or `error`                                                         |
 
 `status.info` has the seconds since Windows (or the laptop) started, and the battery of the first battery, or `null` for a desktop.
 The phone asks when it connects and then every 60 seconds while the app is open and visible.
@@ -332,7 +328,7 @@ A phone that is not the owner is refused even for an id that does not exist, so 
 `activity.list` has `entries`, newest first, at most 200, each `{ at, id, name, action, detail }`.
 `at` is in milliseconds, `id` and `name` are those of the device, `action` is a name such as `file.received` and `detail` is a short text (up to 100 characters) or empty.
 `action` is any name of 1 to 32 characters of `a-z`, `0-9`, `.` and `-`, and the phone shows a name it does not know as it is, so a newer laptop never ends the session of an older phone.
-The names today: `paired`, `unlocked`, `locked`, `connected`, `disconnected`, `terminal.opened` (detail: the shell), `terminal.closed`, `file.sent` and `file.received` (detail: the size), `clip.read`, `clip.written`, `clip.history`, `link.opened` (detail: the host), `power` (detail: the action), `screen.viewed`, `click.sent` (detail: `click`, `right`, `double`, `move`, `drag` or `scroll`), `keys.sent`, `text.typed` (detail: the number of characters), `path.opened` (detail: the place name for `open.place`, otherwise empty), `dropped` and `removed` (detail: who did it).
+The names today: `paired`, `unlocked`, `locked`, `connected`, `disconnected`, `terminal.opened` (detail: the shell), `terminal.closed`, `file.sent` and `file.received` (detail: the size), `clip.read`, `clip.written`, `clip.history`, `link.opened` (detail: the host), `power` (detail: the action), `screen.viewed`, `click.sent` (detail: `click`, `right`, `double`, `move`, `drag` or `scroll`), `keys.sent`, `text.typed` (detail: the number of characters), `laptop.unlocked` (nothing about the PIN), `path.opened` (detail: the place name for `open.place`, otherwise empty), `dropped` and `removed` (detail: who did it).
 `activity.get` with `device` lists only that device.
 A status read is never logged, and nothing the log holds is content: no text, file name, link beyond its host, or screen data.
 
@@ -390,3 +386,38 @@ After `ok` the phone takes a new picture, after about 400 ms.
 The agent checks that the path exists (`error` with code `not_found` if not), converts it with `wslpath`, and opens a folder in File Explorer or a file in its default program, as one argument and never through a shell.
 The answer is `ok` or `error` with code `failed`. Both requests count as use of the phone.
 The log says only that a path was opened.
+
+## Windows helper
+
+The optional Windows helper (see `docs/design.md`) adds one feature and changes what two others can reach.
+Nothing on the wire changes for `screen` and `input`: the same messages, the same limits, the same errors.
+With the helper they also work on the lock screen, on a User Account Control prompt and on elevated windows, so `desktop_locked` and `input_blocked` stop appearing.
+Without it, or when its service is not running, the agent uses PowerShell as before and answers the same plain errors.
+
+The feature `unlock` is listed only while the helper answers and a PIN is stored.
+The agent looks again when it answers `features.get`, so the phone sees a helper installed or a PIN stored since the last connection.
+A phone sends `desk.unlock` only when `unlock` is listed.
+It is a user action: it extends the unlock, and the request has only `t` and `re`, so no PIN ever passes through the phone, the relay or WSL.
+The agent answers `ok` once the Default desktop was back within a few seconds of typing the PIN, or `error` with one of these codes:
+
+| Code            | Meaning                                                                         |
+| --------------- | ------------------------------------------------------------------------------- |
+| `forbidden`     | the device is not the owner device                                              |
+| `unlock_failed` | the PIN was typed but the desktop did not come back                             |
+| `uac_prompt`    | a User Account Control prompt is showing, not the lock screen, so nothing typed |
+| `no_pin`        | no PIN is stored                                                                |
+| `no_desktop`    | there is no lock screen to unlock                                               |
+| `no_helper`     | the helper stopped answering                                                    |
+| `unsupported`   | `unlock` is not listed, or the laptop is not Windows                            |
+| `failed`        | anything else                                                                   |
+
+On a desktop that is already unlocked the answer is `ok` and nothing is typed.
+The agent logs only that an unlock was asked for, never the PIN or any part of it.
+
+The agent talks to the helper through the client mode of the helper's exe, which it runs from WSL: `copypasta-helper.exe client` with one JSON request on standard input and one JSON reply on standard output.
+The exe sends the request over the named pipe `\\.\pipe\copypasta-helper`, which only SYSTEM and the user who installed the helper may open.
+Requests are `{"op":"status"}`, `{"op":"capture"}`, `{"op":"unlock"}` and `{"op":"input","ops":[...]}`, where `ops` are the triples the agent already plans for the PowerShell input script (kind and two numbers).
+The service accepts nothing else: unknown operations and fields, numbers out of range, key codes outside the fixed list, more than 30,000 numbers, waits over 1 s each or 5 s together, and requests over 400,000 bytes are refused with `{"ok":false,"code":"bad_request"}`.
+A reply is `{"ok":true,...}` or `{"ok":false,"code":"..."}`.
+The code `unavailable` is made by the client when it cannot reach the service, and `no_session` by the service when nobody is signed in at the console; the agent treats both as "no helper" and falls back to PowerShell.
+`status` answers `pin`, `capture` answers the geometry of the picture and the JPEG in base64, and `unlock` answers `unlocked`.

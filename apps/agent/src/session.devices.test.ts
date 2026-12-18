@@ -571,3 +571,28 @@ describe('activity log of the screen, input and path features', () => {
     expect(lines(rig)).toEqual([])
   })
 })
+
+describe('unlocking the laptop', () => {
+  it('follows the owner device, and the log says who asked and nothing more', async () => {
+    const rig = await makeRig({ activity: true, features: ['screen', 'unlock'] })
+    const first = await rig.addDevice('My Pixel', 0, rig.timers.now() - MIN)
+    const second = await rig.addDevice('Tablet')
+    await rig.agent.setOwner(second.device.id)
+    await first.ready()
+    await first.next()
+    await first.sendMessage({ t: 'desk.unlock', re: 'u' })
+    expect(await first.nextOfKind('error')).toMatchObject({ code: 'forbidden' })
+    expect(rig.activity?.list().some((e) => e.action === 'laptop.unlocked')).toBe(false)
+    await second.ready()
+    await second.next()
+    await second.sendMessage({ t: 'desk.unlock', re: 'u' })
+    expect(await second.nextOfKind('ok')).toEqual({ t: 'ok', re: 'u' })
+    expect(rig.activity?.list()[0]).toEqual({
+      at: rig.timers.now(),
+      id: second.device.id,
+      name: 'Tablet',
+      action: 'laptop.unlocked',
+      detail: '',
+    })
+  })
+})

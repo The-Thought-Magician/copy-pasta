@@ -163,6 +163,26 @@ describe('buildSystem', () => {
     expect(laptop.paths).toBeDefined()
   })
 
+  it('lists unlock on WSL only after the helper says a PIN is stored', async () => {
+    const { fake, system } = build('wsl')
+    const { laptop } = system
+    fake.results.push({ code: 0, stdout: '{"ok":true,"pin":true}', stderr: '' })
+    await laptop.refresh?.()
+    expect(laptop.features).toEqual(['status', 'link', 'screen', 'input', 'open.path', 'unlock'])
+    fake.results.push({ code: 0, stdout: '{"ok":false,"code":"unavailable"}', stderr: '' })
+    await laptop.refresh?.()
+    expect(laptop.features).toEqual(['status', 'link', 'screen', 'input', 'open.path'])
+    fake.results.push({ code: 0, stdout: '{"ok":true,"unlocked":true}', stderr: '' })
+    await laptop.unlock?.()
+    expect(fake.calls.at(-1)?.file).toBe('/mnt/c/Program Files/copy-pasta/copypasta-helper.exe')
+  })
+
+  it('has no unlock on Linux and macOS', () => {
+    const { laptop } = build('linux').system
+    expect(laptop.refresh).toBeUndefined()
+    expect(laptop.unlock).toBeUndefined()
+  })
+
   it('reads the status and opens links through Windows on WSL', async () => {
     const { fake, system } = build('wsl')
     fake.results.push({ code: 0, stdout: '60\nnone\n', stderr: '' })

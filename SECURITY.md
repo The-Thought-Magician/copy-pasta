@@ -14,5 +14,24 @@ Activity log: the laptop keeps the newest 1000 actions in `~/.config/copy-pasta/
 It holds the time, the phone and what it did, never typed text, clipboard text, file contents, file names, links beyond the host, or screen data.
 An unlocked paired phone can run terminals, read and write the clipboard, send and receive files, power the laptop off, and, on Windows, see the whole screen and use the mouse and keyboard like the person at the laptop.
 Before the unlock it can do none of this, and the laptop sends no screen picture or other laptop content to a locked phone.
-Windows does not let injected input reach the lock screen, User Account Control prompts or Ctrl+Alt+Del, and the program does not try to get around that.
+Windows does not let injected input reach the lock screen, User Account Control prompts or Ctrl+Alt+Del, and the program does not try to get around that, unless you install the optional Windows helper described below.
 If a paired phone is lost, run `copypasta revoke <id>`.
+
+## The Windows helper (optional)
+
+`copypasta helper install` puts a small service on Windows that runs as LocalSystem.
+It exists to get past exactly the protections above, so installing it removes them.
+Install it only if you accept the following.
+
+- With the helper installed, any program that runs as your Windows user can ask it to click "Yes" on a User Account Control prompt, or to unlock the screen.
+  Its named pipe is open to SYSTEM and to the user who installed it, and a program running as that user is that user.
+  UAC therefore no longer protects you from programs you run.
+- A paired, unlocked phone can see and control the secure desktop and administrator windows, so it can do anything an administrator can.
+- The unlock PIN is stored encrypted with DPAPI in the machine scope, in a file that only SYSTEM can read, in a folder that only SYSTEM and administrators can enter.
+  An administrator can still take the file and decrypt it, so anyone who is an administrator on this computer can recover the PIN.
+- Limiting the unlock to the owner device is a guard in the app, not a boundary.
+  A device that has a terminal can run the helper's client from it, and so can any program of yours.
+- The PIN is never sent to the phone, the relay or WSL, never put on a command line, and never logged.
+  The phone sends only "unlock", and the helper types the PIN on the lock screen itself, and only when it sees the lock screen, never over a UAC prompt.
+- The service checks every request against a fixed list, but it trusts every caller that can open the pipe.
+- `copypasta helper uninstall` removes the service, its files and the PIN, and puts the sleep and hibernate settings back as they were.

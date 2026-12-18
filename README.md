@@ -32,9 +32,15 @@ Everything between them is encrypted end to end, so the server in the middle can
 - **Activity:** the laptop keeps a log of what each phone did, with the time and the phone's name, never the contents.
   Any unlocked phone can read the newest 200 entries on the Devices screen, filtered by phone.
 - **Screen (Windows):** see the whole desktop, all monitors, as a picture that you refresh, and use it like the person at the laptop. Tap to click, tap twice to double click, right click, drag, scroll, type text, and press keys and combinations such as Ctrl+C, Alt+Tab or Win+E.
-  Windows does not allow input on the lock screen, on User Account Control prompts or on Ctrl+Alt+Del, and the phone says so.
+  Without the optional Windows helper, Windows does not allow input on the lock screen, on User Account Control prompts or on Ctrl+Alt+Del, and the phone says so.
+  With the helper installed (see below), the screen and input also reach the lock screen, UAC prompts and administrator windows.
   An unlocked paired phone can now see the screen and control the mouse and keyboard, so lock the phone and revoke a lost one.
   Linux and macOS do not list this, so the phone hides the tab there.
+- **Windows helper (optional, Windows only):** a small service that runs as SYSTEM, installed once with one UAC prompt by `copypasta helper install`.
+  It lets an unlocked phone see and click UAC prompts, the lock screen and administrator windows, and adds an Unlock laptop button that types a PIN that you stored with `copypasta helper set-pin`.
+  It also keeps the laptop awake on mains power.
+  **Read this before you install it:** any program that runs as your Windows user can then ask the helper to click "Yes" on a UAC prompt or to unlock the screen, so UAC no longer protects you from programs you run, and an unlocked paired phone can do anything an administrator can. See `SECURITY.md` and `docs/setup.md`.
+  An Admin PowerShell terminal is not part of it yet.
 - **Open a folder or file (Windows):** type a path, or tap Documents, Downloads, Desktop or the WSL home folder, and the laptop opens it in File Explorer or its default app.
 - **Power:** shut down, restart, sleep, hibernate and lock, each confirmed first. It cannot turn the laptop on.
   The phone shows only what the laptop can do: macOS has no hibernate.
@@ -79,8 +85,8 @@ Be careful with `--dangerously-skip-permissions`, above all in the home folder.
 | `copypasta send-text`              | sends standard input as text             |
 | `copypasta send-text --secret`     | the same, marked as a password           |
 | `copypasta status`                 | shows phones, unlock state and terminals |
+| `copypasta helper <action>`        | manages the optional Windows helper      |
 
-If a paired phone is lost, run `copypasta revoke <id>`: an unlocked phone has full control of the laptop.
 The owner rule only guards the app: a phone with a terminal can run `copypasta revoke` on the laptop too, so it is not a security boundary against a phone that has a shell.
 If a paired phone is lost, run `copypasta revoke <id>`: an unlocked phone has full control of the laptop, including its screen, mouse and keyboard.
 
