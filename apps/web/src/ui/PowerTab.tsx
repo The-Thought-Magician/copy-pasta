@@ -136,7 +136,7 @@ export function PowerTab({ conn }: { conn: Connection }) {
         </p>
       )}
       {open && (
-        <BottomSheet title={`Power — ${name}`} onClose={() => setOpen(false)}>
+        <BottomSheet title={`Power · ${name}`} onClose={() => setOpen(false)}>
           <div className="list">
             {choices.map((choice) => (
               <button

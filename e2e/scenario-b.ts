@@ -702,7 +702,7 @@ export async function scenarioB(chrome: Chrome): Promise<void> {
       const row = page.getByRole('button', { name: 'Power…', exact: true })
       await until('Power enabled', 10_000, () => row.isEnabled())
       await row.click()
-      const sheet = page.getByRole('dialog', { name: /^Power — / })
+      const sheet = page.getByRole('dialog', { name: /^Power · / })
       if (label === 'Shut down') await shot(phone, 'more-power-sheet')
       await sheet.getByRole('button', { name: new RegExp(`^${label}`) }).click()
       if (label === 'Shut down') await shot(phone, 'power-dialog')
@@ -723,7 +723,7 @@ export async function scenarioB(chrome: Chrome): Promise<void> {
     const powerSheet = async (label: string) => {
       await page.getByRole('button', { name: 'Power…', exact: true }).click()
       await page
-        .getByRole('dialog', { name: /^Power — / })
+        .getByRole('dialog', { name: /^Power · / })
         .getByRole('button', { name: new RegExp(`^${label}`) })
         .click()
     }

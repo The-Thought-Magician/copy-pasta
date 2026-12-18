@@ -9,7 +9,7 @@ import { PowerTab } from './PowerTab.tsx'
 // Opens the sheet from the row in More and taps one action.
 async function choose(user: ReturnType<typeof userEvent.setup>, label: string) {
   await user.click(screen.getByRole('button', { name: 'Power…' }))
-  const sheet = screen.getByRole('dialog', { name: 'Power — LAPTOP' })
+  const sheet = screen.getByRole('dialog', { name: 'Power · LAPTOP' })
   await user.click(within(sheet).getByRole('button', { name: new RegExp(`^${label}`) }))
 }
 
@@ -39,7 +39,7 @@ describe('PowerTab', () => {
   it('lists the five actions with a line each, and Shut down and Restart in red', async () => {
     const { user } = setup()
     await user.click(screen.getByRole('button', { name: 'Power…' }))
-    const sheet = screen.getByRole('dialog', { name: 'Power — LAPTOP' })
+    const sheet = screen.getByRole('dialog', { name: 'Power · LAPTOP' })
     const rows = within(sheet).getAllByRole('button')
     expect(rows.map((row) => row.querySelector('.list-label')?.firstChild?.textContent)).toEqual([
       'Shut down',
@@ -101,7 +101,7 @@ describe('PowerTab', () => {
     render(<PowerTab conn={conn} />)
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: 'Power…' }))
-    expect(screen.getByRole('dialog', { name: 'Power — this laptop' })).toBeInTheDocument()
+    expect(screen.getByRole('dialog', { name: 'Power · this laptop' })).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: /^Hibernate/ }))
     expect(screen.getByRole('alertdialog', { name: 'Hibernate this laptop?' })).toBeInTheDocument()
   })

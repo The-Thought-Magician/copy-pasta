@@ -33,11 +33,11 @@ function RerenderPage() {
 describe('BottomSheet', () => {
   it('is a modal dialog named by its title', () => {
     render(
-      <BottomSheet title="Power — LAPTOP" onClose={() => {}}>
+      <BottomSheet title="Power · LAPTOP" onClose={() => {}}>
         <button type="button">One</button>
       </BottomSheet>,
     )
-    const dialog = screen.getByRole('dialog', { name: 'Power — LAPTOP' })
+    const dialog = screen.getByRole('dialog', { name: 'Power · LAPTOP' })
     expect(dialog).toHaveAttribute('aria-modal', 'true')
   })
 

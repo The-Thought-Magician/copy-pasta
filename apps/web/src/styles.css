@@ -1713,7 +1713,7 @@ textarea.desk-field {
   height: var(--s6);
 }
 
-/* A 390 px line holds LAPTOP-IJ0A1RKV, the word and Lock; a 320 px line shortens only the name. */
+/* A 390 px line holds a 15-letter laptop name, the word and Lock; a 320 px line shortens only the name. */
 .topbar {
   gap: var(--s1);
   padding-inline: calc(env(safe-area-inset-left) + 12px) calc(env(safe-area-inset-right) + 12px);
