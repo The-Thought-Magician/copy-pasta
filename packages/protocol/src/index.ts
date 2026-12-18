@@ -55,11 +55,13 @@ export {
   MAX_TEXT,
   WINDOW,
 } from './limits.ts'
+export { MAX_URL, parseLink } from './link.ts'
 export type { FileChunk, SystemInfo } from './messages.ts'
 export {
   AgentMessage,
   decodeMessage,
   encodeMessage,
+  FEATURES_HINT,
   PhoneMessage,
   SYSTEM_HINT,
 } from './messages.ts'

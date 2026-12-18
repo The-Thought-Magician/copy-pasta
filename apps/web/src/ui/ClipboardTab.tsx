@@ -3,12 +3,15 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import type { Connection } from '../net/connection.ts'
 import { ClipboardHistory } from './ClipboardHistory.tsx'
 import { errorText } from './errors.ts'
+import { OpenLink } from './OpenLink.tsx'
 
 type Props = {
   conn: Connection
   clipboard: { writeText(text: string): Promise<void> }
   schedule(task: () => void, ms: number): () => void
   visible: boolean
+  // Set only when the laptop listed "link" in its features.
+  canOpenLinks?: boolean
 }
 
 type Notice = { error: boolean; text: string }
@@ -27,7 +30,7 @@ async function ask<T extends AgentMessage['t']>(
   return reply as Extract<AgentMessage, { t: T }>
 }
 
-export function ClipboardTab({ conn, clipboard, schedule, visible }: Props) {
+export function ClipboardTab({ conn, clipboard, schedule, visible, canOpenLinks }: Props) {
   const [text, setText] = useState('')
   const [password, setPassword] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -134,6 +137,8 @@ export function ClipboardTab({ conn, clipboard, schedule, visible }: Props) {
       <button type="button" className="btn primary block" disabled={busy || !text} onClick={send}>
         {busy ? 'Sending' : 'Send to laptop'}
       </button>
+
+      {canOpenLinks && <OpenLink conn={conn} />}
 
       <h2>From laptop</h2>
       <button type="button" className="btn" onClick={get}>

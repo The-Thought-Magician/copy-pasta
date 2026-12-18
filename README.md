@@ -20,6 +20,8 @@ Everything between them is encrypted end to end, so the server in the middle can
 - **Terminals:** WSL (`zsh`) and PowerShell on Windows, your login shell (`zsh` or `bash`) on Linux and macOS.
   They keep running on the laptop when the phone disconnects.
 - **Claude Code:** runs in those terminals like any other program.
+- **Laptop status:** the top bar shows the battery percent, whether it is charging and how long the laptop has been on, such as `34% · charging · up 2 d`. A desktop shows only the uptime.
+- **Open a link:** type or paste a web link on the phone and the laptop opens it in its default browser. Only `http` and `https` links are accepted.
 - **Power:** shut down, restart, sleep, hibernate and lock, each confirmed first. It cannot turn the laptop on.
   The phone shows only what the laptop can do: macOS has no hibernate.
   Only lock has been tried on a real laptop so far.

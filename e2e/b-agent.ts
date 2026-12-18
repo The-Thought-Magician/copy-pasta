@@ -7,10 +7,12 @@ import { createBus, retryDelay } from '../apps/agent/src/bus.ts'
 import { createClipboard, POWERSHELL } from '../apps/agent/src/clipboard.ts'
 import { createDownloadsFinder } from '../apps/agent/src/downloads.ts'
 import { createInbox } from '../apps/agent/src/inbox.ts'
+import { createWindowsLinks } from '../apps/agent/src/links.ts'
 import { makeLogger } from '../apps/agent/src/log.ts'
 import { openSource } from '../apps/agent/src/outbox.ts'
 import { createPower } from '../apps/agent/src/power.ts'
 import type { Run } from '../apps/agent/src/run.ts'
+import { createWindowsStatus } from '../apps/agent/src/status.ts'
 import { loadConfig, loadIdentity, openDevices, rpIdOf } from '../apps/agent/src/store.ts'
 import type { Terminals } from '../apps/agent/src/terminals.ts'
 import { realTimers } from '../apps/agent/src/timers.ts'
@@ -29,6 +31,8 @@ let history: { enabled: boolean; items: HistoryItem[]; calls: number } = {
   items: [],
   calls: 0,
 }
+let statusReply = '172800\n34 6\n'
+const links: string[] = []
 const power: { file: string; args: readonly string[]; input?: string }[] = []
 const done = { code: 0, stdout: '', stderr: '' }
 
@@ -53,6 +57,7 @@ function historyReply(input: string): string {
 const run: Run = async (file, args, options) => {
   const input = options?.input ?? ''
   if (file === POWERSHELL) {
+    if (input.includes('Win32_Battery')) return { ...done, stdout: statusReply }
     if (input.includes('GetHistoryItemsAsync')) return { ...done, stdout: historyReply(input) }
     if (input.includes('shell:Downloads')) return { ...done, stdout: 'C:\\Users\\e2e\\Downloads\n' }
     if (input.includes('ContainsText()')) {
@@ -71,6 +76,10 @@ const run: Run = async (file, args, options) => {
     }
   }
   if (file === '/usr/bin/wslpath') return { ...done, stdout: `${downloadsDir}\n` }
+  if (file.endsWith('/rundll32.exe') && args[0] === 'url.dll,FileProtocolHandler') {
+    links.push(String(args[1]))
+    return done
+  }
   if (file.endsWith('/shutdown.exe') || file.endsWith('/rundll32.exe')) {
     power.push({ file, args })
     return done
@@ -116,6 +125,11 @@ agent = createAgent({
   terminals: noTerminals,
   clipboard: createClipboard(run),
   power: createPower({ run, wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)) }),
+  laptop: {
+    features: ['status', 'link'],
+    status: createWindowsStatus(run),
+    links: createWindowsLinks(run),
+  },
   inbox,
   openSource,
   verifier: webauthn,
@@ -135,6 +149,7 @@ type Request = {
   secret?: boolean
   path?: string
   enabled?: boolean
+  reply?: string
   items?: HistoryItem[]
 }
 
@@ -160,6 +175,11 @@ async function handle(request: Request): Promise<unknown> {
       return null
     case 'history.calls':
       return history.calls
+    case 'status.set':
+      statusReply = request.reply ?? ''
+      return null
+    case 'links':
+      return links
     case 'power':
       return power
     case 'send-file': {

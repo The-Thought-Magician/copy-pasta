@@ -7,6 +7,7 @@ import {
   decodeMessage,
   encodeControlFrame,
   encodeMessage,
+  FEATURES_HINT,
   type FileChunk,
   fromBase64Url,
   type Identity,
@@ -30,6 +31,7 @@ import type { openSource } from './outbox.ts'
 import { type Pairing, TOKEN_TTL_MS } from './pairing.ts'
 import type { Power } from './power.ts'
 import type { Device, DeviceStore } from './store.ts'
+import type { Laptop } from './system.ts'
 import { createTermControl } from './termctl.ts'
 import type { Terminals } from './terminals.ts'
 import type { Timers } from './timers.ts'
@@ -54,10 +56,19 @@ const GUARDED = new Set([
   'clip.value',
   'clip.list',
   'clip.text',
+  'status.info',
   'file.offer',
   'file.chunk',
 ])
-const PASSIVE = new Set(['file.ack', 'file.chunk', 'file.done', 'file.cancel', 'sys.get'])
+const PASSIVE = new Set([
+  'file.ack',
+  'file.chunk',
+  'file.done',
+  'file.cancel',
+  'sys.get',
+  'features.get',
+  'status.get',
+])
 
 export type Live = {
   key: string
@@ -83,6 +94,7 @@ export type SessionCtx = {
   clipboard: Clipboard
   power: Power
   system: SystemInfo
+  laptop?: Laptop | undefined
   inbox: Inbox
   openSource: typeof openSource
   pairing: Pairing
@@ -218,6 +230,12 @@ export function createSession(ctx: SessionCtx, conn: Uint8Array, target: Target)
       log,
     })
 
+    const features = (): readonly string[] => ctx.laptop?.features ?? []
+
+    function unsupported(re: string): Promise<void> {
+      return post({ t: 'error', code: 'unsupported', message: 'this laptop cannot do that', re })
+    }
+
     async function announce(): Promise<void> {
       if (!ctx.windows.isOpen(current.id)) {
         await post({ t: 'state', unlocked: false, host: ctx.host, terms: [] })
@@ -235,6 +253,7 @@ export function createSession(ctx: SessionCtx, conn: Uint8Array, target: Target)
         token,
       })
       if (ctx.system.os !== 'wsl') await post(SYSTEM_HINT)
+      if (features().length > 0) await post(FEATURES_HINT)
     }
 
     async function unlock(message: Extract<PhoneMessage, { t: 'unlock' }>): Promise<void> {
@@ -343,6 +362,40 @@ export function createSession(ctx: SessionCtx, conn: Uint8Array, target: Target)
         }
         case 'sys.get':
           return post({ t: 'sys.info', re: message.re, ...ctx.system })
+        case 'features.get':
+          return post({ t: 'features.info', re: message.re, features: [...features()] })
+        case 'status.get': {
+          if (!ctx.laptop || !features().includes('status')) return unsupported(message.re)
+          let status: Awaited<ReturnType<Laptop['status']['read']>>
+          try {
+            status = await ctx.laptop.status.read()
+          } catch (error) {
+            log('status.failed', { code: errorCode(error) })
+            return post({
+              t: 'error',
+              code: 'failed',
+              message: 'could not read the laptop status',
+              re: message.re,
+            })
+          }
+          return post({ t: 'status.info', re: message.re, ...status })
+        }
+        case 'link.open': {
+          if (!ctx.laptop || !features().includes('link')) return unsupported(message.re)
+          try {
+            await ctx.laptop.links.open(message.url)
+          } catch (error) {
+            log('link.failed', { code: errorCode(error) })
+            return post({
+              t: 'error',
+              code: 'failed',
+              message: 'could not open the link',
+              re: message.re,
+            })
+          }
+          log('link.opened', { host: new URL(message.url).host, ...who })
+          return post({ t: 'ok', re: message.re })
+        }
         case 'power': {
           if (!ctx.system.power.includes(message.action)) {
             return post({

@@ -1,5 +1,6 @@
 import {
   type AgentMessage,
+  FEATURES_HINT,
   generateIdentity,
   randomId,
   SYSTEM_HINT,
@@ -544,6 +545,88 @@ describe('system information', () => {
     await fireRetry(w)
     await until(() => w.agent.opened.length === 2)
     expect(w.conn.getSnapshot().system).toBeUndefined()
+  })
+})
+
+describe('features', () => {
+  function answerFeatures(agent: FakeAgent, features: string[]) {
+    agent.onMessage = (message, session) => {
+      if (message.t === 'features.get') {
+        void session.send({ t: 'features.info', re: message.re, features })
+      }
+      return true
+    }
+  }
+
+  it('knows nothing from a laptop that sends no hint, and asks nothing', async () => {
+    const w = await connected()
+    await w.agent.last.send({ t: 'ok', re: 'unknown' })
+    expect(w.conn.getSnapshot().features).toBeUndefined()
+    expect(w.agent.last.messages('features.get')).toEqual([])
+  })
+
+  it('does not ask for features after only the system hint', async () => {
+    const w = await connected()
+    await w.agent.last.send(SYSTEM_HINT)
+    await w.agent.last.send({ t: 'ok', re: 'unknown' })
+    expect(w.agent.last.messages('features.get')).toEqual([])
+  })
+
+  it('asks after the hint and keeps the list, names it does not know included', async () => {
+    const w = await connected()
+    answerFeatures(w.agent, ['status', 'link', 'screenshot'])
+    await w.agent.last.send(FEATURES_HINT)
+    await until(() => w.conn.getSnapshot().features !== undefined)
+    expect(w.conn.getSnapshot().features).toEqual(['status', 'link', 'screenshot'])
+  })
+
+  it('asks once however often the hint comes', async () => {
+    const w = await connected()
+    answerFeatures(w.agent, ['status'])
+    await w.agent.last.send(FEATURES_HINT)
+    await until(() => w.conn.getSnapshot().features !== undefined)
+    await w.agent.last.send(FEATURES_HINT)
+    await w.agent.last.send({ t: 'ok', re: 'unknown' })
+    expect(w.agent.last.messages('features.get')).toHaveLength(1)
+  })
+
+  it('asks again at the next hint when the laptop did not answer well', async () => {
+    const w = await connected()
+    w.agent.onMessage = (message, session) => {
+      if (message.t === 'features.get') {
+        void session.send({ t: 'error', re: message.re, code: 'internal', message: 'no' })
+      }
+      return true
+    }
+    await w.agent.last.send(FEATURES_HINT)
+    await until(() => w.agent.last.messages('features.get').length === 1)
+    await until(() => w.conn.getSnapshot().problem === undefined)
+    answerFeatures(w.agent, ['link'])
+    await w.agent.last.send(FEATURES_HINT)
+    await until(() => w.conn.getSnapshot().features !== undefined)
+  })
+
+  it('ignores an answer that is not a feature list', async () => {
+    const w = await connected()
+    w.agent.onMessage = (message, session) => {
+      if (message.t === 'features.get') void session.send({ t: 'ok', re: message.re })
+      return true
+    }
+    await w.agent.last.send(FEATURES_HINT)
+    await until(() => w.agent.last.messages('features.get').length === 1)
+    await w.agent.last.send({ t: 'ok', re: 'later' })
+    expect(w.conn.getSnapshot().features).toBeUndefined()
+  })
+
+  it('forgets them on a new connection', async () => {
+    const w = await connected()
+    answerFeatures(w.agent, ['status'])
+    await w.agent.last.send(FEATURES_HINT)
+    await until(() => w.conn.getSnapshot().features !== undefined)
+    w.agent.last.closeWith(1006)
+    await fireRetry(w)
+    await until(() => w.agent.opened.length === 2)
+    expect(w.conn.getSnapshot().features).toBeUndefined()
   })
 })
 

@@ -128,21 +128,26 @@ Phone to agent:
 | `term.detach`, `term.kill` | `id`                                                                   |
 | `power`                    | `re`, `action` (`shutdown`, `restart`, `sleep`, `hibernate` or `lock`) |
 | `sys.get`                  | `re`                                                                   |
+| `features.get`             | `re`                                                                   |
+| `status.get`               | `re`                                                                   |
+| `link.open`                | `re`, `url` (an `http` or `https` link, see below)                     |
 
 Agent to phone:
 
-| `t`           | Fields                                                                           |
-| ------------- | -------------------------------------------------------------------------------- |
-| `state`       | `unlocked`, `host`, `terms` (list of `{ id, shell }`), and `token` when unlocked |
-| `ok`          | `re`                                                                             |
-| `error`       | `code`, `message`, and `re` when it answers a request                            |
-| `clip.value`  | `text`, `secret`, and `re` when it answers `clip.get`                            |
-| `clip.list`   | `re`, `state`, `items`                                                           |
-| `clip.text`   | `re`, `text` (up to 64 KiB)                                                      |
-| `term.opened` | `re`, `id`                                                                       |
-| `term.output` | `id`, `data`                                                                     |
-| `term.exit`   | `id`                                                                             |
-| `sys.info`    | `re`, `os` (`wsl`, `linux` or `darwin`), `power` (actions), `shells`             |
+| `t`             | Fields                                                                           |
+| --------------- | -------------------------------------------------------------------------------- |
+| `state`         | `unlocked`, `host`, `terms` (list of `{ id, shell }`), and `token` when unlocked |
+| `ok`            | `re`                                                                             |
+| `error`         | `code`, `message`, and `re` when it answers a request                            |
+| `clip.value`    | `text`, `secret`, and `re` when it answers `clip.get`                            |
+| `clip.list`     | `re`, `state`, `items`                                                           |
+| `clip.text`     | `re`, `text` (up to 64 KiB)                                                      |
+| `term.opened`   | `re`, `id`                                                                       |
+| `term.output`   | `id`, `data`                                                                     |
+| `term.exit`     | `id`                                                                             |
+| `sys.info`      | `re`, `os` (`wsl`, `linux` or `darwin`), `power` (actions), `shells`             |
+| `features.info` | `re`, `features` (up to 64 names)                                                |
+| `status.info`   | `re`, `uptime` (seconds), `battery` (`{ percent, charging }` or `null`)          |
 
 Either way:
 
@@ -185,6 +190,46 @@ A phone that gets no `sys.info` offers all five power actions and both shells, a
 A newer agent still refuses a power action it does not list: it answers `error` with code `unsupported` and runs nothing, which is what an older phone sees if it asks for hibernate on a Mac.
 An older phone that opens `powershell` on Linux or macOS gets an `error` with code `failed`.
 `sys.get` does not count as use of the phone, so it does not extend the unlock.
+
+## Features
+
+`sys.info` is strict, so it cannot grow.
+Everything new that the laptop may or may not do is announced through a second hint and a list of names.
+This is the one way to add a feature, and later builders follow it.
+
+An agent that has features sends `{ t: 'ok', re: 'cp-features' }` (`FEATURES_HINT`) right after every `state` that says `unlocked`, on every system, WSL included.
+It comes after the `cp-system` hint on Linux and macOS.
+An older phone has no request with that `re`, so it drops the message.
+A phone that knows it sends `features.get`, once for each connection, and the agent answers `features.info` with the names it supports, for example `["status", "link"]`.
+An agent with no features sends no hint, and answers `features.info` with an empty list.
+A name is 1 to 32 characters of `a-z`, `0-9`, `.` and `-`, starting with a letter; the list has at most 64.
+A phone ignores a name it does not know, and the schema accepts any name, so a newer laptop never ends the session of an older phone.
+
+Rules for a new feature:
+
+- Pick one new name, and add new message types for its requests and answers. Never add a field to an existing message, `features.info` and `status.info` included.
+- The phone sends a feature's requests only if the name is in the list. An older laptop sends no hint, so it is never asked and never ends the session.
+- The agent refuses a request for a feature it did not list: it answers `error` with code `unsupported`.
+- A feature the laptop lacks is hidden on the phone, not shown broken.
+- Answers that carry laptop content are sent only to an unlocked phone and are dropped if it locks first.
+- A request that only reads, and that the phone repeats by itself, must not extend the unlock.
+  `features.get` and `status.get` are of this kind; `link.open` is a user action and does extend it.
+- An answer that needs no data reuses `ok`, and a failure reuses `error`.
+
+Features today:
+
+| Name     | Phone sends                | Agent answers                                                            |
+| -------- | -------------------------- | ------------------------------------------------------------------------ |
+| `status` | `status.get`               | `status.info`, or `error` with code `failed`                             |
+| `link`   | `link.open` with the `url` | `ok` once the default browser was started, or `error` with code `failed` |
+
+`status.info` has the seconds since Windows (or the laptop) started, and the battery of the first battery, or `null` for a desktop.
+The phone asks when it connects and then every 60 seconds while the app is open and visible.
+
+`url` must parse with the WHATWG URL parser, be at most 2048 characters, use `http` or `https`, and have no user name or password.
+Both ends check it, and both use the serialized form (`URL.href`) from then on, so the agent never opens the text it was sent.
+A request that does not pass ends the session like any invalid message.
+The agent starts the default browser with the link as a single argument, never through a shell, and logs that a link was opened with its host only.
 
 ## Files
 

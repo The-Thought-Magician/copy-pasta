@@ -16,6 +16,7 @@ import {
   type AgentMessage as AgentMessageType,
   decodeMessage,
   encodeMessage,
+  FEATURES_HINT,
   type FileChunk,
   PhoneMessage,
   type PhoneMessage as PhoneMessageType,
@@ -54,6 +55,9 @@ const phoneSamples: PhoneMessageType[] = [
   { t: 'power', re: 'r5', action: 'hibernate' },
   { t: 'power', re: 'r5', action: 'lock' },
   { t: 'sys.get', re: 'r6' },
+  { t: 'features.get', re: 'r7' },
+  { t: 'status.get', re: 'r8' },
+  { t: 'link.open', re: 'r9', url: 'https://example.com/a?b=1&c=2' },
 ]
 
 const agentSamples: AgentMessageType[] = [
@@ -81,6 +85,10 @@ const agentSamples: AgentMessageType[] = [
   },
   { t: 'sys.info', re: 'r6', os: 'darwin', power: ['sleep', 'lock'], shells: ['zsh'] },
   { t: 'sys.info', re: 'r6', os: 'wsl', power: [], shells: ['zsh', 'powershell'] },
+  { t: 'features.info', re: 'r7', features: [] },
+  { t: 'features.info', re: 'r7', features: ['status', 'link', 'screenshot.v2'] },
+  { t: 'status.info', re: 'r8', uptime: 172800, battery: { percent: 34, charging: true } },
+  { t: 'status.info', re: 'r8', uptime: 0, battery: null },
 ]
 
 const fileSamples = [
@@ -130,6 +138,72 @@ describe('system hint', () => {
 
   it('is not sent by phones', () => {
     const info = { t: 'sys.info', re: 'r', os: 'linux', power: [], shells: [] }
+    expect(() => decodeMessage(json(info), 'phone')).toThrow(ProtocolError)
+  })
+})
+
+describe('features hint', () => {
+  it('is an ok message that a phone without features support already accepts', () => {
+    expect(FEATURES_HINT).toEqual({ t: 'ok', re: 'cp-features' })
+    expect(FEATURES_HINT.re).not.toBe(SYSTEM_HINT.re)
+    expect(decodeMessage(encodeMessage(FEATURES_HINT), 'agent')).toEqual(FEATURES_HINT)
+    const old = z.strictObject({
+      t: z.literal('ok'),
+      re: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/),
+    })
+    expect(old.safeParse(FEATURES_HINT).success).toBe(true)
+  })
+
+  it('is not a phone message', () => {
+    expect(() => decodeMessage(encodeMessage(FEATURES_HINT), 'phone')).toThrow(ProtocolError)
+  })
+
+  it('lets a feature name that this version does not know through', () => {
+    const info = { t: 'features.info', re: 'r', features: ['notifications', 'approvals.v2'] }
+    expect(decodeMessage(json(info), 'agent')).toEqual(info)
+  })
+
+  it.each([
+    ['upper case name', { t: 'features.info', re: 'r', features: ['Status'] }],
+    ['long name', { t: 'features.info', re: 'r', features: ['a'.repeat(33)] }],
+    ['too many names', { t: 'features.info', re: 'r', features: Array(65).fill('a') }],
+    ['extra field', { t: 'features.info', re: 'r', features: [], x: 1 }],
+    [
+      'battery over 100',
+      { t: 'status.info', re: 'r', uptime: 1, battery: { percent: 101, charging: false } },
+    ],
+    ['negative uptime', { t: 'status.info', re: 'r', uptime: -1, battery: null }],
+    ['fractional uptime', { t: 'status.info', re: 'r', uptime: 1.5, battery: null }],
+    ['no battery field', { t: 'status.info', re: 'r', uptime: 1 }],
+    [
+      'battery extra field',
+      { t: 'status.info', re: 'r', uptime: 1, battery: { percent: 1, charging: false, x: 1 } },
+    ],
+  ])('rejects %s', (_name, message) => {
+    expect(() => decodeMessage(json(message), 'agent')).toThrow(ProtocolError)
+  })
+
+  it.each([
+    ['file url', 'file:///etc/passwd'],
+    ['credentials', 'https://user:pass@example.com/'],
+    ['not a url', 'example.com'],
+    ['too long', `https://example.com/${'a'.repeat(2048)}`],
+  ])('rejects link.open with %s', (_name, url) => {
+    expect(() => decodeMessage(json({ t: 'link.open', re: 'r', url }), 'phone')).toThrow(
+      ProtocolError,
+    )
+  })
+
+  it('hands the receiver the serialized form of a link', () => {
+    const message = { t: 'link.open', re: 'r', url: 'HTTPS://Example.com/a b' }
+    expect(decodeMessage(json(message), 'phone')).toEqual({
+      ...message,
+      url: 'https://example.com/a%20b',
+    })
+  })
+
+  it('does not accept the agent-only messages from a phone', () => {
+    const info = { t: 'status.info', re: 'r', uptime: 1, battery: null }
     expect(() => decodeMessage(json(info), 'phone')).toThrow(ProtocolError)
   })
 })

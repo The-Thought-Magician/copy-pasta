@@ -58,6 +58,31 @@ export async function scenarioB(chrome: Chrome): Promise<void> {
     await connected(page, hostname())
     step('paired and unlocked against the real agent modules')
 
+    const topBar = page.locator('.laptop-line')
+    await until(
+      'battery and uptime in the top bar',
+      10_000,
+      async () => (await topBar.innerText().catch(() => '')) === '34% · charging · up 2 d',
+    )
+    assert.match(await page.getByRole('status').first().innerText(), /^Connected to /)
+    await shot(phone, 'clipboard-top-bar', '.statusbar')
+    step('top bar: battery, charging and Windows uptime from the fake PowerShell')
+
+    const link = page.getByLabel('Link to open')
+    const openLink = page.getByRole('button', { name: 'Open on laptop' })
+    const target = 'https://example.com/a?b=1&c=2%20d#frag'
+    await link.fill('example.com/no-scheme')
+    await openLink.click()
+    await page.getByRole('alert').filter({ hasText: 'Only web links' }).waitFor({ timeout: 10_000 })
+    assert.deepEqual(await ask<string[]>('links'), [])
+    await link.fill(target)
+    await openLink.click()
+    await page.getByText('Opened on the laptop.').waitFor({ timeout: 10_000 })
+    assert.deepEqual(await ask<string[]>('links'), [target])
+    assert.equal(await link.inputValue(), '')
+    await shot(phone, 'clipboard-open-link', '.laptop-line')
+    step('open on laptop: a refused link is not sent, a valid one reaches rundll32 untouched')
+
     const typed = page.getByLabel('Text to send')
     const clip = () => ask<{ text: string; secret: boolean }>('clip.get')
     await typed.fill(UNICODE)

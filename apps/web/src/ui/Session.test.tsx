@@ -25,8 +25,51 @@ function setup() {
     onForget,
   }
   const view = render(<Session services={services} />)
-  return { conn, files, viewport, onForget, view, user: userEvent.setup() }
+  return { conn, files, viewport, onForget, view, scheduler, user: userEvent.setup() }
 }
+
+describe('laptop features', () => {
+  it('asks nothing and shows no status or link field from a laptop that lists no features', () => {
+    const { conn } = setup()
+    expect(conn.waiting).toHaveLength(0)
+    expect(screen.queryByLabelText('Link to open')).toBeNull()
+    expect(document.querySelector('.laptop-line')).toBeNull()
+  })
+
+  it('shows the status in the top bar when the laptop lists status', async () => {
+    const { conn } = setup()
+    act(() => conn.set({ features: ['status'] }))
+    expect(conn.last.message).toEqual({ t: 'status.get', re: 'r1' })
+    await act(async () =>
+      conn.last.resolve({
+        t: 'status.info',
+        re: 'r1',
+        uptime: 2 * 86400,
+        battery: { percent: 34, charging: true },
+      }),
+    )
+    expect(screen.getByText('34% · charging · up 2 d')).toBeInTheDocument()
+    expect(screen.queryByLabelText('Link to open')).toBeNull()
+  })
+
+  it('shows the link field when the laptop lists link, and asks for no status', () => {
+    const { conn } = setup()
+    act(() => conn.set({ features: ['link', 'something-new'] }))
+    expect(screen.getByLabelText('Link to open')).toBeInTheDocument()
+    expect(conn.waiting).toHaveLength(0)
+  })
+
+  it('stops asking and hides the status when the phone locks', async () => {
+    const { conn, scheduler } = setup()
+    act(() => conn.set({ features: ['status'] }))
+    await act(async () =>
+      conn.last.resolve({ t: 'status.info', re: 'r1', uptime: 100, battery: null }),
+    )
+    act(() => conn.set({ status: 'locked' }))
+    expect(document.querySelector('.laptop-line')).toBeNull()
+    expect(scheduler.pending).toHaveLength(0)
+  })
+})
 
 describe('Session', () => {
   it('shows the four tabs once connected, with Clipboard first', () => {

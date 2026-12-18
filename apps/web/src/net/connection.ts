@@ -6,6 +6,7 @@ import {
   decodeMessage,
   encodeControlFrame,
   encodeMessage,
+  FEATURES_HINT,
   type FileChunk,
   type PhoneHandshake,
   type PhoneMessage,
@@ -37,6 +38,8 @@ export type Snapshot = {
   problem: Problem | undefined
   // Set only when the laptop says what it runs on. Without it the phone offers everything, as it always did.
   system: SystemInfo | undefined
+  // Set only when the laptop lists what it can do. Without it the phone asks for nothing beyond the basics.
+  features: readonly string[] | undefined
 }
 
 export type Connection = {
@@ -116,8 +119,10 @@ export function createConnection(deps: ConnectionDeps): Connection {
     unlocking: false,
     problem: undefined,
     system: undefined,
+    features: undefined,
   }
   let asked = false
+  let askedFeatures = false
   let token = credentials.token
   let session: Session | undefined
   let generation = 0
@@ -237,8 +242,22 @@ export function createConnection(deps: ConnectionDeps): Connection {
     )
   }
 
+  function learnFeatures(): void {
+    if (askedFeatures) return
+    askedFeatures = true
+    request((re) => ({ t: 'features.get', re })).then(
+      (answer) => {
+        if (answer.t === 'features.info') update({ features: answer.features })
+      },
+      () => {
+        askedFeatures = false
+      },
+    )
+  }
+
   function dispatch(message: AgentMessage | FileChunk): void {
     if (message.t === 'ok' && message.re === SYSTEM_HINT.re) learnSystem()
+    if (message.t === 'ok' && message.re === FEATURES_HINT.re) learnFeatures()
     if (message.t === 'state') {
       attempt = 0
       session?.cancelTimeout()
@@ -305,10 +324,12 @@ export function createConnection(deps: ConnectionDeps): Connection {
       return
     }
     asked = false
+    askedFeatures = false
     update({
       status: snapshot.status === 'offline' ? 'offline' : 'connecting',
       unlocking: false,
       system: undefined,
+      features: undefined,
     })
     let handshake: PhoneHandshake
     try {

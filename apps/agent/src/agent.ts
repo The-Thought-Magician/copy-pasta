@@ -20,7 +20,7 @@ import {
   type Target,
 } from './session.ts'
 import type { DeviceStore } from './store.ts'
-import { WSL_SYSTEM } from './system.ts'
+import { type Laptop, WSL_SYSTEM } from './system.ts'
 import type { Terminals } from './terminals.ts'
 import type { Timers } from './timers.ts'
 import type { Held, SendJob } from './transfers.ts'
@@ -41,6 +41,7 @@ export type AgentDeps = {
   clipboard: Clipboard
   power: Power
   system?: SystemInfo
+  laptop?: Laptop
   inbox: Inbox
   openSource: typeof openSource
   verifier: Verifier

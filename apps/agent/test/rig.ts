@@ -23,6 +23,7 @@ import type { History, HistoryText } from '../src/clipboard.ts'
 import { createInbox, type Inbox } from '../src/inbox.ts'
 import { makeLogger } from '../src/log.ts'
 import { openSource } from '../src/outbox.ts'
+import type { LaptopStatus } from '../src/status.ts'
 import { type Device, type DeviceStore, openDevices } from '../src/store.ts'
 import { type Verifier, webauthn } from '../src/webauthn.ts'
 import { FakeTerminals, FakeTimers } from './fakes.ts'
@@ -82,6 +83,32 @@ export class FakePower {
   }
 }
 
+export class FakeLaptop {
+  features: readonly string[]
+  reads = 0
+  opened: string[] = []
+  statusValue: LaptopStatus = { uptime: 172_800, battery: { percent: 34, charging: true } }
+  statusFailure: Error | undefined
+  linkFailure: Error | undefined
+  status = {
+    read: async () => {
+      this.reads += 1
+      if (this.statusFailure) throw this.statusFailure
+      return this.statusValue
+    },
+  }
+  links = {
+    open: async (href: string) => {
+      if (this.linkFailure) throw this.linkFailure
+      this.opened.push(href)
+    },
+  }
+
+  constructor(features: readonly string[]) {
+    this.features = features
+  }
+}
+
 export type Rig = Awaited<ReturnType<typeof makeRig>>
 
 export async function makeRig(
@@ -91,6 +118,7 @@ export async function makeRig(
     wrapVerifier?: (verifier: Verifier) => Verifier
     wrapOpenSource?: (open: typeof openSource) => typeof openSource
     system?: SystemInfo
+    features?: readonly string[]
   } = {},
 ) {
   const dir = await scratchDir()
@@ -101,6 +129,7 @@ export async function makeRig(
   const terminals = new FakeTerminals()
   const clipboard = new FakeClipboard()
   const power = new FakePower()
+  const laptop = new FakeLaptop(options.features ?? [])
   const lines: string[] = []
   const log = makeLogger((line) => lines.push(line))
   const inbox = (options.wrapInbox ?? ((plain: Inbox) => plain))(
@@ -131,6 +160,7 @@ export async function makeRig(
     newId: () => toBase64Url(randomBytes(16)),
     maxConnections: options.maxConnections ?? 16,
     ...(options.system ? { system: options.system } : {}),
+    ...(options.features ? { laptop } : {}),
   })
 
   async function nextPublished(conn: string, after: number): Promise<ToConn> {
@@ -157,6 +187,7 @@ export async function makeRig(
     terminals,
     clipboard,
     power,
+    laptop,
     lines,
     inbox,
     agent,

@@ -1,8 +1,10 @@
 import type { SystemInfo } from '@copy-pasta/protocol'
 import { type Clipboard, createClipboard } from './clipboard.ts'
 import { createDownloadsFinder } from './downloads.ts'
+import { createUnixLinks, createWindowsLinks, type Links } from './links.ts'
 import { createPower, type Power } from './power.ts'
 import type { Run } from './run.ts'
+import { createUnixStatus, createWindowsStatus, type Status } from './status.ts'
 import { defaultCommands, type Shell, type ShellCommand } from './terminals.ts'
 import { createUnixClipboard } from './unixclip.ts'
 import { createUnixDownloads } from './unixdownloads.ts'
@@ -10,6 +12,8 @@ import { createUnixPower } from './unixpower.ts'
 
 export type Os = SystemInfo['os']
 type Commands = Partial<Record<Shell, ShellCommand>>
+
+const FEATURES = ['status', 'link']
 
 export const WSL_SYSTEM: SystemInfo = {
   os: 'wsl',
@@ -39,12 +43,16 @@ export function unixCommands(
   return shell ? { zsh: { argv: [shell, '-l'], cwd: home } } : {}
 }
 
+// What the phone may ask for beyond the basics. See docs/protocol.md, "Features".
+export type Laptop = { features: readonly string[]; status: Status; links: Links }
+
 export type System = {
   info: SystemInfo
   clipboard: Clipboard
   power: Power
   downloads: () => Promise<string>
   commands: Commands
+  laptop: Laptop
 }
 
 export type SystemDeps = {
@@ -64,6 +72,11 @@ export function buildSystem(os: Os, { run, wait, env, home, uid, exists }: Syste
       power: createPower({ run, wait }),
       downloads: createDownloadsFinder(run),
       commands: defaultCommands(home),
+      laptop: {
+        features: FEATURES,
+        status: createWindowsStatus(run),
+        links: createWindowsLinks(run),
+      },
     }
   }
   const commands = unixCommands(os, env, home, exists)
@@ -80,5 +93,10 @@ export function buildSystem(os: Os, { run, wait, env, home, uid, exists }: Syste
     power: createUnixPower(os, { run, wait, uid }),
     downloads: createUnixDownloads(os, { run, home, env }),
     commands,
+    laptop: {
+      features: FEATURES,
+      status: createUnixStatus(os, { run, root: '/', now: Date.now }),
+      links: createUnixLinks(os, run, env),
+    },
   }
 }

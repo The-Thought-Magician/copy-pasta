@@ -99,6 +99,7 @@ async function serve(): Promise<void> {
     clipboard: system.clipboard,
     power: system.power,
     system: system.info,
+    laptop: system.laptop,
     inbox,
     openSource,
     verifier: webauthn,
