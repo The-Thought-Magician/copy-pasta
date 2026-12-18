@@ -97,11 +97,12 @@ describe('the helper source: the pipe', () => {
     expect(client).toContain('catch (Exception) { reply = Json.Fail("unavailable"); }')
   })
 
-  it('accepts a server only if it runs the installed exe and, when its token can be read, is SYSTEM', () => {
+  it('accepts a server only if it is the running process of the copypasta-helper service', () => {
     const check = body('public static bool ServerIsHelper', 'static bool Send(INPUT[] inputs)')
     expect(check).toContain('GetNamedPipeServerProcessId')
-    expect(check).toContain('QueryFullProcessImageName')
-    expect(check).toContain('Paths.ProgramExe')
-    expect(check).toContain('WellKnownSidType.LocalSystemSid')
+    expect(check).toContain('OpenService(manager, Paths.ServiceName, 0x4)')
+    expect(check).toContain('BitConverter.ToUInt32(status, 4) == 4')
+    expect(check).toContain('BitConverter.ToUInt32(status, 28) == pid')
+    expect(check).not.toContain('OpenProcess')
   })
 })
