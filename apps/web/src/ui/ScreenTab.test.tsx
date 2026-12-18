@@ -538,7 +538,7 @@ describe('the size of the room', () => {
 
 describe('another monitor', () => {
   it('puts the pointer back in the middle and undoes the zoom', async () => {
-    const { conn, user, scheduler } = setup({ canMonitors: true })
+    const { conn, user, scheduler } = setup()
     await act(async () =>
       conn.waiting[0]?.resolve({
         t: 'mon.list',
