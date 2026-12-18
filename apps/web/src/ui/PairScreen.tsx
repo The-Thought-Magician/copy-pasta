@@ -8,11 +8,16 @@ type Props = {
   camera: Camera
   pair(text: string, onCode: (code: string) => void): { done: Promise<PairResult>; cancel(): void }
   onPaired(): void
+  // Set when adding another laptop, so the user can go back to the one they were using.
+  onCancel?: (() => void) | undefined
+  notice?: string | undefined
 }
 
 const FAILURES: Record<Exclude<PairFailure, 'cancelled'>, string> = {
   invalid: 'That code is not valid. Run copypasta pair again and use the new code.',
   expired: 'That code has expired. Run copypasta pair on the laptop to get a new one.',
+  elsewhere:
+    'That code is for a different copy-pasta address. This app can only pair laptops that use this same address.',
   'passkey-cancelled': 'The passkey was cancelled. Tap Pair to try again.',
   'passkey-failed': 'The passkey could not be created. Try again.',
   unsupported: 'This browser cannot create passkeys. Open copy-pasta from the home screen.',
@@ -38,7 +43,7 @@ function spaced(code: string): string {
   return `${code.slice(0, 3)} ${code.slice(3)}`
 }
 
-export function PairScreen({ initialCode, camera, pair, onPaired }: Props) {
+export function PairScreen({ initialCode, camera, pair, onPaired, onCancel, notice }: Props) {
   const [code, setCode] = useState(initialCode ?? '')
   const [scanning, setScanning] = useState(false)
   const [scanned, setScanned] = useState(false)
@@ -94,7 +99,11 @@ export function PairScreen({ initialCode, camera, pair, onPaired }: Props) {
 
   return (
     <main className="panel">
-      <h1>Pair with your laptop</h1>
+      <h1>{onCancel ? 'Add a laptop' : 'Pair with your laptop'}</h1>
+      {notice && <p role="status">{notice}</p>}
+      {onCancel && (
+        <p>The laptop must use this same copy-pasta address. Your other laptops stay paired.</p>
+      )}
       <p>
         On the laptop run <code>copypasta pair</code>, then scan the QR code it shows or paste the
         code.
@@ -146,6 +155,11 @@ export function PairScreen({ initialCode, camera, pair, onPaired }: Props) {
       <button type="button" className="btn primary" disabled={!code.trim()} onClick={start}>
         Pair
       </button>
+      {onCancel && (
+        <button type="button" className="btn" onClick={onCancel}>
+          Cancel
+        </button>
+      )}
     </main>
   )
 }

@@ -5,10 +5,11 @@ import { SettingsPanel } from './SettingsPanel.tsx'
 
 async function setup() {
   const onForget = vi.fn()
-  render(<SettingsPanel onForget={onForget} />)
+  const onAdd = vi.fn()
+  render(<SettingsPanel onForget={onForget} onAdd={onAdd} />)
   const user = userEvent.setup()
   await user.click(screen.getByText('Settings'))
-  return { onForget, user }
+  return { onForget, onAdd, user }
 }
 
 describe('SettingsPanel devices entry', () => {
@@ -19,7 +20,7 @@ describe('SettingsPanel devices entry', () => {
 
   it('opens the devices screen', async () => {
     const onDevices = vi.fn()
-    render(<SettingsPanel onForget={vi.fn()} onDevices={onDevices} />)
+    render(<SettingsPanel onForget={vi.fn()} onAdd={vi.fn()} onDevices={onDevices} />)
     const user = userEvent.setup()
     await user.click(screen.getByText('Settings'))
     await user.click(screen.getByRole('button', { name: 'Devices and activity' }))
@@ -46,5 +47,14 @@ describe('SettingsPanel', () => {
       within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Forget' }),
     )
     expect(onForget).toHaveBeenCalledOnce()
+  })
+
+  it('adds a laptop, and says it must use this same address', async () => {
+    const { onAdd, user } = await setup()
+    expect(screen.getByText(/same copy-pasta address/)).toHaveTextContent(
+      'another copy-pasta deployment',
+    )
+    await user.click(screen.getByRole('button', { name: 'Add a laptop' }))
+    expect(onAdd).toHaveBeenCalledOnce()
   })
 })

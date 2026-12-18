@@ -1,10 +1,16 @@
 import { describe, expect, it, vi } from 'vitest'
+import type { Shared } from '../share.ts'
 import { installWorker } from './worker.ts'
 
 type Handler = (event: never) => void
 
 function setup(
-  options: { cached?: Record<string, string>; networkFails?: boolean; oldCaches?: string[] } = {},
+  options: {
+    cached?: Record<string, string>
+    networkFails?: boolean
+    oldCaches?: string[]
+    keepFails?: boolean
+  } = {},
 ) {
   const handlers = new Map<string, Handler>()
   const store = new Map<string, Map<string, string>>()
@@ -50,26 +56,42 @@ function setup(
     fetch: fetchMock,
     location: { origin: 'https://paste.example.com' },
   }
-  installWorker(scope, { version: 'v7', shell: ['/', '/assets/app.js'] })
+  const kept: Shared[] = []
+  const shares = {
+    put: vi.fn(async (item: Shared) => {
+      if (options.keepFails) throw new Error('full')
+      kept.push(item)
+    }),
+  }
+  installWorker(scope, {
+    version: 'v7',
+    shell: ['/', '/assets/app.js'],
+    shares,
+    now: () => 42,
+  })
   const waitFor = async (type: string) => {
     let pending: Promise<unknown> | undefined
     handlers.get(type)?.({ waitUntil: (p: Promise<unknown>) => (pending = p) } as never)
     await pending
   }
-  const request = (url: string, init: { method?: string; mode?: string } = {}) => {
+  const request = (
+    url: string,
+    init: { method?: string; mode?: string; form?: () => Promise<FormData> } = {},
+  ) => {
     let response: Promise<Response> | undefined
     const event = {
       request: {
         url: `https://paste.example.com${url}`,
         method: init.method ?? 'GET',
         mode: init.mode ?? 'no-cors',
+        formData: init.form ?? (async () => new FormData()),
       },
       respondWith: (p: Promise<Response>) => (response = p),
     }
     handlers.get('fetch')?.(event as never)
     return response
   }
-  return { scope, store, waitFor, request, fetchMock, handlers }
+  return { scope, store, waitFor, request, fetchMock, handlers, kept, shares }
 }
 
 const text = async (response: Promise<Response> | undefined) => (await response)?.text()
@@ -135,5 +157,53 @@ describe('installWorker', () => {
     await waitFor('install')
     expect(await text(request('/favicon.ico'))).toBe('network:/favicon.ico')
     expect(store.get('copy-pasta-v7')?.has('/favicon.ico')).toBe(false)
+  })
+
+  describe('a share from the phone share menu', () => {
+    const form = () => {
+      const data = new FormData()
+      data.set('text', 'hello')
+      data.append('files', new File(['x'], 'x.txt'))
+      return async () => data
+    }
+
+    it('keeps the item and sends the page to the app, never to the network', async () => {
+      const { request, kept, fetchMock } = setup()
+      const response = await request('/share', { method: 'POST', form: form() })
+      expect(response?.status).toBe(303)
+      expect(response?.headers.get('Location')).toBe('https://paste.example.com/')
+      expect(kept).toHaveLength(1)
+      expect(kept[0]).toMatchObject({ text: 'hello', at: 42 })
+      expect(kept[0]?.files[0]?.name).toBe('x.txt')
+      expect(fetchMock).not.toHaveBeenCalled()
+    })
+
+    it('opens the app even when the share held nothing, or could not be read or kept', async () => {
+      const empty = setup()
+      expect((await empty.request('/share', { method: 'POST' }))?.status).toBe(303)
+      expect(empty.shares.put).not.toHaveBeenCalled()
+      const unreadable = setup()
+      const bad = await unreadable.request('/share', {
+        method: 'POST',
+        form: async () => {
+          throw new TypeError('bad body')
+        },
+      })
+      expect(bad?.status).toBe(303)
+      const full = setup({ keepFails: true })
+      expect((await full.request('/share', { method: 'POST', form: form() }))?.status).toBe(303)
+    })
+
+    it('answers only a POST to the share address on its own origin', () => {
+      const { request, handlers } = setup()
+      expect(request('/share', { method: 'GET', mode: 'navigate' })).toBeDefined()
+      expect(request('/elsewhere', { method: 'POST' })).toBeUndefined()
+      let other: unknown
+      handlers.get('fetch')?.({
+        request: { url: 'https://evil.example/share', method: 'POST', mode: 'navigate' },
+        respondWith: (p: unknown) => (other = p),
+      } as never)
+      expect(other).toBeUndefined()
+    })
   })
 })

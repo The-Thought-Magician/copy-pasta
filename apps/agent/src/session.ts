@@ -45,6 +45,7 @@ import type { Verifier } from './webauthn.ts'
 import type { Windows } from './window.ts'
 
 const TERM_TEXT_FEATURE = 'term.text'
+const TERM_TYPED_FEATURE = 'term.typed'
 export const HANDSHAKE_MS = 15_000
 const MAX_QUEUED_FRAMES = 256
 const MAX_QUEUED_BYTES = 5 * 1024 * 1024
@@ -314,6 +315,7 @@ export function createSession(ctx: SessionCtx, conn: Uint8Array, target: Target)
     const features = (): readonly string[] => [
       ...(ctx.laptop?.features ?? []),
       TERM_TEXT_FEATURE,
+      TERM_TYPED_FEATURE,
       ...deviceFeatures(ctx),
       ...pushFeatures(ctx),
     ]
@@ -551,6 +553,7 @@ export function createSession(ctx: SessionCtx, conn: Uint8Array, target: Target)
         case 'term.kill':
         case 'term.read':
         case 'term.line':
+        case 'term.typed':
           return control.handle(message)
         case 'file.offer':
         case 'file.ack':

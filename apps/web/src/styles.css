@@ -294,6 +294,7 @@ textarea:not(.xterm-helper-textarea) {
 
 .overlay {
   position: fixed;
+  z-index: 20;
   inset: 0;
   display: grid;
   place-items: center;
@@ -690,4 +691,138 @@ textarea:not(.xterm-helper-textarea) {
   align-items: center;
   gap: 8px;
   margin: 0;
+}
+
+.laptop-switch {
+  position: relative;
+}
+
+.laptop-switch-button {
+  justify-content: space-between;
+  gap: 8px;
+  max-width: 100%;
+  font-weight: 600;
+}
+
+.laptop-switch-name {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.laptop-switch-list {
+  position: absolute;
+  z-index: 5;
+  inset-inline: 0;
+  top: calc(100% + 4px);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 60dvh;
+  margin: 0;
+  padding: 8px;
+  overflow-y: auto;
+  list-style: none;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.laptop-switch-item {
+  width: 100%;
+  justify-content: flex-start;
+  overflow-wrap: anywhere;
+}
+
+.laptop-switch-item[aria-current="true"] {
+  border-color: var(--accent);
+  font-weight: 600;
+}
+
+.settings-note {
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.share-sheet,
+.saved-commands {
+  width: min(100%, 420px);
+  max-height: 85dvh;
+  overflow-y: auto;
+}
+
+.share-target {
+  color: var(--muted);
+}
+
+.share-preview {
+  max-height: 8em;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  padding: 8px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.share-files {
+  margin: 0;
+  padding-left: 1.2em;
+  overflow-wrap: anywhere;
+}
+
+.share-actions,
+.saved-commands-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.share-actions .btn,
+.saved-commands-actions .btn {
+  flex: 1 1 auto;
+}
+
+.saved-commands-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.saved-commands-item {
+  display: flex;
+  gap: 8px;
+}
+
+.saved-commands-use {
+  flex: 1 1 auto;
+  min-width: 0;
+  justify-content: space-between;
+  gap: 8px;
+  text-align: left;
+}
+
+.saved-commands-text {
+  min-width: 0;
+  overflow: hidden;
+  font-family: ui-monospace, monospace;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.saved-commands-enter {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+}
+
+.saved-commands-note {
+  color: var(--muted);
+  font-size: 0.9rem;
 }

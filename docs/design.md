@@ -103,6 +103,26 @@ The message formats are in [protocol.md](protocol.md).
   Both ends accept only `http` and `https` links of at most 2048 characters without a user name or password, checked with the WHATWG URL parser, and open the serialized form.
   The program is started with the link as one argument and never through a shell: `cmd /c start` is avoided because it would read `&` as a second command.
   The log says only that a link was opened and its host, never the link.
+- Several laptops: the phone keeps a list of laptops in its IndexedDB, under the key `laptops` of the same database as before, and the key `selected` for the one in use.
+  Each entry holds its own agent key, device id, device key, token, passkey id and, once known, the name the laptop reports.
+  The old single record under `credentials` moves into the list on the first load, in one transaction that also deletes it, so an interrupted move leaves the old record where it was.
+  A web app rolled back to a version before this one would find no pairing and ask to pair again.
+  Pairing a laptop that is already in the list replaces its entry and keeps its saved commands.
+  The relay is the web app's own origin, and one deployment serves one Redis, so a laptop on another copy-pasta deployment cannot be added; the phone refuses a pairing link made for another address and says so.
+  A switch stops the connection to the laptop in use and starts one to the other.
+  The passkey of each laptop is its own, with a random user id, and unlocking names that one credential id, so the browser offers no other.
+  `excludeCredentials` is not used when pairing, because on one device it would stop a second laptop from getting a passkey.
+- Saved commands: the phone keeps up to 50 commands of up to 1000 characters for each laptop, under `commands:<laptop id>`, and checks the list again when it reads it.
+  Tapping one pastes the text into the terminal as xterm.js does for Paste, so bracketed paste is used when the shell asks for it, and then sends Enter as its own key if the command has that option.
+  A laptop that lists `term.typed` is told the length of what was typed, so the activity log shows `text.typed` with the number of characters and nothing else.
+- Share menu: the web app manifest has a `share_target` that posts text, a link and files to `/share`.
+  The service worker answers that request itself: it keeps the item in its own small IndexedDB database (`copy-pasta-share`), never the network, and redirects to the app.
+  The app reads the item when it starts, shows the sheet, and asks for one tap: copy to the laptop clipboard, open as a link, or send the files with the normal file transfer to Downloads.
+  If the phone is locked it asks for the passkey first and sends once unlocked, and a cancelled unlock sends nothing.
+  The item is deleted when it is sent, when the sheet is cancelled, and after 10 minutes.
+  What a share sends uses the existing messages, so the activity log shows `clip.written`, `link.opened` or `file.received` as for any other send.
+  A share that arrives while no laptop is paired is dropped and the app says so.
+  The Content-Security-Policy is unchanged: `form-action` only covers forms in the page, not a share from the system.
 - Devices: the Devices screen lists every paired phone with its name, whether it is online, unlocked or locked, and when it was last seen.
   The list comes from the device store (`devices.json`) and the live sessions in the agent.
   The phone shows only the first 8 characters of an id.

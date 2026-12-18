@@ -7,7 +7,7 @@ import {
 import { detectPlatform, isStandalone, type Platform, takePairingCode } from './boot.ts'
 import { createCamera, decodeQr } from './camera.ts'
 import { createIntentStore, intentFromMessage, takeIntent } from './intent.ts'
-import { createConnection } from './net/connection.ts'
+import { type Connection, createConnection } from './net/connection.ts'
 import { startPairing } from './net/pairing.ts'
 import { createPasskeys } from './net/passkey.ts'
 import { browserPush } from './net/push.ts'
@@ -15,7 +15,8 @@ import { createTransfers } from './net/transfers.ts'
 import { webSocketTransport } from './net/transport.ts'
 import { browserWake } from './net/wake.ts'
 import { browserSaveDeps, saveBlob } from './save.ts'
-import { type Credentials, openStore, requestPersistence } from './storage.ts'
+import { openShareStore } from './share.ts'
+import { type Laptop, openStore, requestPersistence, type Store } from './storage.ts'
 import { createXterm } from './terminal/xterm.ts'
 import type { App } from './ui/App.tsx'
 import { browserViewport } from './viewport.ts'
@@ -36,10 +37,30 @@ export function deviceName(platform: Platform): string {
   return platform === 'android' ? 'Android phone' : 'Phone'
 }
 
+// A token the laptop hands out is kept for that laptop only.
+export const tokenSaver = (store: Pick<Store, 'saveToken'>, id: string) => (token: string) =>
+  store.saveToken(id, token)
+
+// The laptop's own name is kept so the switcher can name it while it is not the one in use.
+export function rememberHost(
+  conn: Pick<Connection, 'subscribe' | 'getSnapshot'>,
+  laptop: Pick<Laptop, 'id' | 'host'>,
+  store: Pick<Store, 'saveHost'>,
+): void {
+  let remembered = laptop.host
+  conn.subscribe(() => {
+    const { host } = conn.getSnapshot()
+    if (host === '' || host === remembered) return
+    remembered = host
+    store.saveHost(laptop.id, host).catch(() => {})
+  })
+}
+
 export async function buildAppProps(env: Env): Promise<Parameters<typeof App>[0]> {
   const win = env.window
   const nav = win.navigator
   const store = openStore(env.indexedDB)
+  const shares = openShareStore(env.indexedDB)
   void requestPersistence(nav.storage)
   const initialCode = takePairingCode(win.location, win.history)
   const intent = createIntentStore(takeIntent(win.location, win.history))
@@ -66,11 +87,18 @@ export async function buildAppProps(env: Env): Promise<Parameters<typeof App>[0]
       nav.clipboard ? nav.clipboard.writeText(text) : Promise.reject(new Error('no clipboard')),
   }
 
+  const { laptops, selected } = await store.list()
+  // A share the browser could not be read back is the same as none.
+  const share = await shares.load(Date.now()).catch(() => undefined)
+
   return {
     standalone: isStandalone(win),
     platform,
     initialCode,
-    credentials: await store.load(),
+    laptops,
+    selectedId: selected,
+    share,
+    now: Date.now,
     camera: createCamera({ mediaDevices: nav.mediaDevices, decode: decodeQr, doc: win.document }),
     pair: (text, onCode) =>
       startPairing(text, {
@@ -79,22 +107,26 @@ export async function buildAppProps(env: Env): Promise<Parameters<typeof App>[0]
         passkeys,
         store,
         schedule,
+        origin: win.location.origin,
         deviceName: deviceName(platform),
         generateIdentity,
         onCode,
       }),
-    loadCredentials: () => store.load(),
-    startSession(credentials: Credentials) {
+    loadLaptops: () => store.list(),
+    select: (id) => store.select(id),
+    clearShare: () => shares.clear().catch(() => {}),
+    startSession(laptop: Laptop) {
       const conn = createConnection({
-        credentials,
+        credentials: laptop.credentials,
         open,
         passkeys,
-        saveToken: store.saveToken,
+        saveToken: tokenSaver(store, laptop.id),
         schedule,
         random: Math.random,
         now: Date.now,
         wake: browserWake(win, win.document, Date.now),
       })
+      rememberHost(conn, laptop, store)
       const saveDeps = browserSaveDeps(
         win.document,
         {
@@ -111,11 +143,15 @@ export async function buildAppProps(env: Env): Promise<Parameters<typeof App>[0]
         createTerminal: createXterm,
         viewport: browserViewport(win),
         clipboard,
+        commands: {
+          load: () => store.loadCommands(laptop.id),
+          save: (commands) => store.saveCommands(laptop.id, commands),
+        },
         schedule,
         push,
         intent,
       }
     },
-    forget: () => store.clear(),
+    forget: (id) => store.remove(id),
   }
 }

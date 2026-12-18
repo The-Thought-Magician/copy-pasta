@@ -3,7 +3,7 @@ import type { Connection, Terminal } from '../net/connection.ts'
 import type { CreateTerminal } from '../terminal/xterm.ts'
 import type { Viewport } from '../viewport.ts'
 import { ConfirmDialog } from './ConfirmDialog.tsx'
-import { type Target, TerminalView } from './TerminalView.tsx'
+import { type CommandStore, type Target, TerminalView } from './TerminalView.tsx'
 import { useTermOwners } from './termOwners.ts'
 
 type Props = {
@@ -11,6 +11,7 @@ type Props = {
   createTerminal: CreateTerminal
   viewport: Viewport
   clipboard: { readText(): Promise<string>; writeText(text: string): Promise<void> }
+  commands: CommandStore
   visible: boolean
   // A terminal to open, from a tap on a notification. Told back when it has been handled.
   openId?: string | undefined
@@ -24,6 +25,7 @@ export function TerminalTab({
   createTerminal,
   viewport,
   clipboard,
+  commands,
   visible,
   openId,
   onOpened,
@@ -50,6 +52,7 @@ export function TerminalTab({
         createTerminal={createTerminal}
         viewport={viewport}
         clipboard={clipboard}
+        commands={commands}
         target={target}
         visible={visible}
         onLeave={() => setTarget(undefined)}

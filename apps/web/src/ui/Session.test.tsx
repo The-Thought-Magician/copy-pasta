@@ -5,15 +5,17 @@ import { FakeConnection } from '../../test/fake-connection.ts'
 import { FakeViewport, fakeTerminals } from '../../test/fake-terminal.ts'
 import { fakeTransfers } from '../../test/fake-transfers.ts'
 import { FakeScheduler } from '../../test/scheduler.ts'
-import { Session } from './Session.tsx'
+import { Session, type SessionServices } from './Session.tsx'
 
-function setup() {
+function setup(share?: SessionServices['share'], selectedId = 'a') {
   const conn = new FakeConnection()
   const files = fakeTransfers()
   const terminals = fakeTerminals()
   const viewport = new FakeViewport()
   const scheduler = new FakeScheduler()
   const onForget = vi.fn()
+  const onSelect = vi.fn()
+  const onAdd = vi.fn()
   const services = {
     conn,
     transfers: files.transfers,
@@ -22,10 +24,31 @@ function setup() {
     viewport,
     clipboard: { readText: async () => '', writeText: async () => {} },
     schedule: scheduler.schedule,
+    commands: { load: async () => [], save: async () => {} },
+    laptops: {
+      choices: [
+        { id: 'a', name: 'Laptop 1' },
+        { id: 'b', name: 'Laptop 2' },
+      ],
+      selectedId,
+      onSelect,
+    },
+    onAdd,
     onForget,
+    share,
   }
   const view = render(<Session services={services} />)
-  return { conn, files, viewport, onForget, view, scheduler, user: userEvent.setup() }
+  return {
+    conn,
+    files,
+    viewport,
+    onForget,
+    onSelect,
+    onAdd,
+    view,
+    scheduler,
+    user: userEvent.setup(),
+  }
 }
 
 describe('laptop features', () => {
@@ -341,5 +364,44 @@ describe('Session', () => {
       within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Forget' }),
     )
     expect(onForget).toHaveBeenCalledOnce()
+  })
+})
+
+describe('several laptops and sharing', () => {
+  it('shows the laptop switcher in every state, and switches', async () => {
+    const { conn, onSelect, user } = setup()
+    act(() => conn.set({ status: 'offline' }))
+    await user.click(screen.getByRole('button', { name: /Change laptop/ }))
+    await user.click(screen.getByRole('button', { name: 'Laptop 2' }))
+    expect(onSelect).toHaveBeenCalledWith('b')
+  })
+
+  it('names the laptop in use by the name it reports', () => {
+    const { conn } = setup()
+    act(() => conn.set({ host: 'LAPTOP-EXAMPLE' }))
+    expect(screen.getByRole('button', { name: /Change laptop/ })).toHaveTextContent(
+      'LAPTOP-EXAMPLE',
+    )
+  })
+
+  it('adds a laptop from the settings', async () => {
+    const { onAdd, user } = setup()
+    await user.click(screen.getByText('Settings'))
+    await user.click(screen.getByRole('button', { name: 'Add a laptop' }))
+    expect(onAdd).toHaveBeenCalledOnce()
+  })
+
+  it('shows the share sheet over the session, addressed to the laptop in use', () => {
+    const item = { title: '', text: 'shared words', url: '', files: [], at: Date.now() }
+    setup({ item, now: Date.now, onSent: vi.fn(), onClose: vi.fn() })
+    expect(screen.getByRole('dialog', { name: 'Send to laptop' })).toBeInTheDocument()
+    expect(screen.getByText('To LAPTOP')).toBeInTheDocument()
+    expect(screen.getByText('shared words')).toBeInTheDocument()
+  })
+
+  it('shows no name in the share sheet for a selection it does not know', () => {
+    const item = { title: '', text: 'x', url: '', files: [], at: Date.now() }
+    setup({ item, now: Date.now, onSent: vi.fn(), onClose: vi.fn() }, 'zzz')
+    expect(screen.getByText('To')).toBeInTheDocument()
   })
 })

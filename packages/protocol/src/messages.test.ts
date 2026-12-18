@@ -54,6 +54,7 @@ const phoneSamples: PhoneMessageType[] = [
   { t: 'term.input', id, data: 'ls\r' },
   { t: 'term.resize', id, cols: 100, rows: 30 },
   { t: 'term.detach', id },
+  { t: 'term.typed', id, length: 7 },
   { t: 'term.kill', id },
   { t: 'power', re: 'r5', action: 'shutdown' },
   { t: 'power', re: 'r5', action: 'restart' },
@@ -720,6 +721,21 @@ describe('size limits', () => {
       expect(() => decodeMessage(make(1, 1), 'phone')).toThrow(ProtocolError)
       expect(() => decodeMessage(make(2, 301), 'phone')).toThrow(ProtocolError)
       expect(() => decodeMessage(make(2, 0), 'phone')).toThrow(ProtocolError)
+    }
+  })
+
+  it('limits the length a saved command reports to 1..MAX_TYPED, and allows nothing else in it', () => {
+    const typed = (length: unknown, extra = {}) => json({ t: 'term.typed', id, length, ...extra })
+    expect(decodeMessage(typed(1), 'phone')).toMatchObject({ length: 1 })
+    expect(decodeMessage(typed(MAX_TYPED), 'phone')).toMatchObject({ length: MAX_TYPED })
+    for (const bad of [
+      typed(0),
+      typed(MAX_TYPED + 1),
+      typed(1.5),
+      typed('1'),
+      typed(1, { text: 'x' }),
+    ]) {
+      expect(() => decodeMessage(bad, 'phone')).toThrow(ProtocolError)
     }
   })
 

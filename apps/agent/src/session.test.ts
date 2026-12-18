@@ -56,6 +56,7 @@ describe('locked session', () => {
     { t: 'term.resize', id: ID, cols: 80, rows: 24 },
     { t: 'term.detach', id: ID },
     { t: 'term.kill', id: ID },
+    { t: 'term.typed', id: ID, length: 5 },
     { t: 'term.read', re: 'r6', id: ID },
     { t: 'term.line', re: 'r7', id: ID, row: 3 },
     { t: 'power', re: 'r5', action: 'shutdown' },
@@ -1102,7 +1103,7 @@ describe('the terminal text feature', () => {
     expect(await phone.next()).toEqual({
       t: 'features.info',
       re: 'f',
-      features: ['term.text', ...DEVICE_FEATURES],
+      features: ['term.text', 'term.typed', ...DEVICE_FEATURES],
     })
   })
 
@@ -1112,7 +1113,7 @@ describe('the terminal text feature', () => {
     await phone.ready()
     await phone.sendMessage({ t: 'features.get', re: 'f' })
     expect(await phone.nextOfKind('features.info')).toMatchObject({
-      features: ['status', 'link', 'term.text', ...DEVICE_FEATURES],
+      features: ['status', 'link', 'term.text', 'term.typed', ...DEVICE_FEATURES],
     })
   })
 
@@ -1236,7 +1237,7 @@ describe('features', () => {
     expect(await phone.nextOfKind('features.info')).toEqual({
       t: 'features.info',
       re: 'f',
-      features: [...BOTH, 'term.text', ...DEVICE_FEATURES],
+      features: [...BOTH, 'term.text', 'term.typed', ...DEVICE_FEATURES],
     })
   })
 
@@ -1245,12 +1246,12 @@ describe('features', () => {
     rig.laptop.refreshAdds = ['unlock']
     await phone.sendMessage({ t: 'features.get', re: 'f' })
     expect(await phone.nextOfKind('features.info')).toMatchObject({
-      features: [...BOTH, 'unlock', 'term.text', ...DEVICE_FEATURES],
+      features: [...BOTH, 'unlock', 'term.text', 'term.typed', ...DEVICE_FEATURES],
     })
     rig.laptop.refreshAdds = []
     await phone.sendMessage({ t: 'features.get', re: 'g' })
     expect(await phone.nextOfKind('features.info')).toMatchObject({
-      features: [...BOTH, 'term.text', ...DEVICE_FEATURES],
+      features: [...BOTH, 'term.text', 'term.typed', ...DEVICE_FEATURES],
     })
     expect(rig.laptop.refreshes).toBe(2)
   })
