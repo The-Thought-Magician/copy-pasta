@@ -1,96 +1,185 @@
-import type { PhoneMessage } from '@copy-pasta/protocol'
-import { useState } from 'react'
+import { type RefObject, useRef, useState } from 'react'
+import { ModKey } from './ModKey.tsx'
+import { type Held, MODS, type Mod } from './modifiers.ts'
+import { diffInput, type Edit, MARK, readField } from './typing.ts'
 
-type Modifier = 'ctrl' | 'alt' | 'shift' | 'win'
-type Build = (re: string) => Extract<PhoneMessage, { re: string }>
+type Props = {
+  fieldRef: RefObject<HTMLTextAreaElement | null>
+  held: Held
+  // Win on Windows, Cmd on a Mac.
+  winName: string
+  onTapMod(mod: Mod): void
+  // A named key, such as enter or f5, with whatever modifiers are on.
+  onKey(key: string): void
+  // What typing on the phone keyboard changed.
+  onEdit(edit: Edit): void
+  onOpenChange(open: boolean): void
+}
 
-const MODIFIERS: [Modifier, string][] = [
-  ['ctrl', 'Ctrl'],
-  ['alt', 'Alt'],
-  ['shift', 'Shift'],
-  ['win', 'Win'],
-]
-
-const QUICK: [string, string][] = [
-  ['enter', 'Enter'],
+const PLAIN: [string, string][] = [
   ['esc', 'Esc'],
   ['tab', 'Tab'],
-  ['backspace', 'Backspace'],
-  ['delete', 'Delete'],
-  ['up', 'Up'],
-  ['down', 'Down'],
-  ['left', 'Left'],
-  ['right', 'Right'],
-  ['home', 'Home'],
-  ['end', 'End'],
-  ['pageup', 'Page Up'],
-  ['pagedown', 'Page Down'],
-  ['win', 'Win key'],
-  ...Array.from({ length: 12 }, (_, n): [string, string] => [`f${n + 1}`, `F${n + 1}`]),
 ]
+const ARROWS: [string, string][] = [
+  ['left', '←'],
+  ['down', '↓'],
+  ['up', '↑'],
+  ['right', '→'],
+]
+const ARROW_NAMES: Record<string, string> = {
+  left: 'Left',
+  down: 'Down',
+  up: 'Up',
+  right: 'Right',
+}
+const LABELS = { ctrl: 'Ctrl', alt: 'Alt', shift: 'Shift', win: 'Win' } as const
+const FUNCTION_KEYS = Array.from({ length: 12 }, (_, n) => `f${n + 1}`)
 
-const CHARS = [...'abcdefghijklmnopqrstuvwxyz0123456789']
+// A tap on the key row must not move focus, so the phone keyboard stays open.
+const keepFocus = (event: { preventDefault(): void }) => event.preventDefault()
 
-type Props = { send(build: Build): Promise<boolean> }
+// A field that opens the phone keyboard, and the keys it lacks above it: Esc, Tab, modifiers, arrows, Enter, Backspace.
+export function ScreenKeys({
+  fieldRef,
+  held,
+  winName,
+  onTapMod,
+  onKey,
+  onEdit,
+  onOpenChange,
+}: Props) {
+  const [open, setOpen] = useState(false)
+  const [functions, setFunctions] = useState(false)
+  const sent = useRef('')
+  const composing = useRef(false)
 
-// Keys and combinations. A modifier stays down, like on the terminal keys, until the next key goes out.
-export function ScreenKeys({ send }: Props) {
-  const [mods, setMods] = useState<Modifier[]>([])
-  const [char, setChar] = useState('c')
-
-  function toggle(mod: Modifier) {
-    setMods((now) => (now.includes(mod) ? now.filter((m) => m !== mod) : [...now, mod]))
+  function reset() {
+    sent.current = ''
+    ;(fieldRef.current as HTMLTextAreaElement).value = MARK
   }
 
-  async function press(key: string) {
-    const held = MODIFIERS.map(([mod]) => mod).filter((mod) => mods.includes(mod))
-    setMods([])
-    await send((re) => ({ t: 'input.keys', re, key, mods: held }))
+  function change(next: boolean) {
+    setOpen(next)
+    onOpenChange(next)
   }
 
-  const held = MODIFIERS.filter(([mod]) => mods.includes(mod)).map(([, label]) => label)
+  function typed(field: HTMLTextAreaElement) {
+    const { body, marker } = readField(field.value)
+    const edit = diffInput(sent.current, body)
+    // A Backspace past everything typed deletes the marker: that is one more key for the laptop.
+    onEdit({ backspaces: edit.backspaces + (marker ? 0 : 1), text: edit.text })
+    sent.current = body
+    if (!composing.current) reset()
+    else if (!marker) field.value = MARK + body
+  }
 
   return (
     <>
-      <h2>Keys</h2>
-      <div className="desk-grid">
-        {QUICK.map(([key, label]) => (
-          <button key={key} type="button" className="btn desk-key" onClick={() => void press(key)}>
-            {label}
-          </button>
-        ))}
-      </div>
-      <h2>Key combination</h2>
-      <fieldset className="desk-grid desk-set">
-        <legend className="visually-hidden">Keys to hold</legend>
-        {MODIFIERS.map(([mod, label]) => (
-          <button
-            key={mod}
-            type="button"
-            className="btn desk-key"
-            aria-pressed={mods.includes(mod)}
-            onClick={() => toggle(mod)}
-          >
-            {label}
-          </button>
-        ))}
-      </fieldset>
-      <div className="row">
-        <label htmlFor="desk-char">Then this key</label>
-        <select id="desk-char" value={char} onChange={(event) => setChar(event.target.value)}>
-          {CHARS.map((one) => (
-            <option key={one} value={one}>
-              {one.toUpperCase()}
-            </option>
+      <textarea
+        ref={fieldRef}
+        className="desk-field"
+        aria-label="Type on the laptop"
+        defaultValue={MARK}
+        autoCapitalize="off"
+        autoCorrect="off"
+        autoComplete="off"
+        spellCheck={false}
+        onFocus={() => change(true)}
+        onBlur={() => {
+          reset()
+          change(false)
+        }}
+        onCompositionStart={() => {
+          composing.current = true
+        }}
+        onCompositionEnd={() => {
+          composing.current = false
+          reset()
+        }}
+        onInput={(event) => typed(event.currentTarget)}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter') {
+            event.preventDefault()
+            onKey('enter')
+          }
+        }}
+      />
+      {open && (
+        <div
+          role="toolbar"
+          aria-label="Keys"
+          className="desk-keys"
+          onPointerDown={keepFocus}
+          onMouseDown={keepFocus}
+        >
+          {PLAIN.map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              className="btn key"
+              aria-label={label}
+              onClick={() => onKey(key)}
+            >
+              {label}
+            </button>
           ))}
-        </select>
-        <button type="button" className="btn primary" onClick={() => void press(char)}>
-          Press {[...held, char.toUpperCase()].join('+')}
-        </button>
-      </div>
-      <p className="hint">
-        Tap Ctrl, Alt, Shift or Win first, then a key above or here. They apply once.
-      </p>
+          {MODS.map((name) => (
+            <ModKey
+              key={name}
+              name={name === 'win' ? winName : LABELS[name]}
+              hold={held[name].hold}
+              onTap={() => onTapMod(name)}
+            />
+          ))}
+          {ARROWS.map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              className="btn key"
+              aria-label={ARROW_NAMES[key]}
+              onClick={() => onKey(key)}
+            >
+              {label}
+            </button>
+          ))}
+          <button
+            type="button"
+            className="btn key"
+            aria-label="Enter"
+            onClick={() => onKey('enter')}
+          >
+            Enter
+          </button>
+          <button
+            type="button"
+            className="btn key"
+            aria-label="Backspace"
+            onClick={() => onKey('backspace')}
+          >
+            ⌫
+          </button>
+          <button
+            type="button"
+            className="btn key"
+            aria-pressed={functions}
+            onClick={() => setFunctions((now) => !now)}
+          >
+            Fn
+          </button>
+          {functions &&
+            FUNCTION_KEYS.map((key) => (
+              <button
+                key={key}
+                type="button"
+                className="btn key"
+                aria-label={key.toUpperCase()}
+                onClick={() => onKey(key)}
+              >
+                {key.toUpperCase()}
+              </button>
+            ))}
+        </div>
+      )}
     </>
   )
 }

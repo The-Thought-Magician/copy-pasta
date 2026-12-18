@@ -1,15 +1,18 @@
 import { type AgentMessage, toBase64Url } from '@copy-pasta/protocol'
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { FakeConnection } from '../../test/fake-connection.ts'
 import { FakeScheduler } from '../../test/scheduler.ts'
 import { ConnectionLostError, RequestError } from '../net/connection.ts'
 import { ScreenTab } from './ScreenTab.tsx'
+import { saveMode, saveTipSeen } from './screenPrefs.ts'
 
 const revoked: string[] = []
 let made = 0
 beforeEach(() => {
+  localStorage.clear()
+  saveTipSeen()
   made = 0
   revoked.length = 0
   URL.createObjectURL = () => `blob:shot-${++made}`
@@ -36,6 +39,7 @@ type Options = {
   canInput?: boolean
   canOpen?: boolean
   canUnlock?: boolean
+  canMods?: boolean
 }
 
 function setup(options: Options = {}) {
@@ -98,16 +102,27 @@ async function ready(options: Options = {}) {
 
 const view = () => screen.getByRole('region', { name: 'Laptop screen' })
 const picture = () => screen.getByRole('img', { name: 'The laptop screen' })
-const tap = (x: number, y: number) => {
-  fireEvent.pointerDown(view(), { clientX: x, clientY: y })
-  fireEvent.pointerUp(view(), { clientX: x, clientY: y })
-}
-const swipe = (x: number, y: number, toX: number, toY: number) => {
-  fireEvent.pointerDown(view(), { clientX: x, clientY: y })
-  fireEvent.pointerUp(view(), { clientX: toX, clientY: toY })
-}
 const answerOk = (conn: FakeConnection) =>
   act(async () => conn.last.resolve({ t: 'ok', re: `r${conn.waiting.length}` }))
+
+// A finger: each call is one pointer event, with times as the test sets them.
+const finger = (type: 'Down' | 'Move' | 'Up', id: number, x: number, y: number, extra = {}) =>
+  fireEvent[`pointer${type}`](view(), {
+    pointerId: id,
+    clientX: x,
+    clientY: y,
+    pointerType: 'touch',
+    ...extra,
+  })
+const tap = (x: number, y: number, id = 1) => {
+  finger('Down', id, x, y)
+  finger('Up', id, x, y)
+}
+async function menu(user: ReturnType<typeof userEvent.setup>, item: string) {
+  await user.click(screen.getByRole('button', { name: 'More screen actions' }))
+  await user.click(screen.getByRole('menuitem', { name: item }))
+}
+const last = (conn: FakeConnection) => conn.last.message
 
 describe('showing the screen', () => {
   it('asks for nothing while the tab is not on screen', () => {
@@ -116,23 +131,21 @@ describe('showing the screen', () => {
     expect(screen.getByText('Nothing to show')).toBeInTheDocument()
   })
 
-  it('reads the screen when it is shown and keeps the space for it', async () => {
+  it('reads the screen when it is shown, and draws it in the room it has', async () => {
     const { conn } = setup()
     expect(conn.last.message).toEqual({ t: 'screen.get', re: 'r1' })
     expect(screen.getByText('Loading the screen')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Loading' })).toBeDisabled()
     await serve(conn)
     expect(picture()).toHaveAttribute('src', 'blob:shot-1')
     expect(picture()).toHaveAttribute('width', '1600')
     expect(picture()).toHaveAttribute('height', '900')
-    expect(view().style.aspectRatio).toBe('1600 / 900')
-    expect(screen.getByText(/^Taken \d/)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Refresh' })).toBeEnabled()
+    expect(picture().parentElement?.style.width).toBe('320px')
+    expect(picture().parentElement?.style.height).toBe('180px')
   })
 
   it('reads it again on Refresh and frees the old picture', async () => {
     const { conn, user } = await ready()
-    await user.click(screen.getByRole('button', { name: 'Refresh' }))
+    await menu(user, 'Refresh')
     expect(conn.waiting).toHaveLength(2)
     await serve(conn)
     expect(picture()).toHaveAttribute('src', 'blob:shot-2')
@@ -144,7 +157,7 @@ describe('showing the screen', () => {
     tap(160, 90)
     scheduler.fireMs(300)
     await answerOk(conn)
-    await user.click(screen.getByRole('button', { name: 'Refresh' }))
+    await menu(user, 'Refresh')
     expect(conn.waiting).toHaveLength(3)
     scheduler.fireMs(400)
     expect(conn.waiting).toHaveLength(3)
@@ -155,6 +168,12 @@ describe('showing the screen', () => {
     expect(conn.waiting).toHaveLength(4)
   })
 
+  it('does not offer Refresh while it is reading', async () => {
+    const { user } = setup()
+    await user.click(screen.getByRole('button', { name: 'More screen actions' }))
+    expect(screen.getByRole('menuitem', { name: 'Refresh' })).toBeDisabled()
+  })
+
   it('says why in plain words when the laptop cannot show its screen', async () => {
     const { conn } = setup()
     await act(async () =>
@@ -162,34 +181,13 @@ describe('showing the screen', () => {
     )
     expect(screen.getByRole('alert')).toHaveTextContent('The laptop is locked.')
     expect(screen.queryByRole('img')).toBeNull()
-    expect(screen.getByText('No picture yet')).toBeInTheDocument()
+    expect(screen.getByText('Nothing to show')).toBeInTheDocument()
   })
 
   it('shows an error when the picture cannot be decoded', async () => {
     await ready()
     fireEvent.error(picture())
     expect(screen.getByRole('alert')).toHaveTextContent('The picture could not be shown')
-  })
-
-  it('zooms to twice the width and back', async () => {
-    const { user } = await ready()
-    expect(picture().style.width).toBe('100%')
-    await user.click(screen.getByRole('button', { name: 'Zoom 2x' }))
-    expect(picture().style.width).toBe('200%')
-    expect(screen.getByRole('region', { name: 'Laptop screen' })).toHaveClass('desk-zoomed')
-    expect(screen.getByRole('button', { name: 'Zoom 2x' })).toHaveAttribute('aria-pressed', 'true')
-    await user.click(screen.getByRole('button', { name: 'Zoom 2x' }))
-    expect(picture().style.width).toBe('100%')
-    expect(screen.getByRole('region', { name: 'Laptop screen' })).not.toHaveClass('desk-zoomed')
-  })
-})
-
-describe('before there is a picture', () => {
-  it('does nothing for a tap on the empty space', () => {
-    const { conn, scheduler } = setup()
-    tap(160, 90)
-    expect(scheduler.pending).toHaveLength(0)
-    expect(conn.waiting).toHaveLength(1)
   })
 })
 
@@ -203,8 +201,8 @@ describe('dropping the picture', () => {
   })
 
   it('frees it when the tab goes away', async () => {
-    const { view } = await ready()
-    view.unmount()
+    const { view: rendered } = await ready()
+    rendered.unmount()
     expect(revoked).toEqual(['blob:shot-1'])
   })
 
@@ -239,75 +237,168 @@ describe('dropping the picture', () => {
     expect(scheduler.pending).toHaveLength(0)
     expect(conn.waiting).toHaveLength(1)
   })
+
+  it('does nothing for a tap before there is a picture', () => {
+    const { conn, scheduler } = setup()
+    tap(160, 90)
+    expect(scheduler.pending).toHaveLength(0)
+    expect(conn.waiting).toHaveLength(1)
+  })
 })
 
-describe('click mode', () => {
-  it('sends a click at the mapped point after the double-tap time, then refreshes', async () => {
+describe('the trackpad', () => {
+  it('clicks where the pointer is, which is the middle at first, after the double-tap time', async () => {
     const { conn, scheduler } = await ready()
-    tap(160, 90)
+    tap(10, 10)
     expect(conn.waiting).toHaveLength(1)
     scheduler.fireMs(300)
-    expect(conn.last.message).toEqual({
-      t: 'input.mouse',
-      re: 'r2',
-      action: 'click',
-      x: 800,
-      y: 450,
-    })
+    expect(last(conn)).toEqual({ t: 'input.mouse', re: 'r2', action: 'click', x: 800, y: 450 })
     await answerOk(conn)
     scheduler.fireMs(400)
-    expect(conn.last.message).toEqual({ t: 'screen.get', re: 'r3' })
-    await serve(conn)
-    expect(picture()).toHaveAttribute('src', 'blob:shot-2')
+    expect(last(conn)).toEqual({ t: 'screen.get', re: 'r3' })
   })
 
-  it('sends one double click at the first point for two taps close together', async () => {
+  it('sends one double click for two quick taps', async () => {
     const { conn, scheduler } = await ready()
-    tap(160, 90)
-    tap(162, 91)
+    tap(10, 10)
+    tap(12, 10)
+    expect(last(conn)).toEqual({ t: 'input.mouse', re: 'r2', action: 'double', x: 800, y: 450 })
+    expect(scheduler.pending.map((job) => job.ms)).not.toContain(300)
+  })
+
+  it('moves the pointer by how far the finger moved, not to where it is', async () => {
+    const { conn, scheduler } = await ready()
+    finger('Down', 1, 100, 100)
+    finger('Move', 1, 120, 100)
+    finger('Up', 1, 120, 100)
     expect(scheduler.pending).toHaveLength(0)
-    expect(conn.waiting).toHaveLength(2)
-    expect(conn.last.message).toEqual({
-      t: 'input.mouse',
-      re: 'r2',
-      action: 'double',
-      x: 800,
-      y: 450,
-    })
-  })
-
-  it('sends two clicks for taps far apart', async () => {
-    const { conn, scheduler } = await ready()
-    tap(40, 40)
-    tap(280, 150)
+    tap(5, 5)
     scheduler.fireMs(300)
-    expect(conn.waiting.map((entry) => entry.message)).toMatchObject([
-      { t: 'screen.get' },
-      { action: 'click', x: 1400, y: 750 },
-    ])
-    expect(scheduler.pending).toHaveLength(0)
+    const sent = last(conn)
+    if (sent.t !== 'input.mouse') throw new Error('not a click')
+    expect(sent.x).toBeGreaterThan(800)
+    expect(sent.x).toBeLessThan(1200)
+    expect(sent.y).toBe(450)
   })
 
-  it('does nothing for a swipe, which moves the zoomed picture, or for a tap outside it', async () => {
+  it('draws the pointer on the picture, not under the finger, and hides it in touch mode', async () => {
+    const { user } = await ready()
+    const stage = picture().parentElement
+    const pointer = stage?.querySelector('.desk-pointer') as HTMLElement
+    expect(pointer.style.left).toBe('50%')
+    expect(pointer.style.top).toBe('50%')
+    finger('Down', 1, 100, 100)
+    finger('Move', 1, 140, 100)
+    expect(Number.parseFloat(pointer.style.left)).toBeGreaterThan(50)
+    finger('Up', 1, 140, 100)
+    await menu(user, 'Use touch mode')
+    expect(stage?.querySelector('.desk-pointer')).toBeNull()
+  })
+
+  it('right clicks at the pointer for a two-finger tap', async () => {
+    const { conn } = await ready()
+    finger('Down', 1, 100, 100)
+    finger('Down', 2, 160, 100)
+    finger('Up', 1, 100, 100)
+    finger('Up', 2, 160, 100)
+    expect(last(conn)).toEqual({ t: 'input.mouse', re: 'r2', action: 'right', x: 800, y: 450 })
+  })
+
+  it('scrolls with two fingers, a notch for each 40 pixels, upward fingers being a wheel down', async () => {
+    const { conn } = await ready()
+    finger('Down', 1, 100, 100)
+    finger('Down', 2, 160, 100)
+    for (const y of [85, 70, 55]) {
+      finger('Move', 1, 100, y)
+      finger('Move', 2, 160, y)
+    }
+    expect(last(conn)).toEqual({ t: 'input.scroll', re: 'r2', x: 800, y: 450, steps: -1 })
+    finger('Up', 1, 100, 55)
+    finger('Up', 2, 160, 55)
+    expect(conn.waiting).toHaveLength(2)
+  })
+
+  it('drags with a double tap and hold, then moving, and sends it as one drag when the finger lifts', async () => {
     const { conn, scheduler } = await ready()
-    swipe(100, 100, 100, 160)
-    tap(500, 90)
-    tap(160, 200)
+    tap(100, 100)
+    finger('Down', 1, 100, 100)
+    scheduler.fireMs(180)
+    finger('Move', 1, 200, 100)
+    finger('Up', 1, 200, 100)
+    const sent = last(conn)
+    if (sent.t !== 'input.drag') throw new Error('not a drag')
+    expect([sent.x, sent.y]).toEqual([800, 450])
+    expect(sent.toX).toBeGreaterThan(800)
+    expect(sent.toY).toBe(450)
+  })
+
+  it('sends no drag that went nowhere', async () => {
+    const { conn, scheduler } = await ready()
+    tap(100, 100)
+    finger('Down', 1, 100, 100)
+    scheduler.fireMs(180)
+    finger('Up', 1, 100, 100)
+    expect(conn.waiting).toHaveLength(1)
+  })
+
+  it('zooms with a pinch, and keeps the zoom until it is reset', async () => {
+    const { user } = await ready()
+    finger('Down', 1, 140, 90)
+    finger('Down', 2, 180, 90)
+    finger('Move', 2, 280, 90)
+    const stage = picture().parentElement as HTMLElement
+    expect(stage.style.transform).toContain('scale(3.5)')
+    finger('Up', 1, 140, 90)
+    finger('Up', 2, 280, 90)
+    await menu(user, 'Zoom reset')
+    expect(stage.style.transform).toContain('scale(1)')
+    await user.click(screen.getByRole('button', { name: 'More screen actions' }))
+    expect(screen.getByRole('menuitem', { name: 'Zoom reset' })).toBeDisabled()
+  })
+
+  it('moves the picture along when the pointer reaches the edge of a zoomed picture', async () => {
+    const { user } = await ready()
+    await menu(user, 'Zoom in')
+    await menu(user, 'Zoom in')
+    const stage = picture().parentElement as HTMLElement
+    const before = stage.style.transform
+    for (let n = 0; n < 6; n += 1) {
+      finger('Down', 1, 10, 100)
+      finger('Move', 1, 150, 100)
+      finger('Up', 1, 150, 100)
+    }
+    expect(stage.style.transform).not.toBe(before)
+  })
+
+  it('ignores a palm and three fingers', async () => {
+    const { conn, scheduler } = await ready()
+    finger('Down', 1, 100, 100, { width: 120, height: 120 })
+    finger('Up', 1, 100, 100)
+    expect(scheduler.pending).toHaveLength(0)
+    finger('Down', 1, 10, 10)
+    finger('Down', 2, 50, 10)
+    finger('Down', 3, 90, 10)
+    for (const id of [1, 2, 3]) finger('Up', id, 10, 10)
     expect(scheduler.pending).toHaveLength(0)
     expect(conn.waiting).toHaveLength(1)
   })
 
-  it('does nothing when a finger is lifted that never came down, or the touch is cancelled', async () => {
-    const { conn, scheduler } = await ready()
-    fireEvent.pointerUp(view(), { clientX: 160, clientY: 90 })
-    fireEvent.pointerDown(view(), { clientX: 160, clientY: 90 })
-    fireEvent.pointerCancel(view())
-    fireEvent.pointerUp(view(), { clientX: 160, clientY: 90 })
+  it('stops the gesture when the browser takes the touch', async () => {
+    const { scheduler } = await ready()
+    finger('Down', 1, 100, 100)
+    fireEvent.pointerCancel(view(), { pointerId: 1 })
+    finger('Up', 1, 100, 100)
     expect(scheduler.pending).toHaveLength(0)
-    expect(conn.waiting).toHaveLength(1)
   })
 
-  it('shows what the laptop said when a click fails, and does not refresh', async () => {
+  it('keeps Safari from zooming the page', async () => {
+    await ready()
+    const event = new Event('gesturestart', { cancelable: true })
+    view().dispatchEvent(event)
+    expect(event.defaultPrevented).toBe(true)
+  })
+
+  it('shows a click that failed, and does not refresh', async () => {
     const { conn, scheduler } = await ready()
     tap(160, 90)
     scheduler.fireMs(300)
@@ -318,228 +409,438 @@ describe('click mode', () => {
     expect(scheduler.pending).toHaveLength(0)
   })
 
-  it('shows a plain message when the connection is lost', async () => {
+  it('shows a plain message when the connection is lost, and for an answer that is not ok', async () => {
     const { conn, scheduler } = await ready()
     tap(160, 90)
     scheduler.fireMs(300)
     await act(async () => conn.last.reject(new ConnectionLostError()))
     expect(screen.getByRole('alert')).toHaveTextContent('The laptop is not connected')
-  })
-
-  it('shows an error for an answer that is not ok', async () => {
-    const { conn, scheduler } = await ready()
     tap(160, 90)
     scheduler.fireMs(300)
     await act(async () =>
-      conn.last.resolve({ t: 'sys.info', re: 'r2', os: 'wsl', power: [], shells: [] }),
+      conn.last.resolve({ t: 'sys.info', re: 'r3', os: 'wsl', power: [], shells: [] }),
     )
     expect(screen.getByRole('alert')).toHaveTextContent('Something went wrong')
   })
-
-  it('allows the finger to pan the zoomed picture in click and right click modes only', async () => {
-    const { user } = await ready()
-    expect(view().style.touchAction).toBe('pan-x pan-y')
-    await user.click(screen.getByRole('button', { name: 'Right click' }))
-    expect(view().style.touchAction).toBe('pan-x pan-y')
-    await user.click(screen.getByRole('button', { name: 'Drag' }))
-    expect(view().style.touchAction).toBe('none')
-    await user.click(screen.getByRole('button', { name: 'Scroll' }))
-    expect(view().style.touchAction).toBe('none')
-  })
 })
 
-describe('other modes', () => {
-  it('right clicks at the tapped point at once', async () => {
-    const { conn, user } = await ready()
-    await user.click(screen.getByRole('button', { name: 'Right click' }))
-    expect(screen.getByRole('button', { name: 'Right click' })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    )
-    tap(160, 90)
-    expect(conn.last.message).toEqual({
-      t: 'input.mouse',
-      re: 'r2',
-      action: 'right',
-      x: 800,
-      y: 450,
-    })
+describe('touch mode', () => {
+  async function touch() {
+    saveMode('touch')
+    return ready()
+  }
+
+  it('is remembered on the phone, and chosen from the menu', async () => {
+    const first = await ready()
+    await menu(first.user, 'Use touch mode')
+    expect(localStorage.getItem('copy-pasta:screen-mode')).toBe('touch')
+    await first.user.click(screen.getByRole('button', { name: 'More screen actions' }))
+    expect(screen.getByRole('menuitem', { name: 'Use trackpad mode' })).toBeInTheDocument()
+    await first.user.click(screen.getByRole('menuitem', { name: 'Use trackpad mode' }))
+    expect(localStorage.getItem('copy-pasta:screen-mode')).toBe('trackpad')
   })
 
-  it('drags from where the finger went down to where it came up', async () => {
-    const { conn, scheduler, user } = await ready()
-    await user.click(screen.getByRole('button', { name: 'Drag' }))
-    tap(160, 90)
-    swipe(32, 18, 319, 179)
+  it('clicks where the finger touched', async () => {
+    const { conn, scheduler } = await touch()
+    tap(80, 45)
+    scheduler.fireMs(300)
+    expect(last(conn)).toEqual({ t: 'input.mouse', re: 'r2', action: 'click', x: 400, y: 225 })
+  })
+
+  it('right clicks after a long press', async () => {
+    const { conn, scheduler } = await touch()
+    finger('Down', 1, 80, 45)
+    scheduler.fireMs(500)
+    expect(last(conn)).toEqual({ t: 'input.mouse', re: 'r2', action: 'right', x: 400, y: 225 })
+  })
+
+  it('scrolls with two fingers at the middle of them', async () => {
+    const { conn } = await touch()
+    finger('Down', 1, 100, 100)
+    finger('Down', 2, 160, 100)
+    for (const y of [115, 130, 145]) {
+      finger('Move', 1, 100, y)
+      finger('Move', 2, 160, y)
+    }
+    expect(last(conn)).toEqual({ t: 'input.scroll', re: 'r2', x: 650, y: 725, steps: 1 })
+  })
+
+  it('moves a zoomed picture with one finger', async () => {
+    const { user } = await touch()
+    await menu(user, 'Zoom in')
+    const stage = picture().parentElement as HTMLElement
+    const before = stage.style.transform
+    finger('Down', 1, 100, 100)
+    finger('Move', 1, 130, 100)
+    finger('Up', 1, 130, 100)
+    expect(stage.style.transform).not.toBe(before)
+  })
+
+  it('does nothing for a tap outside the picture', async () => {
+    const { scheduler } = await touch()
+    tap(900, 900)
+    scheduler.fireMs(300)
     expect(scheduler.pending).toHaveLength(0)
-    expect(conn.waiting).toHaveLength(2)
-    expect(conn.last.message).toEqual({
+  })
+
+  it('drags from where the finger went down to where it came up, after Start drag', async () => {
+    const { conn, user } = await touch()
+    await menu(user, 'Start drag')
+    finger('Down', 1, 80, 45)
+    finger('Move', 1, 160, 90)
+    finger('Up', 1, 160, 90)
+    expect(last(conn)).toEqual({
       t: 'input.drag',
       re: 'r2',
-      x: 160,
-      y: 90,
-      toX: 1595,
-      toY: 895,
+      x: 400,
+      y: 225,
+      toX: 800,
+      toY: 450,
     })
   })
 
   it('does not drag to a point outside the picture', async () => {
-    const { conn, user } = await ready()
-    await user.click(screen.getByRole('button', { name: 'Drag' }))
-    swipe(32, 18, 400, 400)
-    expect(conn.waiting).toHaveLength(1)
-  })
-
-  it('scrolls by the swipe length, a finger moving up being the wheel down', async () => {
-    const { conn, user } = await ready()
-    await user.click(screen.getByRole('button', { name: 'Scroll' }))
-    swipe(160, 150, 160, 70)
-    expect(conn.last.message).toEqual({ t: 'input.scroll', re: 'r2', x: 800, y: 750, steps: -2 })
-    swipe(160, 20, 160, 100)
-    expect(conn.last.message).toMatchObject({ t: 'input.scroll', x: 800, y: 100, steps: 2 })
-  })
-
-  it('does not scroll for a short swipe or one that starts outside the picture', async () => {
-    const { conn, user } = await ready()
-    await user.click(screen.getByRole('button', { name: 'Scroll' }))
-    swipe(160, 90, 160, 100)
-    swipe(500, 90, 500, 10)
+    const { conn, user } = await touch()
+    await menu(user, 'Start drag')
+    finger('Down', 1, 80, 45)
+    finger('Move', 1, 900, 900)
+    finger('Up', 1, 900, 900)
     expect(conn.waiting).toHaveLength(1)
   })
 })
 
-describe('keys and text', () => {
-  it('presses a key, with no modifier held', async () => {
-    const { conn, user } = await ready()
-    await user.click(screen.getByRole('button', { name: 'Enter' }))
-    expect(conn.last.message).toEqual({ t: 'input.keys', re: 'r2', key: 'enter', mods: [] })
+describe('the size of the room', () => {
+  it('follows the room the picture has, and stops watching when the tab goes away', async () => {
+    let resize: () => void = () => undefined
+    const disconnect = vi.fn()
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(callback: () => void) {
+          resize = callback
+        }
+        observe() {}
+        disconnect = disconnect
+      },
+    )
+    const { view: rendered } = await ready()
+    const box = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+    box.mockReturnValue({ left: 0, top: 0, width: 160, height: 300 } as DOMRect)
+    act(() => resize())
+    expect(picture().parentElement?.style.width).toBe('160px')
+    expect(picture().parentElement?.style.height).toBe('90px')
+    act(() => resize())
+    rendered.unmount()
+    expect(disconnect).toHaveBeenCalled()
+    vi.unstubAllGlobals()
   })
+})
 
-  it('offers every key of the list', async () => {
+describe('the keyboard button', () => {
+  it('keeps the focus where it is when it is pressed', async () => {
     await ready()
-    for (const name of [
-      'Esc',
-      'Tab',
-      'Backspace',
-      'Delete',
-      'Up',
-      'Down',
-      'Left',
-      'Right',
-      'Home',
-      'End',
-      'Page Up',
-      'Page Down',
-      'Win key',
-      'F1',
-      'F2',
-      'F3',
-      'F4',
-      'F5',
-      'F6',
-      'F7',
-      'F8',
-      'F9',
-      'F10',
-      'F11',
-      'F12',
-    ]) {
-      expect(screen.getByRole('button', { name })).toBeInTheDocument()
-    }
+    const button = screen.getByRole('button', { name: 'Keyboard' })
+    expect(fireEvent.pointerDown(button)).toBe(false)
+    expect(fireEvent.mouseDown(button)).toBe(false)
   })
+})
 
-  it('holds a modifier until the next key goes out, then lets it go', async () => {
+describe('the same actions as buttons', () => {
+  it.each([
+    ['Click at pointer', { action: 'click' }],
+    ['Right click at pointer', { action: 'right' }],
+  ])('%s', async (label, expected) => {
     const { conn, user } = await ready()
-    await user.click(screen.getByRole('button', { name: 'Alt' }))
-    expect(screen.getByRole('button', { name: 'Alt' })).toHaveAttribute('aria-pressed', 'true')
-    await user.click(screen.getByRole('button', { name: 'Tab' }))
-    expect(conn.last.message).toEqual({ t: 'input.keys', re: 'r2', key: 'tab', mods: ['alt'] })
-    expect(screen.getByRole('button', { name: 'Alt' })).toHaveAttribute('aria-pressed', 'false')
-    await user.click(screen.getByRole('button', { name: 'Tab' }))
-    expect(conn.last.message).toMatchObject({ mods: [] })
+    await menu(user, label)
+    expect(last(conn)).toEqual({ t: 'input.mouse', re: 'r2', x: 800, y: 450, ...expected })
   })
 
-  it('builds a combination from modifiers in a fixed order and a letter', async () => {
+  it.each([
+    ['Scroll up', 5],
+    ['Scroll down', -5],
+  ])('%s', async (label, steps) => {
     const { conn, user } = await ready()
-    await user.click(screen.getByRole('button', { name: 'Shift' }))
-    await user.click(screen.getByRole('button', { name: 'Ctrl' }))
-    expect(screen.getByRole('button', { name: 'Press Ctrl+Shift+C' })).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Press Ctrl+Shift+C' }))
-    expect(conn.last.message).toEqual({
-      t: 'input.keys',
-      re: 'r2',
-      key: 'c',
-      mods: ['ctrl', 'shift'],
-    })
-    await user.selectOptions(screen.getByLabelText('Then this key'), '7')
-    await user.click(screen.getByRole('button', { name: 'Press 7' }))
-    expect(conn.last.message).toMatchObject({ key: '7', mods: [] })
+    await menu(user, label)
+    expect(last(conn)).toEqual({ t: 'input.scroll', re: 'r2', x: 800, y: 450, steps })
   })
 
-  it('takes a modifier back when it is tapped again', async () => {
+  it('starts a drag that the next touch carries out', async () => {
+    const { conn, user } = await ready()
+    await menu(user, 'Start drag')
+    finger('Down', 1, 100, 100)
+    finger('Move', 1, 200, 100)
+    finger('Up', 1, 200, 100)
+    expect(last(conn)).toMatchObject({ t: 'input.drag', x: 800, y: 450 })
+  })
+
+  it('zooms in and out, and resets', async () => {
     const { user } = await ready()
-    await user.click(screen.getByRole('button', { name: 'Win' }))
+    const stage = picture().parentElement as HTMLElement
+    await menu(user, 'Zoom in')
+    expect(stage.style.transform).toContain('scale(1.5)')
+    await menu(user, 'Zoom out')
+    expect(stage.style.transform).toContain('scale(1)')
+  })
+
+  it('does nothing before there is a picture', async () => {
+    const { conn, user } = setup()
+    await menu(user, 'Click at pointer')
+    expect(conn.waiting).toHaveLength(1)
+  })
+
+  it('offers only what the laptop can do', async () => {
+    const { user } = await ready({ canInput: false, canOpen: false })
+    await user.click(screen.getByRole('button', { name: 'More screen actions' }))
+    expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual([
+      'Refresh',
+      'Zoom reset',
+    ])
+    expect(screen.queryByRole('button', { name: 'Keyboard' })).toBeNull()
+  })
+})
+
+describe('the tip', () => {
+  it('shows once, until it is closed, and again from the menu', async () => {
+    localStorage.clear()
+    const { user } = await ready()
+    expect(screen.getByText('Move: drag one finger')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Got it' }))
+    expect(screen.queryByText('Move: drag one finger')).toBeNull()
+    expect(localStorage.getItem('copy-pasta:screen-tip')).toBe('seen')
+    await menu(user, 'Show tips')
+    expect(screen.getByText('Right click: two-finger tap')).toBeInTheDocument()
+  })
+
+  it('does not show for a laptop that takes no input', async () => {
+    localStorage.clear()
+    await ready({ canInput: false })
+    expect(screen.queryByText('Move: drag one finger')).toBeNull()
+  })
+})
+
+describe('the keyboard and keys', () => {
+  const field = () => screen.getByLabelText('Type on the laptop')
+  const keyRow = () => screen.getByRole('toolbar', { name: 'Keys' })
+
+  async function typing(options: Options = {}) {
+    const rig = await ready(options)
+    await rig.user.click(screen.getByRole('button', { name: 'Keyboard' }))
+    return rig
+  }
+
+  it('opens the phone keyboard with the key row, and closes both again', async () => {
+    const { user } = await typing()
+    expect(field()).toHaveFocus()
+    expect(keyRow()).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Keyboard' })).toHaveAttribute('aria-pressed', 'true')
+    await user.click(screen.getByRole('button', { name: 'Keyboard' }))
+    expect(field()).not.toHaveFocus()
+    expect(screen.queryByRole('toolbar', { name: 'Keys' })).toBeNull()
+  })
+
+  it.each([
+    ['Esc', 'esc'],
+    ['Tab', 'tab'],
+    ['Left', 'left'],
+    ['Down', 'down'],
+    ['Up', 'up'],
+    ['Right', 'right'],
+    ['Enter', 'enter'],
+    ['Backspace', 'backspace'],
+  ])('presses %s', async (label, key) => {
+    const { conn, user } = await typing()
+    await user.click(within(keyRow()).getByRole('button', { name: label }))
+    expect(last(conn)).toEqual({ t: 'input.keys', re: 'r2', key, mods: [] })
+  })
+
+  it('keeps the focus on the field when a key is tapped', async () => {
+    await typing()
+    const down = fireEvent.mouseDown(screen.getByRole('button', { name: 'Esc' }))
+    expect(down).toBe(false)
+    expect(fireEvent.pointerDown(screen.getByRole('button', { name: 'Esc' }))).toBe(false)
+  })
+
+  it('shows the function keys behind Fn', async () => {
+    const { conn, user } = await typing()
+    expect(screen.queryByRole('button', { name: 'F5' })).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Fn' }))
+    await user.click(screen.getByRole('button', { name: 'F5' }))
+    expect(last(conn)).toEqual({ t: 'input.keys', re: 'r2', key: 'f5', mods: [] })
+    await user.click(screen.getByRole('button', { name: 'Fn' }))
+    expect(screen.queryByRole('button', { name: 'F5' })).toBeNull()
+  })
+
+  it('names the Win key Cmd on a Mac', async () => {
+    const { conn } = setup()
+    conn.set({
+      system: { os: 'darwin', power: [], shells: [] },
+    } as never)
+    await serve(conn)
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Keyboard' }))
+    expect(screen.getByRole('button', { name: 'Cmd' })).toBeInTheDocument()
+  })
+
+  it('applies a modifier to the next key only, and shows it', async () => {
+    const { conn, user } = await typing()
+    const ctrl = screen.getByRole('button', { name: 'Ctrl' })
+    await user.click(ctrl)
+    expect(ctrl).toHaveAttribute('aria-pressed', 'true')
+    expect(ctrl).toHaveClass('mod-once')
+    await user.click(screen.getByRole('button', { name: 'Esc' }))
+    expect(last(conn)).toEqual({ t: 'input.keys', re: 'r2', key: 'esc', mods: ['ctrl'] })
+    expect(ctrl).toHaveAttribute('aria-pressed', 'false')
+    await user.click(screen.getByRole('button', { name: 'Esc' }))
+    expect(last(conn)).toMatchObject({ mods: [] })
+  })
+
+  it('locks a modifier with two quick taps, keeps it for every key, and lets go with a tap', async () => {
+    const now = vi.spyOn(Date, 'now')
+    now.mockReturnValue(1000)
+    const { conn, user } = await typing()
+    const shift = screen.getByRole('button', { name: 'Shift' })
+    await user.click(shift)
+    now.mockReturnValue(1200)
+    await user.click(shift)
+    const locked = screen.getByRole('button', { name: 'Shift, locked' })
+    expect(locked).toHaveClass('mod-locked')
+    await user.click(screen.getByRole('button', { name: 'Tab' }))
+    await user.click(screen.getByRole('button', { name: 'Tab' }))
+    expect(conn.waiting.slice(-2).map((entry) => entry.message)).toEqual([
+      { t: 'input.keys', re: 'r2', key: 'tab', mods: ['shift'] },
+      { t: 'input.keys', re: 'r3', key: 'tab', mods: ['shift'] },
+    ])
+    now.mockReturnValue(9000)
+    await user.click(locked)
+    expect(screen.getByRole('button', { name: 'Shift' })).toHaveAttribute('aria-pressed', 'false')
+  })
+
+  it('types what the keyboard gives as text', async () => {
+    const { conn } = await typing()
+    fireEvent.input(field(), { target: { value: '\u200ba+b é' } })
+    expect(last(conn)).toEqual({ t: 'input.text', re: 'r2', text: 'a+b é' })
+    expect((field() as HTMLTextAreaElement).value).toBe('\u200b')
+  })
+
+  it('sends a backspace for the marker being deleted, and for a word being shortened', async () => {
+    const { conn } = await typing()
+    fireEvent.input(field(), { target: { value: '' } })
+    expect(last(conn)).toEqual({ t: 'input.keys', re: 'r2', key: 'backspace', mods: [] })
+    expect((field() as HTMLTextAreaElement).value).toBe('\u200b')
+    fireEvent.compositionStart(field())
+    fireEvent.input(field(), { target: { value: '\u200bteh' } })
+    expect(last(conn)).toMatchObject({ t: 'input.text', text: 'teh' })
+    fireEvent.input(field(), { target: { value: '\u200bthe' } })
+    expect(conn.waiting.slice(-3).map((entry) => entry.message)).toMatchObject([
+      { key: 'backspace' },
+      { key: 'backspace' },
+      { text: 'he' },
+    ])
+    fireEvent.input(field(), { target: { value: 'the' } })
+    expect((field() as HTMLTextAreaElement).value).toBe('\u200bthe')
+    fireEvent.compositionEnd(field())
+    expect((field() as HTMLTextAreaElement).value).toBe('\u200b')
+  })
+
+  it('sends Enter as a key and keeps the new line out of the field', async () => {
+    const { conn } = await typing()
+    expect(fireEvent.keyDown(field(), { key: 'Enter' })).toBe(false)
+    expect(last(conn)).toEqual({ t: 'input.keys', re: 'r2', key: 'enter', mods: [] })
+    const before = conn.waiting.length
+    fireEvent.keyDown(field(), { key: 'a' })
+    expect(conn.waiting).toHaveLength(before)
+  })
+
+  it('sends a letter as a key while a modifier is on', async () => {
+    const { conn, user } = await typing()
     await user.click(screen.getByRole('button', { name: 'Ctrl' }))
-    await user.click(screen.getByRole('button', { name: 'Win' }))
-    expect(screen.getByRole('button', { name: 'Press Ctrl+C' })).toBeInTheDocument()
-  })
-
-  it('types text, says so and clears the field', async () => {
-    const { conn, user } = await ready()
-    expect(screen.getByRole('button', { name: 'Type' })).toBeDisabled()
-    await user.type(screen.getByLabelText('Text to type'), 'a + b ^ c')
-    await user.click(screen.getByRole('button', { name: 'Type' }))
-    expect(conn.last.message).toEqual({ t: 'input.text', re: 'r2', text: 'a + b ^ c' })
-    await answerOk(conn)
-    expect(screen.getByRole('status')).toHaveTextContent('Typed on the laptop.')
-    expect(screen.getByLabelText('Text to type')).toHaveValue('')
-  })
-
-  it('keeps the text when typing fails', async () => {
-    const { conn, user } = await ready()
-    await user.type(screen.getByLabelText('Text to type'), 'abc')
-    await user.click(screen.getByRole('button', { name: 'Type' }))
-    await act(async () => conn.last.reject(new RequestError('input_blocked', 'Blocked.')))
-    expect(screen.getByLabelText('Text to type')).toHaveValue('abc')
-    expect(screen.getByRole('alert')).toHaveTextContent('Blocked.')
+    fireEvent.input(field(), { target: { value: '\u200bC' } })
+    expect(last(conn)).toEqual({ t: 'input.keys', re: 'r2', key: 'c', mods: ['ctrl'] })
+    fireEvent.input(field(), { target: { value: '\u200bé' } })
+    expect(last(conn)).toMatchObject({ t: 'input.text', text: 'é' })
   })
 
   it('refuses text over 4 KB without sending it', async () => {
-    const { conn, user } = await ready()
-    await user.click(screen.getByLabelText('Text to type'))
-    await user.paste('é'.repeat(2049))
-    await user.click(screen.getByRole('button', { name: 'Type' }))
-    expect(screen.getByRole('alert')).toHaveTextContent('Too long. The limit is 4 KB.')
+    const { conn } = await typing()
+    fireEvent.input(field(), { target: { value: `\u200b${'a'.repeat(4097)}` } })
+    expect(screen.getByRole('alert')).toHaveTextContent('Too long')
     expect(conn.waiting).toHaveLength(1)
+  })
+
+  it('shows what the laptop said when typing fails', async () => {
+    const { conn } = await typing()
+    fireEvent.input(field(), { target: { value: '\u200ba' } })
+    await act(async () =>
+      conn.last.reject(new RequestError('desktop_locked', 'The laptop is locked.')),
+    )
+    expect(screen.getByRole('alert')).toHaveTextContent('The laptop is locked.')
+  })
+})
+
+describe('clicking with a key held', () => {
+  async function held(options: Options = {}) {
+    const rig = await ready(options)
+    await rig.user.click(screen.getByRole('button', { name: 'Keyboard' }))
+    await rig.user.click(screen.getByRole('button', { name: 'Shift' }))
+    return rig
+  }
+
+  it('sends the click with the key, once, when the laptop can', async () => {
+    const { conn, scheduler } = await held({ canMods: true })
+    tap(10, 10)
+    act(() => scheduler.fireMs(300))
+    expect(last(conn)).toEqual({
+      t: 'input.click',
+      re: 'r2',
+      action: 'click',
+      x: 800,
+      y: 450,
+      mods: ['shift'],
+    })
+    expect(screen.getByRole('button', { name: 'Shift' })).toHaveAttribute('aria-pressed', 'false')
+  })
+
+  it('sends a plain click and says so when the laptop cannot', async () => {
+    const { conn, scheduler } = await held()
+    tap(10, 10)
+    act(() => scheduler.fireMs(300))
+    expect(last(conn)).toMatchObject({ t: 'input.mouse', action: 'click' })
+    await answerOk(conn)
+    expect(screen.getByRole('status')).toHaveTextContent('cannot click with a key held')
   })
 })
 
 describe('opening a path', () => {
+  async function opened(options: Options = {}) {
+    const rig = await ready(options)
+    await menu(rig.user, 'Open a folder or file')
+    return rig
+  }
+
   it.each([
     ['Documents', 'documents'],
     ['Downloads', 'downloads'],
     ['Desktop', 'desktop'],
     ['Home folder', 'home'],
   ])('opens the %s place', async (label, place) => {
-    const { conn, user } = await ready()
+    const { conn, user } = await opened()
     await user.click(screen.getByRole('button', { name: label }))
-    expect(conn.last.message).toEqual({ t: 'open.place', re: 'r2', place })
+    expect(last(conn)).toEqual({ t: 'open.place', re: 'r2', place })
     await answerOk(conn)
     expect(screen.getByRole('status')).toHaveTextContent('Opened on the laptop.')
   })
 
   it('opens a typed path, trimmed, and clears the field', async () => {
-    const { conn, user } = await ready()
+    const { conn, user } = await opened()
     expect(screen.getByRole('button', { name: 'Open path' })).toBeDisabled()
     await user.type(screen.getByLabelText('Path to open'), '  C:\\Users\\me\\My Files  ')
     await user.click(screen.getByRole('button', { name: 'Open path' }))
-    expect(conn.last.message).toEqual({ t: 'open.path', re: 'r2', path: 'C:\\Users\\me\\My Files' })
+    expect(last(conn)).toEqual({ t: 'open.path', re: 'r2', path: 'C:\\Users\\me\\My Files' })
     await answerOk(conn)
     expect(screen.getByLabelText('Path to open')).toHaveValue('')
   })
 
   it('keeps the path and shows what the laptop said when there is nothing there', async () => {
-    const { conn, user } = await ready()
+    const { conn, user } = await opened()
     await user.type(screen.getByLabelText('Path to open'), '/nowhere')
     await user.click(screen.getByRole('button', { name: 'Open path' }))
     await act(async () =>
@@ -552,7 +853,7 @@ describe('opening a path', () => {
   it.each(['docs/a', '\\\\host\\share', '//host/share', `/${'a'.repeat(1024)}`])(
     'refuses %s without sending it',
     async (path) => {
-      const { conn, user } = await ready()
+      const { conn, user } = await opened()
       await user.click(screen.getByLabelText('Path to open'))
       await user.paste(path)
       await user.click(screen.getByRole('button', { name: 'Open path' }))
@@ -560,59 +861,45 @@ describe('opening a path', () => {
       expect(conn.waiting).toHaveLength(1)
     },
   )
-})
 
-describe('what the laptop did not list', () => {
-  it('shows the screen alone, without modes, keys, text or open fields', async () => {
-    const { conn, scheduler } = await ready({ canInput: false, canOpen: false })
-    expect(screen.queryByRole('button', { name: 'Click' })).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Enter' })).toBeNull()
-    expect(screen.queryByLabelText('Text to type')).toBeNull()
+  it('closes, and is not in the menu when the laptop did not list it', async () => {
+    const { user } = await opened()
+    await user.click(screen.getByRole('button', { name: 'Close' }))
     expect(screen.queryByLabelText('Path to open')).toBeNull()
-    tap(160, 90)
-    swipe(0, 0, 100, 100)
-    expect(scheduler.pending).toHaveLength(0)
-    expect(conn.waiting).toHaveLength(1)
-  })
-
-  it('shows the open field without input, and the input without the open field', async () => {
-    const first = await ready({ canInput: false })
-    expect(screen.getByLabelText('Path to open')).toBeInTheDocument()
-    expect(screen.queryByLabelText('Text to type')).toBeNull()
-    first.view.unmount()
+    await user.click(screen.getByRole('button', { name: 'More screen actions' }))
+    expect(screen.getByRole('menuitem', { name: 'Open a folder or file' })).toBeInTheDocument()
+    cleanup()
     await ready({ canOpen: false })
-    expect(screen.getByLabelText('Text to type')).toBeInTheDocument()
-    expect(screen.queryByLabelText('Path to open')).toBeNull()
+    await userEvent.setup().click(screen.getByRole('button', { name: 'More screen actions' }))
+    expect(screen.queryByRole('menuitem', { name: 'Open a folder or file' })).toBeNull()
   })
 })
 
 describe('unlocking the laptop', () => {
-  it('shows no button unless the laptop listed unlock', async () => {
-    await ready()
-    expect(screen.queryByRole('button', { name: 'Unlock laptop' })).not.toBeInTheDocument()
+  it('shows no item unless the laptop listed unlock', async () => {
+    const { user } = await ready()
+    await user.click(screen.getByRole('button', { name: 'More screen actions' }))
+    expect(screen.queryByRole('menuitem', { name: 'Unlock laptop' })).toBeNull()
   })
 
   it('asks the laptop to unlock, sends no PIN, and says so when it worked', async () => {
     const { conn, user, scheduler } = await ready({ canUnlock: true })
-    await user.click(screen.getByRole('button', { name: 'Unlock laptop' }))
-    expect(conn.last.message).toEqual({ t: 'desk.unlock', re: 'r2' })
-    expect(screen.getByRole('button', { name: 'Unlocking' })).toBeDisabled()
+    await menu(user, 'Unlock laptop')
+    expect(last(conn)).toEqual({ t: 'desk.unlock', re: 'r2' })
     await answerOk(conn)
     expect(screen.getByRole('status')).toHaveTextContent('The laptop is unlocked.')
-    expect(screen.getByRole('button', { name: 'Unlock laptop' })).toBeEnabled()
     scheduler.fireMs(400)
-    expect(conn.last.message.t).toBe('screen.get')
+    expect(last(conn).t).toBe('screen.get')
   })
 
   it('shows what the laptop said when it refuses', async () => {
     const { conn, user } = await ready({ canUnlock: true })
-    await user.click(screen.getByRole('button', { name: 'Unlock laptop' }))
+    await menu(user, 'Unlock laptop')
     await act(async () =>
       conn.last.reject(
         new RequestError('forbidden', 'Only the owner device can unlock the laptop.'),
       ),
     )
     expect(screen.getByRole('alert')).toHaveTextContent('Only the owner device')
-    expect(screen.getByRole('button', { name: 'Unlock laptop' })).toBeEnabled()
   })
 })
