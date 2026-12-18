@@ -164,6 +164,29 @@ describe('choosing a monitor', () => {
     expect(localStorage.getItem('copy-pasta:monitor:LAPTOP')).toBeNull()
   })
 
+  it('puts the pointer back in the middle of the new picture', async () => {
+    const { conn, user } = await ready()
+    await shot(conn)
+    const pointer = () => document.querySelector('.desk-pointer') as HTMLElement
+    const pad = screen.getByRole('region', { name: 'Laptop screen' })
+    const finger = (type: 'Down' | 'Move' | 'Up', x: number) =>
+      fireEvent[`pointer${type}`](pad, {
+        pointerId: 1,
+        clientX: x,
+        clientY: 50,
+        pointerType: 'touch',
+      })
+    finger('Down', 10)
+    finger('Move', 60)
+    finger('Move', 120)
+    finger('Up', 120)
+    expect(pointer().style.left).not.toBe('50%')
+    await user.click(screen.getByRole('button', { name: 'Monitor 2' }))
+    await shot(conn)
+    expect(pointer().style.left).toBe('50%')
+    expect(pointer().style.top).toBe('50%')
+  })
+
   it('starts with the monitor it remembers', async () => {
     localStorage.setItem('copy-pasta:monitor:LAPTOP', '2')
     const { conn } = await ready()

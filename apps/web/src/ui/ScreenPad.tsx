@@ -39,6 +39,8 @@ export type PadHandle = { run(command: PadCommand): void }
 
 type Props = {
   picture: Picture | undefined
+  // Another monitor is another picture: the pointer goes back to its middle and the zoom is undone.
+  monitor: number | null
   mode: Mode
   schedule(task: () => void, ms: number): () => void
   onAct(act: Act): void
@@ -63,6 +65,7 @@ const NO_AREA: Size = { width: 0, height: 0 }
 // so it keeps its place when a new picture of another size arrives.
 export function ScreenPad({
   picture,
+  monitor,
   mode,
   schedule,
   onAct,
@@ -182,6 +185,12 @@ export function ScreenPad({
 
   useEffect(() => rec.setMode(mode), [rec, mode])
   useEffect(() => () => rec.cancel(), [rec])
+  useEffect(() => {
+    setP(CENTRE)
+    setV(HOME)
+    // `monitor` is the whole reason to run this.
+    void monitor
+  }, [monitor, setP, setV])
   // A picture that is gone takes its zoom with it; the pointer keeps its share.
   const gone = !picture
   useEffect(() => {
