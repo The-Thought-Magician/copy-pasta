@@ -30,4 +30,12 @@ describe('TabBar', () => {
     await userEvent.setup().click(screen.getByRole('tab', { name: 'Terminal' }))
     expect(onSelect).toHaveBeenCalledWith('terminal')
   })
+
+  it('shows a red count on a tab, and says it in the tab name', () => {
+    const badges = { more: { count: 2, label: '2 requests waiting' } }
+    render(<TabBar tabs={TABS} current="files" onSelect={() => {}} badges={badges} />)
+    const more = screen.getByRole('tab', { name: 'More, 2 requests waiting' })
+    expect(more.querySelector('.tabbar-badge')).toHaveTextContent('2')
+    expect(screen.getByRole('tab', { name: 'Files' })).toBeInTheDocument()
+  })
 })

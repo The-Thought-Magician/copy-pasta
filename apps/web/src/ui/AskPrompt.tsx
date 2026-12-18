@@ -4,9 +4,10 @@ import {
   FEATURE_APPROVE_SESSION,
   FEATURE_APPROVE_VERIFY,
 } from '@copy-pasta/protocol'
-import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { Connection } from '../net/connection.ts'
 import { PasskeyError } from '../net/passkey.ts'
+import { BottomSheet } from './BottomSheet.tsx'
 import type { Asks } from './useAsks.ts'
 
 type Props = { conn: Connection; asks: Asks; now?: (() => number) | undefined }
@@ -26,8 +27,7 @@ export function ago(ms: number): string {
 export function AskPrompt({ conn, asks, now = Date.now }: Props) {
   const snapshot = useSyncExternalStore(conn.subscribe, conn.getSnapshot)
   const sending = useRef(new Set<string>())
-  const sheet = useRef<HTMLDivElement>(null)
-  const titleId = useId()
+  const body = useRef<HTMLDivElement>(null)
   const [expanded, setExpanded] = useState<string>()
   const [clock, setClock] = useState(now)
   const { shown, notice, setNotice } = asks
@@ -46,8 +46,8 @@ export function AskPrompt({ conn, asks, now = Date.now }: Props) {
 
   useEffect(() => {
     if (!focusId) return
-    const button = focusChoice && sheet.current?.querySelector(`[data-choice="${focusChoice}"]`)
-    ;((button as HTMLElement | null) ?? sheet.current)?.focus()
+    if (focusChoice)
+      body.current?.querySelector<HTMLElement>(`[data-choice="${focusChoice}"]`)?.focus()
   }, [focusId, focusChoice])
 
   // The laptop makes a challenge for this question, the passkey signs it, and the laptop checks the signature.
@@ -98,17 +98,11 @@ export function AskPrompt({ conn, asks, now = Date.now }: Props) {
   const open = expanded === current.id
   const where = current.label ? ` in ${current.label}` : ''
   return (
-    <div className="approve-layer">
-      <div className="approve-scrim" aria-hidden="true" />
-      <div
-        ref={sheet}
-        className="approve-sheet"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        tabIndex={-1}
-      >
-        <span className="approve-handle" aria-hidden="true" />
+    <BottomSheet
+      title={`Claude Code wants to use ${current.tool}${where}`}
+      onClose={() => asks.later(current.id)}
+    >
+      <div ref={body} className="approve-body">
         <p className="approve-meta">
           {[
             snapshot.host,
@@ -119,10 +113,6 @@ export function AskPrompt({ conn, asks, now = Date.now }: Props) {
             .filter(Boolean)
             .join(' · ')}
         </p>
-        <h2 id={titleId} className="approve-title">
-          Claude Code wants to use {current.tool}
-          {where}
-        </h2>
         {first && <p className="approve-first">{first}</p>}
         {more && (
           <>
@@ -175,6 +165,6 @@ export function AskPrompt({ conn, asks, now = Date.now }: Props) {
           </button>
         </div>
       </div>
-    </div>
+    </BottomSheet>
   )
 }

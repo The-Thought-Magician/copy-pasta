@@ -34,7 +34,7 @@ type Props<Name extends string> = {
   current: Name
   onSelect(name: Name): void
   // A red count on a tab, with the words a screen reader says after the tab name.
-  badges?: Partial<Record<Name, { count: number; label: string }>>
+  badges?: Partial<Record<Name, { count: number; label: string }>> | undefined
 }
 
 export function TabBar<Name extends string>({ tabs, current, onSelect, badges }: Props<Name>) {
