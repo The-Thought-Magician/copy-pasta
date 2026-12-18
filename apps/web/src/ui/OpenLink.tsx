@@ -38,26 +38,37 @@ export function OpenLink({ conn }: { conn: Connection }) {
   }
 
   return (
-    <>
-      <h2>Open on laptop</h2>
-      <div className="field">
-        <label htmlFor={inputId}>Link to open</label>
-        <input
-          id={inputId}
-          type="url"
-          inputMode="url"
-          autoComplete="off"
-          autoCapitalize="off"
-          spellCheck={false}
-          placeholder="https://"
-          value={url}
-          onChange={(event) => setUrl(event.target.value)}
-        />
+    <section className="group">
+      <h2 className="group-title">Open on laptop</h2>
+      <div className="list">
+        <div className="list-pad field">
+          <label htmlFor={inputId}>Link to open</label>
+          <input
+            id={inputId}
+            type="url"
+            inputMode="url"
+            autoComplete="off"
+            autoCapitalize="off"
+            spellCheck={false}
+            placeholder="https://"
+            value={url}
+            onChange={(event) => setUrl(event.target.value)}
+          />
+        </div>
+        <button
+          type="button"
+          className="list-row action"
+          disabled={busy || !url.trim()}
+          onClick={open}
+        >
+          {busy ? 'Opening' : 'Open on laptop'}
+        </button>
       </div>
-      <button type="button" className="btn block" disabled={busy || !url.trim()} onClick={open}>
-        {busy ? 'Opening' : 'Open on laptop'}
-      </button>
-      {notice && <p role={notice.error ? 'alert' : 'status'}>{notice.text}</p>}
-    </>
+      {notice && (
+        <p className="group-note" role={notice.error ? 'alert' : 'status'}>
+          {notice.text}
+        </p>
+      )}
+    </section>
   )
 }

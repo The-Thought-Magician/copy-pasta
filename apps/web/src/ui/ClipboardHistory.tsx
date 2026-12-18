@@ -83,66 +83,83 @@ export function ClipboardHistory({ conn, clipboard, visible }: Props) {
   }
 
   return (
-    <div className="history-box">
+    <section className="group history-box">
+      <h2 className="group-title">History</h2>
       {text !== undefined && (
-        <div className="received">
-          <pre className="history-text">{text}</pre>
-          <div className="row">
-            <button type="button" className="btn" onClick={() => copy(text)}>
-              Copy
-            </button>
-            <button type="button" className="btn" onClick={() => setText(undefined)}>
-              Back to list
-            </button>
+        <div className="list">
+          <div className="list-pad received">
+            <pre className="history-text">{text}</pre>
+            <div className="row">
+              <button type="button" className="btn text" onClick={() => copy(text)}>
+                Copy
+              </button>
+              <button type="button" className="btn text" onClick={() => setText(undefined)}>
+                Back to list
+              </button>
+            </div>
           </div>
         </div>
       )}
       {text === undefined && !list && (
-        <button type="button" className="btn" disabled={busy} onClick={load}>
-          {busy ? 'Loading history' : 'Show history'}
-        </button>
+        <div className="list">
+          <button type="button" className="list-row action" disabled={busy} onClick={load}>
+            {busy ? 'Loading history' : 'Show history'}
+          </button>
+        </div>
       )}
       {text === undefined && list && (
         <>
-          <div className="row">
-            <button type="button" className="btn" disabled={busy} onClick={load}>
-              {busy ? 'Loading history' : 'Refresh'}
-            </button>
-            <button type="button" className="btn" onClick={close}>
-              Hide history
-            </button>
+          <div className="list">
+            <div className="list-pad row">
+              <button type="button" className="btn text" disabled={busy} onClick={load}>
+                {busy ? 'Loading history' : 'Refresh'}
+              </button>
+              <button type="button" className="btn text" onClick={close}>
+                Hide history
+              </button>
+            </div>
           </div>
-          {list.state === 'off' && <p>{OFF}</p>}
-          {list.state === 'unsupported' && <p>This laptop has no clipboard history to show.</p>}
-          {list.state === 'available' && list.items.length === 0 && <p>The history is empty.</p>}
-          <ul className="history">
-            {list.items.map((item) => (
-              <li key={item.id}>
-                {item.kind === 'text' ? (
-                  <button
-                    type="button"
-                    className="history-item"
-                    disabled={busy}
-                    onClick={() => open(item.id)}
-                  >
-                    <span className="hint">{time(item.at)}</span>
-                    <span className="history-preview">
-                      {item.preview}
-                      {item.cut ? '…' : ''}
-                    </span>
-                  </button>
-                ) : (
-                  <div className="history-item">
-                    <span className="hint">{time(item.at)}</span>
-                    <span>{KINDS[item.kind]}</span>
-                  </div>
-                )}
-              </li>
-            ))}
-          </ul>
+          {list.state === 'off' && <p className="group-note">{OFF}</p>}
+          {list.state === 'unsupported' && (
+            <p className="group-note">This laptop has no clipboard history to show.</p>
+          )}
+          {list.state === 'available' && list.items.length === 0 && (
+            <p className="group-note">The history is empty.</p>
+          )}
+          {list.items.length > 0 && (
+            <ul className="list history">
+              {list.items.map((item) => (
+                <li key={item.id}>
+                  {item.kind === 'text' ? (
+                    <button
+                      type="button"
+                      className="history-item"
+                      disabled={busy}
+                      onClick={() => open(item.id)}
+                    >
+                      <span className="hint">{time(item.at)}</span>
+                      <span className="history-preview">
+                        {item.preview}
+                        {item.cut ? '…' : ''}
+                      </span>
+                    </button>
+                  ) : (
+                    <div className="history-item">
+                      <span className="hint">{time(item.at)}</span>
+                      <span>{KINDS[item.kind]}</span>
+                    </div>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
         </>
       )}
-      {notice && <p role={notice.error ? 'alert' : 'status'}>{notice.text}</p>}
-    </div>
+      {notice && (
+        <p className="group-note" role={notice.error ? 'alert' : 'status'}>
+          {notice.text}
+        </p>
+      )}
+    </section>
   )
 }
