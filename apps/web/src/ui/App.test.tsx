@@ -155,7 +155,7 @@ describe('App', () => {
     expect(s.startSession).toHaveBeenCalledOnce()
     expect(s.startSession.mock.calls[0]?.[0].id).toBe('l1')
     expect(s.connections[0]?.starts).toBe(1)
-    expect(screen.getByRole('status')).toHaveTextContent('Connected to LAPTOP')
+    expect(screen.getByRole('status')).toHaveTextContent('Relay')
   })
 
   it('moves from pairing to the session when pairing succeeds', async () => {
@@ -170,7 +170,7 @@ describe('App', () => {
 
   it('forgets the only laptop and returns to pairing', async () => {
     const s = await setup({ paired: 1 })
-    await s.user.click(screen.getByText('Settings'))
+    await s.user.click(screen.getByRole('tab', { name: 'More' }))
     await s.user.click(screen.getByRole('button', { name: 'Forget this laptop' }))
     await s.user.click(screen.getByRole('button', { name: 'Forget' }))
     await waitFor(() =>
@@ -182,7 +182,7 @@ describe('App', () => {
 
   it('forgets one laptop and carries on with the next', async () => {
     const s = await setup({ paired: 2 })
-    await s.user.click(screen.getByText('Settings'))
+    await s.user.click(screen.getByRole('tab', { name: 'More' }))
     await s.user.click(screen.getByRole('button', { name: 'Forget this laptop' }))
     await s.user.click(screen.getByRole('button', { name: 'Forget' }))
     await waitFor(() => expect(s.startSession).toHaveBeenCalledTimes(2))
@@ -213,9 +213,9 @@ describe('App with several laptops', () => {
     expect(s.startSession.mock.calls[1]?.[0].id).toBe('l2')
   })
 
-  it('adds a laptop from Settings without removing the others, and can cancel', async () => {
+  it('adds a laptop from More without removing the others, and can cancel', async () => {
     const s = await setup({ paired: 1 })
-    await s.user.click(screen.getByText('Settings'))
+    await s.user.click(screen.getByRole('tab', { name: 'More' }))
     await s.user.click(screen.getByRole('button', { name: 'Add a laptop' }))
     expect(screen.getByRole('heading', { name: 'Add a laptop' })).toBeInTheDocument()
     await s.user.click(screen.getByRole('button', { name: 'Cancel' }))
@@ -225,7 +225,7 @@ describe('App with several laptops', () => {
 
   it('selects the new laptop once it is paired', async () => {
     const s = await setup({ paired: 1 })
-    await s.user.click(screen.getByText('Settings'))
+    await s.user.click(screen.getByRole('tab', { name: 'More' }))
     await s.user.click(screen.getByRole('button', { name: 'Add a laptop' }))
     await s.user.type(screen.getByLabelText('Pairing code'), 'abc')
     await s.user.click(screen.getByRole('button', { name: 'Pair' }))

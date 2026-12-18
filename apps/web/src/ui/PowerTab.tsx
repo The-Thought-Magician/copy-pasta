@@ -1,5 +1,5 @@
 import type { PhoneMessage } from '@copy-pasta/protocol'
-import { useState, useSyncExternalStore } from 'react'
+import { useId, useState, useSyncExternalStore } from 'react'
 import { type Connection, ConnectionLostError } from '../net/connection.ts'
 import { ConfirmDialog } from './ConfirmDialog.tsx'
 import { errorText } from './errors.ts'
@@ -63,6 +63,7 @@ const OTHER_LOCK = 'The laptop screen locks. Terminals and transfers keep runnin
 type Notice = { error: boolean; text: string }
 
 export function PowerTab({ conn }: { conn: Connection }) {
+  const headingId = useId()
   const { system } = useSyncExternalStore(conn.subscribe, conn.getSnapshot)
   const choices = ACTIONS.filter((choice) => !system || system.power.includes(choice.action)).map(
     (choice) => {
@@ -99,9 +100,9 @@ export function PowerTab({ conn }: { conn: Connection }) {
   }
 
   return (
-    <section className="tab">
-      <h2>Power</h2>
-      <div className="stack">
+    <section className="more-group" aria-labelledby={headingId}>
+      <h2 id={headingId}>Power</h2>
+      <div className="more-actions">
         {choices.map((choice) => (
           <button
             key={choice.action}

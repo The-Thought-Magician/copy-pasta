@@ -88,7 +88,7 @@ describe('StatePanel', () => {
       />,
     )
     expect(screen.getByRole('heading', { name: 'Laptop not recognised' })).toBeInTheDocument()
-    expect(screen.getByText(/did not prove it is the laptop you paired/)).toBeInTheDocument()
+    expect(screen.getByText(/did not prove it is the one you paired/)).toBeInTheDocument()
     expect(screen.getByText(/forget this laptop/i)).toBeInTheDocument()
   })
 
@@ -104,7 +104,7 @@ describe('StatePanel', () => {
     expect(
       screen.getByRole('heading', { name: 'This laptop no longer accepts this phone' }),
     ).toBeInTheDocument()
-    expect(screen.getByText(/Forget this laptop in Settings and pair again/)).toBeInTheDocument()
+    expect(screen.getByText(/Forget this laptop below and pair again/)).toBeInTheDocument()
     await userEvent.setup().click(screen.getByRole('button', { name: 'Try again' }))
     expect(onRetry).toHaveBeenCalledOnce()
   })

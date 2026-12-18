@@ -176,9 +176,11 @@ describe('showing the screen', () => {
     expect(picture().style.width).toBe('100%')
     await user.click(screen.getByRole('button', { name: 'Zoom 2x' }))
     expect(picture().style.width).toBe('200%')
+    expect(screen.getByRole('region', { name: 'Laptop screen' })).toHaveClass('desk-zoomed')
     expect(screen.getByRole('button', { name: 'Zoom 2x' })).toHaveAttribute('aria-pressed', 'true')
     await user.click(screen.getByRole('button', { name: 'Zoom 2x' }))
     expect(picture().style.width).toBe('100%')
+    expect(screen.getByRole('region', { name: 'Laptop screen' })).not.toHaveClass('desk-zoomed')
   })
 })
 

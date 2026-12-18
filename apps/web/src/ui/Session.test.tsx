@@ -56,11 +56,11 @@ describe('laptop features', () => {
     const { conn } = setup()
     expect(conn.waiting).toHaveLength(0)
     expect(screen.queryByLabelText('Link to open')).toBeNull()
-    expect(document.querySelector('.laptop-line')).toBeNull()
+    expect(screen.queryByText(/ up /)).toBeNull()
   })
 
-  it('shows the status in the top bar when the laptop lists status', async () => {
-    const { conn } = setup()
+  it('shows the status under More when the laptop lists status', async () => {
+    const { conn, user } = setup()
     act(() => conn.set({ features: ['status'] }))
     expect(conn.last.message).toEqual({ t: 'status.get', re: 'r1' })
     await act(async () =>
@@ -71,7 +71,9 @@ describe('laptop features', () => {
         battery: { percent: 34, charging: true },
       }),
     )
-    expect(screen.getByText('34% · charging · up 2 d')).toBeInTheDocument()
+    expect(screen.getByText('34% · charging · up 2 d')).not.toBeVisible()
+    await user.click(screen.getByRole('tab', { name: 'More' }))
+    expect(screen.getByText('34% · charging · up 2 d')).toBeVisible()
     expect(screen.queryByLabelText('Link to open')).toBeNull()
   })
 
@@ -89,7 +91,7 @@ describe('laptop features', () => {
       conn.last.resolve({ t: 'status.info', re: 'r1', uptime: 100, battery: null }),
     )
     act(() => conn.set({ status: 'locked' }))
-    expect(document.querySelector('.laptop-line')).toBeNull()
+    expect(screen.queryByText(/ up /)).toBeNull()
     expect(scheduler.pending).toHaveLength(0)
   })
 })
@@ -98,14 +100,14 @@ describe('devices and activity', () => {
   async function openDevices(features: string[]) {
     const ctx = setup()
     act(() => ctx.conn.set({ features }))
-    await ctx.user.click(screen.getByText('Settings'))
+    await ctx.user.click(screen.getByRole('tab', { name: 'More' }))
     await ctx.user.click(screen.getByRole('button', { name: 'Devices and activity' }))
     return ctx
   }
 
   it('offers no way in when the laptop lists neither feature', async () => {
     const { user } = setup()
-    await user.click(screen.getByText('Settings'))
+    await user.click(screen.getByRole('tab', { name: 'More' }))
     expect(screen.queryByRole('button', { name: 'Devices and activity' })).toBeNull()
   })
 
@@ -142,14 +144,14 @@ describe('the Screen tab', () => {
     const { conn } = setup()
     expect(tabNames()).not.toContain('Screen')
     act(() => conn.set({ features: ['status', 'link', 'input', 'open.path'] }))
-    expect(tabNames()).toEqual(['Clipboard', 'Files', 'Terminal', 'Power'])
+    expect(tabNames()).toEqual(['Clipboard', 'Files', 'Terminal', 'More'])
     expect(screen.queryByRole('tabpanel', { name: 'Screen' })).toBeNull()
   })
 
   it('appears after Terminal and reads the screen only when it is opened', async () => {
     const { conn, user } = setup()
     act(() => conn.set({ features: ['screen', 'input', 'open.path'] }))
-    expect(tabNames()).toEqual(['Clipboard', 'Files', 'Terminal', 'Screen', 'Power'])
+    expect(tabNames()).toEqual(['Clipboard', 'Files', 'Terminal', 'Screen', 'More'])
     expect(conn.waiting).toHaveLength(0)
     await user.click(screen.getByRole('tab', { name: 'Screen' }))
     expect(conn.last.message).toEqual({ t: 'screen.get', re: 'r1' })
@@ -194,7 +196,7 @@ describe('the Screen tab', () => {
       })
     })
     expect(screen.getByRole('img', { name: 'The laptop screen' })).toBeInTheDocument()
-    await user.click(screen.getByRole('tab', { name: 'Power' }))
+    await user.click(screen.getByRole('tab', { name: 'More' }))
     expect(screen.queryByRole('img')).toBeNull()
     await user.click(screen.getByRole('tab', { name: 'Screen' }))
     expect(conn.waiting).toHaveLength(2)
@@ -217,7 +219,7 @@ describe('the Screen tab', () => {
     act(() => conn.set({ features: ['screen'] }))
     await user.click(screen.getByRole('tab', { name: 'Screen' }))
     act(() => conn.set({ features: undefined }))
-    expect(tabNames()).toEqual(['Clipboard', 'Files', 'Terminal', 'Power'])
+    expect(tabNames()).toEqual(['Clipboard', 'Files', 'Terminal', 'More'])
     expect(screen.queryByRole('tabpanel', { name: 'Clipboard' })).toBeNull()
     act(() => conn.set({ features: ['screen'] }))
     expect(screen.getByRole('tab', { name: 'Screen' })).toHaveAttribute('aria-selected', 'true')
@@ -228,16 +230,16 @@ describe('Session', () => {
   it('shows the four tabs once connected, with Clipboard first', () => {
     setup()
     const tabs = screen.getAllByRole('tab')
-    expect(tabs.map((tab) => tab.textContent)).toEqual(['Clipboard', 'Files', 'Terminal', 'Power'])
+    expect(tabs.map((tab) => tab.textContent)).toEqual(['Clipboard', 'Files', 'Terminal', 'More'])
     expect(screen.getByRole('tab', { name: 'Clipboard' })).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByRole('tabpanel', { name: 'Clipboard' })).toBeInTheDocument()
   })
 
   it('switches tabs', async () => {
     const { user } = setup()
-    await user.click(screen.getByRole('tab', { name: 'Power' }))
-    expect(screen.getByRole('tab', { name: 'Power' })).toHaveAttribute('aria-selected', 'true')
-    expect(screen.getByRole('tabpanel', { name: 'Power' })).toBeInTheDocument()
+    await user.click(screen.getByRole('tab', { name: 'More' }))
+    expect(screen.getByRole('tab', { name: 'More' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tabpanel', { name: 'More' })).toBeInTheDocument()
     expect(screen.queryByRole('tabpanel', { name: 'Clipboard' })).toBeNull()
     await user.click(screen.getByRole('tab', { name: 'Files' }))
     expect(screen.getByLabelText('Choose files')).toBeInTheDocument()
@@ -269,7 +271,7 @@ describe('Session', () => {
 
     it('is dropped when the phone leaves the Clipboard tab', async () => {
       const { user } = await listed()
-      await user.click(screen.getByRole('tab', { name: 'Power' }))
+      await user.click(screen.getByRole('tab', { name: 'More' }))
       expect(screen.queryByText('private words')).toBeNull()
     })
 
@@ -288,7 +290,7 @@ describe('Session', () => {
 
   it('shows the connected state with a Lock button, and Lock locks', async () => {
     const { conn, user } = setup()
-    expect(screen.getByRole('status')).toHaveTextContent('Connected to LAPTOP')
+    expect(screen.getByRole('status')).toHaveTextContent('Relay')
     await user.click(screen.getByRole('button', { name: 'Lock' }))
     expect(conn.locks).toBe(1)
   })
@@ -296,8 +298,8 @@ describe('Session', () => {
   it('shows one Unlock button instead of the tabs while locked', async () => {
     const { conn, user } = setup()
     act(() => conn.set({ status: 'locked' }))
-    expect(screen.queryByRole('status')).toBeNull()
-    expect(screen.getAllByText('Locked')).toHaveLength(1)
+    expect(screen.getByRole('status')).toHaveTextContent(/^Locked$/)
+    expect(screen.getByRole('heading', { name: 'Locked' })).toBeInTheDocument()
     expect(screen.queryByRole('tab')).toBeNull()
     expect(screen.queryByRole('tabpanel')).toBeNull()
     expect(conn.unlocks).toBe(0)
@@ -356,14 +358,70 @@ describe('Session', () => {
     expect(view.container.querySelector('.app')).toHaveStyle({ height: '320px' })
   })
 
-  it('has a settings area that can forget the laptop', async () => {
+  it('has a More tab that can forget the laptop', async () => {
     const { onForget, user } = setup()
-    await user.click(screen.getByText('Settings'))
+    await user.click(screen.getByRole('tab', { name: 'More' }))
     await user.click(screen.getByRole('button', { name: 'Forget this laptop' }))
     await user.click(
       within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Forget' }),
     )
     expect(onForget).toHaveBeenCalledOnce()
+  })
+})
+
+describe('the bars', () => {
+  it('keeps the laptop name, the tab bar and the panel in one column', () => {
+    const { view } = setup()
+    const app = view.container.querySelector('.app')
+    expect([...(app?.children ?? [])].map((child) => child.className.split(' ')[0])).toEqual([
+      'topbar',
+      'panel-area',
+      'panel-area',
+      'panel-area',
+      'panel-area',
+      'tabbar',
+    ])
+  })
+
+  it('offers Add and Forget below the message while the laptop cannot be reached', async () => {
+    const { conn, onAdd, onForget, user } = setup()
+    act(() => conn.set({ status: 'offline' }))
+    expect(screen.getByRole('status')).toHaveTextContent(/^Offline$/)
+    await user.click(screen.getByRole('button', { name: 'Add a laptop' }))
+    expect(onAdd).toHaveBeenCalledOnce()
+    await user.click(screen.getByRole('button', { name: 'Forget this laptop' }))
+    await user.click(
+      within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Forget' }),
+    )
+    expect(onForget).toHaveBeenCalledOnce()
+  })
+
+  it('has one Forget button at a time', async () => {
+    const { conn, user } = setup()
+    await user.click(screen.getByRole('tab', { name: 'More' }))
+    expect(screen.getAllByRole('button', { name: 'Forget this laptop' })).toHaveLength(1)
+    act(() => conn.set({ status: 'locked' }))
+    expect(screen.getAllByRole('button', { name: 'Forget this laptop' })).toHaveLength(1)
+  })
+
+  it('hides the tab bar while the keyboard is up over a text field, and brings it back', async () => {
+    const { viewport, user } = setup()
+    // A short screen with nothing typed into is a rotated phone, not a keyboard.
+    act(() => viewport.change(300))
+    expect(screen.getByRole('tablist')).toBeInTheDocument()
+    act(() => viewport.change(700))
+    await user.click(screen.getByLabelText('Text to send'))
+    act(() => viewport.change(300))
+    expect(screen.queryByRole('tablist')).toBeNull()
+    act(() => viewport.change(700))
+    expect(screen.getByRole('tablist')).toBeInTheDocument()
+  })
+
+  it('keeps the tab bar when a field has focus but the screen did not shrink', async () => {
+    const { viewport, user } = setup()
+    await user.click(screen.getByLabelText('Text to send'))
+    act(() => viewport.change(600))
+    expect(screen.getByRole('tablist')).toBeInTheDocument()
   })
 })
 
@@ -384,9 +442,9 @@ describe('several laptops and sharing', () => {
     )
   })
 
-  it('adds a laptop from the settings', async () => {
+  it('adds a laptop from More', async () => {
     const { onAdd, user } = setup()
-    await user.click(screen.getByText('Settings'))
+    await user.click(screen.getByRole('tab', { name: 'More' }))
     await user.click(screen.getByRole('button', { name: 'Add a laptop' }))
     expect(onAdd).toHaveBeenCalledOnce()
   })

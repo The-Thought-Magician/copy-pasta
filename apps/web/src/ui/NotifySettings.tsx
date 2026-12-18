@@ -82,8 +82,8 @@ export function NotifySettings({ conn, push }: Props) {
   }
 
   return (
-    <section className="notify" aria-labelledby={nameId}>
-      <h3 id={nameId}>Notifications</h3>
+    <section className="more-group" aria-labelledby={nameId}>
+      <h2 id={nameId}>Notifications</h2>
       {!push?.supported() ? (
         <p>
           This phone cannot show notifications here. On an iPhone, add the app to the home screen
