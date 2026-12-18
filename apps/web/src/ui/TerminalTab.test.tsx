@@ -764,7 +764,7 @@ describe('taking text out of the terminal', () => {
     expect(screen.queryByText('Drag over the text to select it, then tap Copy.')).toBeNull()
   })
 
-  it('tells him when the clipboard refuses', async () => {
+  it('says so when the clipboard refuses', async () => {
     const s = setup()
     await openNew(s)
     s.terminals.last.screenText = 'text'
@@ -773,6 +773,20 @@ describe('taking text out of the terminal', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'Could not copy. Allow clipboard access and try again.',
     )
+  })
+
+  it('shows the copied note for three seconds', async () => {
+    const s = setup()
+    await openNew(s)
+    vi.useFakeTimers()
+    s.terminals.last.screenText = 'text'
+    await act(async () => void fireEvent.click(screen.getByRole('button', { name: 'Copy' })))
+    expect(screen.getByText('Copied 4 characters.')).toBeInTheDocument()
+    act(() => void vi.advanceTimersByTime(2999))
+    expect(screen.getByText('Copied 4 characters.')).toBeInTheDocument()
+    act(() => void vi.advanceTimersByTime(1))
+    expect(screen.queryByText('Copied 4 characters.')).toBeNull()
+    vi.useRealTimers()
   })
 
   it('says there is nothing to copy yet', async () => {

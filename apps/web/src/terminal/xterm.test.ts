@@ -380,6 +380,36 @@ describe('taking text off the screen', () => {
     handle.dispose()
   })
 
+  it('selects nothing for a finger without a point, a drag with no start, or a screen not drawn yet', () => {
+    const select = vi.spyOn(Terminal.prototype, 'select')
+    const { container, handle } = setup()
+    const { cols, rows } = handle.fit()
+    measure(container, cols, rows)
+    handle.setSelecting(true)
+    finger(container, 'touchmove', 25, 22)
+    for (const type of ['touchstart', 'touchmove']) {
+      const event = new Event(type, { bubbles: true, cancelable: true })
+      Object.defineProperty(event, 'touches', { value: [] })
+      container.dispatchEvent(event)
+    }
+    container.querySelector('.xterm-screen')?.remove()
+    finger(container, 'touchstart', 5, 5)
+    finger(container, 'touchmove', 25, 22)
+    expect(select).not.toHaveBeenCalled()
+    handle.dispose()
+  })
+
+  it('skips a row the buffer does not have', () => {
+    const { handle } = setup()
+    handle.fit()
+    vi.spyOn(Terminal.prototype, 'buffer', 'get').mockReturnValue({
+      active: { viewportY: 0, getLine: () => undefined },
+    } as unknown as Terminal['buffer'])
+    expect(handle.screen()).toBe('')
+    vi.restoreAllMocks()
+    handle.dispose()
+  })
+
   it('gives nothing for a screen that has not been written to', () => {
     const { handle } = setup()
     expect(handle.screen()).toBe('')

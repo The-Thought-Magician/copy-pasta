@@ -199,9 +199,8 @@ export function TerminalView({
 
   async function copy() {
     const terminal = handle.current
-    if (!terminal) return
     // The selection if there is one; otherwise the rows on screen, so a long line can be lifted in one tap.
-    const text = terminal.selection() || terminal.screen()
+    const text = terminal?.selection() || terminal?.screen()
     if (!text) {
       setProblem('There is nothing to copy yet.')
       return
@@ -213,7 +212,7 @@ export function TerminalView({
       return
     }
     setProblem(undefined)
-    terminal.clearSelection()
+    terminal?.clearSelection()
     select(false)
     clearTimeout(copiedTimer.current)
     setCopied(text.length)
@@ -272,7 +271,7 @@ export function TerminalView({
       <div className="screen">
         <div ref={setElement} className="term" />
         {(selecting || copied !== undefined) && (
-          <p className="hint" role="status">
+          <p className="term-note" role="status">
             {selecting
               ? 'Drag over the text to select it, then tap Copy.'
               : `Copied ${copied} characters.`}

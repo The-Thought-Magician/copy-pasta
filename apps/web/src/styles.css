@@ -345,7 +345,7 @@ textarea:not(.xterm-helper-textarea) {
 }
 
 /* Over the terminal rather than above it: a line that comes and goes would resize the shell. */
-.hint {
+.term-note {
   position: absolute;
   right: 8px;
   bottom: 8px;
