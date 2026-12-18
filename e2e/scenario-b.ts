@@ -77,7 +77,7 @@ export async function scenarioB(chrome: Chrome): Promise<void> {
 
     // The direct path: the phone offers a WebRTC data channel to the agent on this machine, and the session moves to it.
     const badge = page.locator('.topbar-state')
-    const pathNow = async () => (await badge.innerText().catch(() => '')).trim()
+    const pathNow = async () => (await badge.getAttribute('data-path').catch(() => '')) ?? ''
     const wsFrames = { count: 0 }
     await phone.cdp.send('Network.enable')
     phone.cdp.on('Network.webSocketFrameSent', () => wsFrames.count++)

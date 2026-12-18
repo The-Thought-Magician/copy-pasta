@@ -9,6 +9,7 @@ import type { Viewport } from '../viewport.ts'
 import { AskPrompt } from './AskPrompt.tsx'
 import { ClipboardTab } from './ClipboardTab.tsx'
 import { DevicesScreen } from './DevicesScreen.tsx'
+import { EmptyState } from './EmptyState.tsx'
 import { FilesTab } from './FilesTab.tsx'
 import type { LaptopChoice } from './LaptopSwitcher.tsx'
 import { LaptopsSection } from './LaptopsSection.tsx'
@@ -97,12 +98,11 @@ export function Session({ services }: { services: SessionServices }) {
     if (!connected) setDevicesOpen(false)
   }, [connected])
 
-  // The Screen tab exists only when the laptop listed "screen"; an older laptop never sees a request for it.
+  // The Screen tab shows once the laptop listed what it can do. Without "screen" it only explains; an older laptop never sees a request for it.
   const listed = (name: string) => snapshot.features?.includes(name) === true
   const hasScreen = listed('screen')
-  const tabs = TABS.filter(([name]) => name !== 'screen' || hasScreen)
-  const current =
-    tab === 'screen' && snapshot.features !== undefined && !hasScreen ? 'clipboard' : tab
+  const tabs = TABS.filter(([name]) => name !== 'screen' || snapshot.features !== undefined)
+  const current = tab
   // The name the laptop gave itself is the freshest one for the laptop in use.
   const choices = services.laptops.choices.map((choice) =>
     choice.id === services.laptops.selectedId && snapshot.host
@@ -124,6 +124,7 @@ export function Session({ services }: { services: SessionServices }) {
         selectedId={services.laptops.selectedId}
         onSelect={services.laptops.onSelect}
         onLock={() => conn.lock()}
+        info={laptop}
       />
       {connected && (
         <WaitingBanner
@@ -174,7 +175,13 @@ export function Session({ services }: { services: SessionServices }) {
               onOpened={() => intents.done('term')}
             />
           )}
-          {name === 'screen' && (
+          {name === 'screen' && !hasScreen && (
+            <EmptyState
+              why="This laptop can't share its screen yet."
+              next="Update copy-pasta on the laptop."
+            />
+          )}
+          {name === 'screen' && hasScreen && (
             <ScreenTab
               conn={conn}
               visible={shown('screen')}

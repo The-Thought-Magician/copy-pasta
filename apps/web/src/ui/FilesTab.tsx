@@ -1,5 +1,6 @@
 import { useId, useState, useSyncExternalStore } from 'react'
 import { TooLargeError, type Transfers, type TransferView } from '../net/transfers.ts'
+import { EmptyState } from './EmptyState.tsx'
 
 type Props = { transfers: Transfers; save(blob: Blob, name: string): Promise<void> }
 
@@ -161,7 +162,10 @@ export function FilesTab({ transfers, save }: Props) {
       </div>
       {problem && <p role="alert">{problem}</p>}
       {items.length === 0 ? (
-        <p className="group-note">No files yet.</p>
+        <EmptyState
+          why="No transfers yet."
+          next="Tap Choose files to send one. Files from the laptop show here."
+        />
       ) : (
         <ul className="list transfers">
           {items.map((item) => (
