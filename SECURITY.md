@@ -57,6 +57,15 @@ The activity log records `approval` with `approved` or `denied` and the terminal
 If nobody answers, `copypasta ask` prints nothing and Claude Code asks on the laptop.
 A program that can reach the control socket (`~/.config/copy-pasta/control.sock`, mode 0600, your user only) can send a push or open a question; that is already true of everything else the socket does.
 
+## The Windows worker
+
+On Windows the agent builds one small program from public source, with the compiler that comes with Windows, to speed up screen and input.
+The file name carries a hash of the source, but that is only a cache key.
+The agent writes the source and compiles it in a new private folder with a random name, and it records the SHA-256 of the program in `~/.config/copy-pasta` in WSL (mode 0600, not on the Windows drive).
+Before every start it hashes the program again and compares.
+A program that does not match is deleted and built once more, and if that fails too, the agent uses PowerShell as before.
+A process that runs as the same Windows user can still interfere, for example by replacing the program in the instant between the check and the start; this is the same model as the helper below, and nothing here protects against code that already runs as you.
+
 ## The Windows helper (optional)
 
 `copypasta helper install` puts a small service on Windows that runs as LocalSystem.
