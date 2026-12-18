@@ -209,6 +209,7 @@ describe('a hook that meets a rule', () => {
     await send({ t: 'ask.get', re: 'g' })
     const job = await ask(rig, { command: 'git status -s' })
     expect(await job.answer).toBe('allow')
+    job.cancel()
     expect(rig.pushed).toHaveLength(0)
     expect(
       rig.lines.some((line) => line.startsWith('approve.by_rule tool=Bash term="zsh 1"')),
