@@ -144,6 +144,7 @@ pnpm turn:test  # the home TURN server (Go): gofmt, vet, tests; skipped without 
 ```
 
 The design and trust model are in [docs/design.md](docs/design.md), and the message formats in [docs/protocol.md](docs/protocol.md).
+A one-page overview with a diagram is in [docs/how-it-works.html](docs/how-it-works.html).
 
 ## Licence
 
