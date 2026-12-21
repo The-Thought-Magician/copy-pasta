@@ -24,6 +24,9 @@ export function watchComposition(
   let armed = false
   let composing = false
   let taking = false
+  // An Android keyboard counts from an empty box when it opens, whatever the box holds, so a space there puts its first
+  // word one place off. The space waits for the first text.
+  let opening = true
   let start = 0
   let refill: ReturnType<typeof setTimeout> | undefined
   let forget: ReturnType<typeof setTimeout> | undefined
@@ -37,7 +40,7 @@ export function watchComposition(
   function refillSoon() {
     clearTimeout(refill)
     refill = setTimeout(() => {
-      if (!composing && textarea.value !== FILLER) textarea.value = FILLER
+      if (!opening && !composing && textarea.value !== FILLER) textarea.value = FILLER
     }, REFILL_MS)
   }
 
@@ -110,8 +113,15 @@ export function watchComposition(
   })
   listen('keydown', () => clearTimeout(refill))
   listen('keyup', refillSoon)
-  listen('focus', refillSoon)
-  listen('blur', refillSoon)
+  listen('blur', () => {
+    opening = true
+  })
+  // A tap can open a hidden keyboard while the box already has focus.
+  listen('pointerdown', () => {
+    if (composing) return
+    opening = true
+    textarea.value = ''
+  })
   listen('beforeinput', (event) => {
     clearTimeout(refill)
     const { data, inputType } = event as InputEvent
@@ -125,6 +135,7 @@ export function watchComposition(
     if (rest !== undefined) drop(event as InputEvent, rest)
   })
   listen('input', (event) => {
+    opening = false
     if (taking) {
       taking = false
       event.stopPropagation()

@@ -293,14 +293,60 @@ function keyboard(textarea: Field) {
   return api
 }
 
+// The box once the keyboard has typed something since it opened.
 function focused(textarea: Field) {
   textarea.blur()
   textarea.focus()
+  textarea.dispatchEvent(new InputEvent('input', { inputType: 'insertText', bubbles: true }))
   vi.advanceTimersByTime(REFILL_MS)
 }
 
+describe('the box while the keyboard opens', () => {
+  it('stays empty until the first text, since the keyboard starts counting from an empty box', () => {
+    const { textarea, sent } = setup(true)
+    textarea.blur()
+    textarea.focus()
+    vi.advanceTimersByTime(REFILL_MS * 2)
+    expect(textarea.value).toBe('')
+    const keys = keyboard(textarea)
+    keys.compose('copy')
+    keys.commit('copy ')
+    vi.advanceTimersByTime(REFILL_MS)
+    expect(sent).toEqual(['copy '])
+    expect(textarea.value).toBe(FILLER)
+  })
+
+  it('is still empty when the keyboard opens again after it closed in the middle of a word', () => {
+    const { textarea } = setup(true)
+    focused(textarea)
+    keyboard(textarea).compose('copy')
+    textarea.blur()
+    vi.advanceTimersByTime(REFILL_MS * 2)
+    textarea.focus()
+    expect(textarea.value).toBe('')
+  })
+
+  it('is emptied by a tap on the terminal, which can open a hidden keyboard without a focus event', () => {
+    const { textarea, sent } = setup(true)
+    focused(textarea)
+    textarea.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    vi.advanceTimersByTime(REFILL_MS * 2)
+    expect(textarea.value).toBe('')
+    expect(sent).toEqual([])
+  })
+
+  it('keeps a word in progress when the terminal is tapped', () => {
+    const { textarea, sent, composer } = setup(true)
+    focused(textarea)
+    keyboard(textarea).compose('copy')
+    textarea.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    composer.settle()
+    expect(sent).toEqual(['copy'])
+  })
+})
+
 describe('the box when nothing is being composed', () => {
-  it('holds one space after focus, and nothing is sent for it', () => {
+  it('holds one space after the first text, and nothing is sent for it', () => {
     const { textarea, sent } = setup(true)
     textarea.value = ''
     focused(textarea)
@@ -423,15 +469,6 @@ describe('the box when nothing is being composed', () => {
     key(textarea, 'keydown', 13)
     textarea.value = ''
     key(textarea, 'keyup', 13)
-    vi.advanceTimersByTime(REFILL_MS)
-    expect(textarea.value).toBe(FILLER)
-  })
-
-  it('is refilled after blur clears it', () => {
-    const { textarea } = setup(true)
-    focused(textarea)
-    textarea.blur()
-    expect(textarea.value).toBe('')
     vi.advanceTimersByTime(REFILL_MS)
     expect(textarea.value).toBe(FILLER)
   })
