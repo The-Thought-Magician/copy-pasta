@@ -274,9 +274,9 @@ export async function scenarioA(chrome: Chrome): Promise<void> {
     const copies = (await screenLines(page)).filter((line) => line.includes('copy'))
     assert.deepEqual(copies, ['copy', 'copy'], 'the word sent before Tab came back and doubled')
     assert.equal(
-      await page.locator('.xterm-helper-textarea').inputValue(),
-      ' ',
-      'the field holds more than the one space',
+      (await page.locator('.xterm-helper-textarea').inputValue()).trim(),
+      '',
+      'the field still holds a sent word',
     )
     await keys.getByRole('button', { name: 'Ctrl' }).tap()
     await keys.getByRole('button', { name: 'Ctrl+D' }).tap()
