@@ -9,6 +9,14 @@
 - `beforeinput` cannot be cancelled for composition text, and clearing the field during a composition leaves xterm stuck.
   End it with blur then focus, and clear the field after.
 - Send the unfinished word before any toolbar key, modifier or paste.
+- Never leave a sent word in xterm's hidden text box: the keyboard opens it again and the word shows twice.
+  Between words the box holds one space, so Backspace still has a character to delete.
+- The keyboard counts from an empty box when it opens, whatever the box holds.
+  A space put there before the first text costs the first word its first letter.
+- xterm clears the box on Enter, and its check after keydown 229 then sends a stray delete, so put the space back in the same event.
+- After a toolbar key ends a word, the keyboard may send the whole word again: drop one that arrives in one step within a second.
+- A simulated keyboard missed two of these faults.
+  Test on a real phone with a page that logs every keyboard event, and read the log even when the screen looks right.
 - Toolbar buttons must cancel `pointerdown` and `mousedown`, or the tap closes the keyboard.
 - The key row needs Enter and Esc in plain sight, with no sideways scrolling.
 - Claude Code needs Ctrl+D twice, so the row of Ctrl letters stays for 2 seconds after a tap.

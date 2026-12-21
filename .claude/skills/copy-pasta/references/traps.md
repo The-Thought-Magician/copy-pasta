@@ -44,6 +44,9 @@ Use this to find the fix when a symptom looks familiar, or before removing code 
 | Symptom                                 | Cause                                                         | Commit               |
 | --------------------------------------- | ------------------------------------------------------------- | -------------------- |
 | Letters and Ctrl did nothing on Android | The keyboard holds a composition                              | `ef14962`            |
+| A word showed twice on Android          | The sent word stayed in xterm's text box                      | `797226a`            |
+| The first word lost its first letter    | The keyboard counts from an empty box when it opens           | `93f5424`            |
+| Enter sent a stray delete               | xterm cleared the box before its own check                    | `1633374`            |
 | Long pastes failed or ran line by line  | No bracketed paste, and one message that was too big          | `fd91d89`            |
 | A fast scroll sent an arrow key         | The flick had no upper distance                               | `fa4334b`            |
 | Older output could not be read back     | tmux redraws in bursts and skips lines                        | `cc3dfae`            |
