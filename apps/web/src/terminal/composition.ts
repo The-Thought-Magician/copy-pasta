@@ -27,6 +27,7 @@ export function watchComposition(
   // An Android keyboard counts from an empty box when it opens, whatever the box holds, so a space there puts its first
   // word one place off. The space waits for the first text.
   let opening = true
+  let held = false
   let start = 0
   let refill: ReturnType<typeof setTimeout> | undefined
   let forget: ReturnType<typeof setTimeout> | undefined
@@ -111,7 +112,19 @@ export function watchComposition(
     composing = false
     refillSoon()
   })
-  listen('keydown', () => clearTimeout(refill))
+  listen('keydown', () => {
+    clearTimeout(refill)
+    held = textarea.value === FILLER
+  })
+  // Enter and Ctrl+C make xterm clear the box, and its pending check after keydown 229 would send that as DEL. This runs
+  // after xterm's own listener on the same element.
+  textarea.addEventListener(
+    'keydown',
+    () => {
+      if (held && textarea.value === '') textarea.value = FILLER
+    },
+    { capture: true, signal: stop.signal },
+  )
   listen('keyup', refillSoon)
   listen('blur', () => {
     opening = true
