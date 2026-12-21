@@ -494,8 +494,13 @@ func TestServerCountsAnOldAddressAsOwn(t *testing.T) {
 	// The old address is a peer only on a live relay port, so a service on another port is not reachable through it.
 	service, _ := net.ListenPacket("udp4", "127.0.0.1:0")
 	defer service.Close()
+	// The server picks its relay port at random, so take one it did not pick.
+	unused := int(server.min)
+	if relayed.LocalAddr().(*net.UDPAddr).Port == unused {
+		unused++
+	}
 	before := server.Counters.PeersDenied.Load()
-	_, _ = relayed.WriteTo([]byte("probe"), &net.UDPAddr{IP: net.ParseIP("198.51.100.77"), Port: int(server.min) + 5})
+	_, _ = relayed.WriteTo([]byte("probe"), &net.UDPAddr{IP: net.ParseIP("198.51.100.77"), Port: unused})
 	_, _ = relayed.WriteTo([]byte("probe"), &net.UDPAddr{IP: net.ParseIP("198.51.100.77"), Port: service.LocalAddr().(*net.UDPAddr).Port})
 	deadline := time.Now().Add(2 * time.Second)
 	for server.Counters.PeersDenied.Load() < before+2 && time.Now().Before(deadline) {
