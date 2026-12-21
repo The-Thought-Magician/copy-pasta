@@ -277,6 +277,9 @@ export const createXterm: CreateTerminal = (container) => {
         flickListeners.delete(listener)
       }
     },
-    dispose: () => term.dispose(),
+    dispose() {
+      composer.dispose()
+      term.dispose()
+    },
   }
 }

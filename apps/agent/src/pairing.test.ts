@@ -7,7 +7,7 @@ import {
   phonePairing,
   verifyToken,
 } from '@copy-pasta/protocol'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { FakeTimers } from '../test/fakes.ts'
 import { attemptPairing } from '../test/phone.ts'
 import { scratchDir } from '../test/scratch.ts'
@@ -73,9 +73,7 @@ async function setup(options: { devices?: DeviceStore } = {}) {
 const alive = () => true
 
 async function asked(env: { asked: unknown[] }): Promise<void> {
-  for (let turn = 0; turn < 500 && env.asked.length === 0; turn++) {
-    await new Promise((resolve) => setImmediate(resolve))
-  }
+  await vi.waitFor(() => expect(env.asked).not.toHaveLength(0), { timeout: 4000, interval: 1 })
 }
 const DEVICE = `${'A'.repeat(21)}Q`
 

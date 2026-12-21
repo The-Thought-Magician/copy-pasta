@@ -262,6 +262,28 @@ export async function scenarioA(chrome: Chrome): Promise<void> {
     await lineAppears(page, 'hello-done')
     step('a composed and committed word arrives once')
 
+    await typeLine(page, 'cat')
+    await compose(phone, 'copy')
+    await keys.getByRole('button', { name: 'Tab' }).tap()
+    await compose(phone, 'copy')
+    await page.keyboard.press('Enter')
+    await until('the word echoed after Tab', 10_000, async () =>
+      (await screenLines(page)).some((line) => line === 'copy'),
+    )
+    await sleep(500)
+    const copies = (await screenLines(page)).filter((line) => line.includes('copy'))
+    assert.deepEqual(copies, ['copy', 'copy'], 'the word sent before Tab came back and doubled')
+    assert.equal(
+      (await page.locator('.xterm-helper-textarea').inputValue()).trim(),
+      '',
+      'the field still holds a sent word',
+    )
+    await keys.getByRole('button', { name: 'Ctrl' }).tap()
+    await keys.getByRole('button', { name: 'Ctrl+D' }).tap()
+    await typeLine(page, 'echo copy-done')
+    await lineAppears(page, 'copy-done')
+    step('a word sent by Tab is not sent again when the keyboard offers it again')
+
     await compose(phone, 'echo enter-word')
     await keys.getByRole('button', { name: 'Enter' }).tap()
     await lineAppears(page, 'enter-word')

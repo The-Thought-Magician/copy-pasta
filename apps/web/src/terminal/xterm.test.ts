@@ -248,6 +248,20 @@ describe('createXterm', () => {
       handle.dispose()
     })
 
+    it('sends Enter alone when the box holds only the space', async () => {
+      const { handle, seen, textarea, fire, compose, commit } = keyboard()
+      compose('dog')
+      commit()
+      await vi.waitFor(() => expect(textarea.value).toBe(' '))
+      fire(new KeyboardEvent('keydown', { keyCode: 229, bubbles: true }))
+      fire(new KeyboardEvent('keyup', { keyCode: 229, bubbles: true }))
+      fire(new KeyboardEvent('keydown', { key: 'Enter', keyCode: 13, bubbles: true }))
+      await new Promise((resolve) => setTimeout(resolve, 60))
+      expect(seen).toEqual(['dog', '\r'])
+      expect(textarea.value).toBe(' ')
+      handle.dispose()
+    })
+
     it('lets the focus reports of the reset through as xterm sends them', async () => {
       const { handle, seen, compose, commit, later } = keyboard()
       await handle.write('\u001b[?1004h')
