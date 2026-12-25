@@ -16,6 +16,7 @@ import type { Worker } from './worker.ts'
 // C# on every call. When the worker cannot be started here, the plain PowerShell desktop does the work.
 const INPUT_MS = 30_000
 const CAPTURE_MS = 15_000
+const FRONT_MS = 5_000
 
 const failed = z.object({ ok: z.literal(false), code: z.string() })
 const size = z.number().int().min(-100_000).max(100_000)
@@ -57,6 +58,7 @@ const monitorsReply = z.union([
   }),
   failed,
 ])
+const frontReply = z.object({ ok: z.literal(true), linux: z.literal(true) })
 const inputReply = z.union([z.object({ ok: z.literal(true) }), failed])
 
 const CODES: Record<string, ConstructorParameters<typeof DesktopError>[0]> = {
@@ -93,6 +95,10 @@ export function createFastDesktop(worker: Worker, fallback: WindowsDesktop): Win
   }
 
   return {
+    // False also without a worker, on a locked desktop and on any answer that is not a clear yes.
+    async front() {
+      return frontReply.safeParse(await worker.call({ op: 'front' }, FRONT_MS)).success
+    },
     async capture(monitor) {
       const raw = await take(monitor, {})
       if (raw === undefined) {

@@ -136,6 +136,7 @@ function workerReply(request: {
 }) {
   if (request.op === 'monitors') return { ok: true, monitors: MONITORS }
   if (desk.state !== 'ok') return { ok: false, code: desk.state }
+  if (request.op === 'front') return { ok: true, linux: false }
   if (request.op === 'input') {
     desk.plays.push(request.ops ?? [])
     return { ok: true }

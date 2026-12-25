@@ -130,6 +130,15 @@ const unseen = (error: unknown): boolean =>
 // one; they turn to the helper's whole-desktop picture only when the plain desktop sees nothing.
 export function createHelperDesktop(helper: Helper, fallback: WindowsDesktop): WindowsDesktop {
   const { monitors, watch } = fallback
+  // Linux windows ignore the Unicode key events that the helper types text with, so their text takes the
+  // plain desktop. Anything but a clear yes, an error included, leaves the helper in charge.
+  async function linuxFront(): Promise<boolean> {
+    try {
+      return (await fallback.front?.()) === true
+    } catch {
+      return false
+    }
+  }
   return {
     async capture(monitor) {
       if (monitor === undefined) return (await helper.capture()) ?? fallback.capture()
@@ -143,6 +152,8 @@ export function createHelperDesktop(helper: Helper, fallback: WindowsDesktop): W
     },
     async act(action, geometry) {
       const ops = plan(action, geometry)
+      // Returned from here on either way: the same text is never played twice.
+      if (action.t === 'input.text' && (await linuxFront())) return fallback.act(action, geometry)
       if (!(await helper.input(ops))) await fallback.act(action, geometry)
     },
     async click(click, geometry) {
