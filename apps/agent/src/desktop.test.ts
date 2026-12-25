@@ -17,6 +17,7 @@ import {
 } from './desktop.ts'
 import { ADD_NATIVE, NATIVE_SOURCE } from './native.ts'
 import type { Run } from './run.ts'
+import { WORKER_SOURCE } from './worker-source.ts'
 
 const geometry: Geometry = {
   width: 1600,
@@ -51,6 +52,19 @@ describe('the Windows calls', () => {
     expect(NATIVE_SOURCE).toContain('Marshal.SizeOf(typeof(INPUT))')
     expect(NATIVE_SOURCE).toContain('[FieldOffset(0)] public MOUSEINPUT mi')
     expect(NATIVE_SOURCE).not.toMatch(/SendKeys/i)
+  })
+
+  it.each([
+    ['the PowerShell fallback', NATIVE_SOURCE],
+    ['the worker', WORKER_SOURCE],
+  ])('press real keys in a Linux window, in %s', (_name, source) => {
+    expect(source).toContain('"msrdc"')
+    expect(source).toContain('if (linux < 0) linux = LinuxWindow(out layout) ? 1 : 0;')
+    expect(source).toContain('VkKeyScanExW')
+    expect(source).toContain('MapVirtualKeyExW')
+    expect(source).toContain('if (mods > 1 || vk == 0xFF) return 0;')
+    expect(source).toMatch(/finally\s*\{\s*if \(shift && !Send/)
+    expect(source).toContain('Key(0, (ushort)a, 4), Key(0, (ushort)a, 6)')
   })
 })
 

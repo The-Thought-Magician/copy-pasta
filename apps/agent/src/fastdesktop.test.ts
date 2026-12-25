@@ -185,6 +185,23 @@ describe('monitors through the worker', () => {
   })
 })
 
+describe('asking the worker about the foreground window', () => {
+  it('says yes for a Linux window', async () => {
+    const { desktop, requests } = setup({ ok: true, linux: true })
+    expect(await desktop.front?.()).toBe(true)
+    expect(requests).toEqual([{ op: 'front' }])
+  })
+
+  it.each([
+    ['another window', { ok: true, linux: false }],
+    ['there is no worker', undefined],
+    ['a locked desktop', { ok: false, code: 'locked' }],
+    ['a reply of the wrong shape', { ok: true }],
+  ])('says no for %s', async (_name, reply) => {
+    expect(await setup(reply).desktop.front?.()).toBe(false)
+  })
+})
+
 describe('input through the worker', () => {
   it('plays the operations', async () => {
     const { desktop, requests, acted } = setup({ ok: true })

@@ -216,6 +216,71 @@ describe('the desktop through the helper', () => {
   })
 })
 
+describe('typed text into a Linux window', () => {
+  const text: Action = { t: 'input.text', re: 'r', text: 'ab' }
+  function setup(front: 'yes' | 'no' | 'throws' | 'absent', plain: 'ok' | 'fails' = 'ok') {
+    const fake = new FakeRun()
+    const used: string[] = []
+    const fallback: WindowsDesktop = {
+      capture: async () => ({ jpeg: JPEG, ...geometry }),
+      act: async (action) => {
+        used.push(action.t)
+        if (plain === 'fails') throw new DesktopError('input_blocked')
+      },
+      click: async () => undefined,
+    }
+    if (front !== 'absent') {
+      fallback.front = async () => {
+        used.push('front')
+        if (front === 'throws') throw new DesktopError('failed')
+        return front === 'yes'
+      }
+    }
+    return { fake, used, desktop: createHelperDesktop(createHelper(fake.run), fallback) }
+  }
+
+  it('goes through the plain desktop, and the helper is not asked', async () => {
+    const { fake, used, desktop } = setup('yes')
+    await desktop.act(text, undefined)
+    expect(used).toEqual(['front', 'input.text'])
+    expect(fake.calls).toEqual([])
+  })
+
+  it('reports a failure of the plain desktop and never types through the helper as well', async () => {
+    const { fake, used, desktop } = setup('yes', 'fails')
+    expect(await codeOf(desktop.act(text, undefined))).toBe('input_blocked')
+    expect(used).toEqual(['front', 'input.text'])
+    expect(fake.calls).toEqual([])
+  })
+
+  it.each(['no', 'throws', 'absent'] as const)(
+    'goes through the helper once when front is: %s',
+    async (front) => {
+      const { fake, used, desktop } = setup(front)
+      fake.results.push(reply({ ok: true }))
+      await desktop.act(text, undefined)
+      expect(fake.calls).toHaveLength(1)
+      expect(used).not.toContain('input.text')
+    },
+  )
+
+  it('uses the plain desktop once when the window is not Linux and there is no helper', async () => {
+    const { fake, used, desktop } = setup('no')
+    fake.results.push(new Error('spawn ENOENT'))
+    await desktop.act(text, undefined)
+    expect(used).toEqual(['front', 'input.text'])
+  })
+
+  it('does not ask about the window for keys or the pointer', async () => {
+    const { fake, used, desktop } = setup('yes')
+    fake.results.push(reply({ ok: true }), reply({ ok: true }))
+    await desktop.act({ t: 'input.keys', re: 'r', key: 'enter', mods: [] }, undefined)
+    await desktop.act(click, geometry)
+    expect(used).toEqual([])
+    expect(fake.calls).toHaveLength(2)
+  })
+})
+
 describe('the helper desktop with monitors and live frames', () => {
   const shot = { jpeg: JPEG, ...geometry }
   function setup(options: { plain?: 'locked' | 'ok' | 'other'; full?: boolean } = {}) {

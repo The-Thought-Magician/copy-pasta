@@ -46,6 +46,15 @@ namespace CopyPastaWorker
     [DllImport("user32.dll", SetLastError = true)] static extern IntPtr OpenInputDesktop(uint flags, bool inherit, uint access);
     [DllImport("user32.dll", EntryPoint = "GetUserObjectInformationW", SetLastError = true)] static extern bool GetUserObjectInformation(IntPtr handle, int index, byte[] info, uint length, out uint needed);
     [DllImport("user32.dll")] static extern bool CloseDesktop(IntPtr handle);
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+    [DllImport("user32.dll")] static extern IntPtr GetKeyboardLayout(uint thread);
+    [DllImport("user32.dll")] static extern short GetKeyState(int key);
+    [DllImport("user32.dll", EntryPoint = "VkKeyScanExW")] static extern short VkKeyScanEx(ushort unit, IntPtr layout);
+    [DllImport("user32.dll", EntryPoint = "MapVirtualKeyExW")] static extern uint MapVirtualKeyEx(uint code, uint kind, IntPtr layout);
+    [DllImport("kernel32.dll")] static extern uint WTSGetActiveConsoleSessionId();
+    [DllImport("wtsapi32.dll", EntryPoint = "WTSQuerySessionInformationW")] static extern bool WTSQuerySessionInformation(IntPtr server, uint session, int infoClass, out IntPtr buffer, out uint bytes);
+    [DllImport("wtsapi32.dll")] static extern void WTSFreeMemory(IntPtr memory);
 
     static bool Send(INPUT[] inputs) { return SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(INPUT))) == inputs.Length; }
     static INPUT Mouse(int dx, int dy, int data, uint flags) { INPUT i = new INPUT(); i.type = 0; i.u.mi.dx = dx; i.u.mi.dy = dy; i.u.mi.data = data; i.u.mi.flags = flags; return i; }
@@ -101,10 +110,78 @@ namespace CopyPastaWorker
       return list;
     }
 
+    // True when the foreground window is a Linux program drawn by WSLg (the process msrdc): Weston ignores
+    // Unicode key events. Gives the keyboard layout of its thread. Never throws.
+    public static bool LinuxWindow(out IntPtr layout)
+    {
+      layout = IntPtr.Zero;
+      try
+      {
+        IntPtr window = GetForegroundWindow();
+        if (window == IntPtr.Zero) return false;
+        uint id;
+        uint thread = GetWindowThreadProcessId(window, out id);
+        if (thread == 0 || id == 0) return false;
+        using (System.Diagnostics.Process owner = System.Diagnostics.Process.GetProcessById((int)id))
+        {
+          if (!string.Equals(owner.ProcessName, "msrdc", StringComparison.OrdinalIgnoreCase)) return false;
+        }
+        layout = GetKeyboardLayout(thread);
+        return true;
+      }
+      catch (Exception) { return false; }
+    }
+
+    // The real key for one UTF-16 unit, with 256 added when Shift must be held; 0 when it has no key that is
+    // plain or Shift alone, or the key is a dead key. Caps Lock flips Shift for letters.
+    public static int PickKey(ushort unit, IntPtr layout, bool caps)
+    {
+      if (unit < 0x20) return 0;
+      int found = VkKeyScanEx(unit, layout) & 0xFFFF;
+      int vk = found & 0xFF;
+      int mods = found >> 8;
+      if (mods > 1 || vk == 0xFF) return 0;
+      if ((MapVirtualKeyEx((uint)vk, 2, layout) & 0x80000000) != 0) return 0;
+      bool shift = mods == 1;
+      if (caps && char.ToUpperInvariant((char)unit) != char.ToLowerInvariant((char)unit)) shift = !shift;
+      return shift ? vk | 256 : vk;
+    }
+
+    static bool Press(int key, IntPtr layout)
+    {
+      ushort vk = (ushort)(key & 0xFF);
+      ushort scan = (ushort)MapVirtualKeyEx(vk, 0, layout);
+      ushort held = (ushort)MapVirtualKeyEx(0xA0, 0, layout);
+      bool shift = (key & 256) != 0;
+      bool ok = true;
+      try
+      {
+        if (shift) ok = Send(new INPUT[] { Key(0xA0, held, 0) });
+        if (ok) ok = Send(new INPUT[] { Key(vk, scan, 0), Key(vk, scan, 2) });
+      }
+      finally
+      {
+        if (shift && !Send(new INPUT[] { Key(0xA0, held, 2) })) ok = false;
+      }
+      return ok;
+    }
+
+    // The clock-and-picture lock screen is on the Default desktop, so ask whether the session is locked.
+    public static bool SessionLocked()
+    {
+      IntPtr buffer;
+      uint bytes;
+      if (!WTSQuerySessionInformation(IntPtr.Zero, WTSGetActiveConsoleSessionId(), 25, out buffer, out bytes)) return false;
+      try { return bytes >= 20 && Marshal.ReadInt32(buffer, 0) == 1 && Marshal.ReadInt32(buffer, 16) == 0; }
+      finally { WTSFreeMemory(buffer); }
+    }
+
     // Three numbers an operation: 0 move (0 to 65535 over the virtual desktop), 1 mouse button flags, 2 wheel,
     // 3 key (code, flags: 1 extended, 2 up), 4 one UTF-16 unit, 5 wait in milliseconds.
     public static string Play(int[] ops)
     {
+      int linux = -1;
+      IntPtr layout = IntPtr.Zero;
       for (int i = 0; i + 2 < ops.Length; i += 3)
       {
         int a = ops[i + 1]; int b = ops[i + 2]; bool ok = true;
@@ -114,7 +191,11 @@ namespace CopyPastaWorker
           case 1: ok = Send(new INPUT[] { Mouse(0, 0, 0, (uint)a) }); break;
           case 2: ok = Send(new INPUT[] { Mouse(0, 0, a, 0x800) }); break;
           case 3: ok = Send(new INPUT[] { Key((ushort)a, 0, (uint)b) }); break;
-          case 4: ok = Send(new INPUT[] { Key(0, (ushort)a, 4), Key(0, (ushort)a, 6) }); break;
+          case 4:
+            if (linux < 0) linux = LinuxWindow(out layout) ? 1 : 0;
+            int key = linux == 1 ? PickKey((ushort)a, layout, (GetKeyState(0x14) & 1) != 0) : 0;
+            ok = key != 0 ? Press(key, layout) : Send(new INPUT[] { Key(0, (ushort)a, 4), Key(0, (ushort)a, 6) });
+            break;
           case 5: Thread.Sleep(a); break;
           default: return "bad";
         }
@@ -314,6 +395,16 @@ namespace CopyPastaWorker
           case "ping": return Json.Ok(new Dictionary<string, object>());
           case "monitors": return Shots.Monitors();
           case "capture": return Shots.Capture(request);
+          case "front":
+          {
+            string seen = Native.Desktop();
+            if (seen == "ok" && Native.SessionLocked()) seen = "locked";
+            if (seen != "ok") return Json.Fail(seen);
+            IntPtr layout;
+            Dictionary<string, object> fields = new Dictionary<string, object>();
+            fields["linux"] = Native.LinuxWindow(out layout);
+            return Json.Ok(fields);
+          }
           case "input":
           {
             object raw;

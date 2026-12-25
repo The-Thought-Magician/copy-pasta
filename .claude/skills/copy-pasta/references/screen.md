@@ -27,6 +27,9 @@
 - Clicks are placed on the last picture sent to that phone.
   A script or an AI client must take a fresh picture of the same monitor before each click.
 - Send typed text as UTF-16 numbers, so no received text becomes script.
+- Typed letters never arrived in Linux windows (WSLg, process `msrdc`), while Enter and other keys did.
+  Weston's RDP backend ignores Unicode key events (`KEYEVENTF_UNICODE`).
+  Press the real key there (`VkKeyScanEx` with that window's layout) in `worker-source.ts` and `native.ts`; `helper.ts` sends that text past the helper.
 - Changing monitor must reset the pointer and zoom, or the next tap lands in the wrong place.
 - Shift with a click needed its own message (`input.click`); it cannot be built from separate key and mouse messages.
 

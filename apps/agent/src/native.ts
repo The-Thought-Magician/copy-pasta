@@ -16,9 +16,64 @@ public static class CpWin {
   [DllImport("user32.dll", SetLastError = true)] static extern IntPtr OpenInputDesktop(uint flags, bool inherit, uint access);
   [DllImport("user32.dll", EntryPoint = "GetUserObjectInformationW", SetLastError = true)] static extern bool GetUserObjectInformation(IntPtr handle, int index, byte[] info, uint length, out uint needed);
   [DllImport("user32.dll")] static extern bool CloseDesktop(IntPtr handle);
+  [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+  [DllImport("user32.dll")] static extern IntPtr GetKeyboardLayout(uint thread);
+  [DllImport("user32.dll")] static extern short GetKeyState(int key);
+  [DllImport("user32.dll", EntryPoint = "VkKeyScanExW")] static extern short VkKeyScanEx(ushort unit, IntPtr layout);
+  [DllImport("user32.dll", EntryPoint = "MapVirtualKeyExW")] static extern uint MapVirtualKeyEx(uint code, uint kind, IntPtr layout);
   static bool Send(INPUT[] inputs) { return SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(INPUT))) == inputs.Length; }
   static INPUT Mouse(int dx, int dy, int data, uint flags) { INPUT i = new INPUT(); i.type = 0; i.u.mi.dx = dx; i.u.mi.dy = dy; i.u.mi.data = data; i.u.mi.flags = flags; return i; }
   static INPUT Key(ushort vk, ushort scan, uint flags) { INPUT i = new INPUT(); i.type = 1; i.u.ki.vk = vk; i.u.ki.scan = scan; i.u.ki.flags = flags; return i; }
+  public static bool LinuxWindow(out IntPtr layout)
+  {
+    layout = IntPtr.Zero;
+    try
+    {
+      IntPtr window = GetForegroundWindow();
+      if (window == IntPtr.Zero) return false;
+      uint id;
+      uint thread = GetWindowThreadProcessId(window, out id);
+      if (thread == 0 || id == 0) return false;
+      using (System.Diagnostics.Process owner = System.Diagnostics.Process.GetProcessById((int)id))
+      {
+        if (!string.Equals(owner.ProcessName, "msrdc", StringComparison.OrdinalIgnoreCase)) return false;
+      }
+      layout = GetKeyboardLayout(thread);
+      return true;
+    }
+    catch (Exception) { return false; }
+  }
+  public static int PickKey(ushort unit, IntPtr layout, bool caps)
+  {
+    if (unit < 0x20) return 0;
+    int found = VkKeyScanEx(unit, layout) & 0xFFFF;
+    int vk = found & 0xFF;
+    int mods = found >> 8;
+    if (mods > 1 || vk == 0xFF) return 0;
+    if ((MapVirtualKeyEx((uint)vk, 2, layout) & 0x80000000) != 0) return 0;
+    bool shift = mods == 1;
+    if (caps && char.ToUpperInvariant((char)unit) != char.ToLowerInvariant((char)unit)) shift = !shift;
+    return shift ? vk | 256 : vk;
+  }
+  static bool Press(int key, IntPtr layout)
+  {
+    ushort vk = (ushort)(key & 0xFF);
+    ushort scan = (ushort)MapVirtualKeyEx(vk, 0, layout);
+    ushort held = (ushort)MapVirtualKeyEx(0xA0, 0, layout);
+    bool shift = (key & 256) != 0;
+    bool ok = true;
+    try
+    {
+      if (shift) ok = Send(new INPUT[] { Key(0xA0, held, 0) });
+      if (ok) ok = Send(new INPUT[] { Key(vk, scan, 0), Key(vk, scan, 2) });
+    }
+    finally
+    {
+      if (shift && !Send(new INPUT[] { Key(0xA0, held, 2) })) ok = false;
+    }
+    return ok;
+  }
   public static int InputSize() { return Marshal.SizeOf(typeof(INPUT)); }
   public static bool Aware() { return SetProcessDPIAware(); }
   public static int Metric(int index) { return GetSystemMetrics(index); }
@@ -32,6 +87,8 @@ public static class CpWin {
     } finally { CloseDesktop(h); }
   }
   public static string Play(int[] ops) {
+    int linux = -1;
+    IntPtr layout = IntPtr.Zero;
     for (int i = 0; i + 2 < ops.Length; i += 3) {
       int a = ops[i + 1]; int b = ops[i + 2]; bool ok = true;
       switch (ops[i]) {
@@ -39,7 +96,11 @@ public static class CpWin {
         case 1: ok = Send(new INPUT[] { Mouse(0, 0, 0, (uint)a) }); break;
         case 2: ok = Send(new INPUT[] { Mouse(0, 0, a, 0x800) }); break;
         case 3: ok = Send(new INPUT[] { Key((ushort)a, 0, (uint)b) }); break;
-        case 4: ok = Send(new INPUT[] { Key(0, (ushort)a, 4), Key(0, (ushort)a, 6) }); break;
+        case 4:
+          if (linux < 0) linux = LinuxWindow(out layout) ? 1 : 0;
+          int key = linux == 1 ? PickKey((ushort)a, layout, (GetKeyState(0x14) & 1) != 0) : 0;
+          ok = key != 0 ? Press(key, layout) : Send(new INPUT[] { Key(0, (ushort)a, 4), Key(0, (ushort)a, 6) });
+          break;
         case 5: Thread.Sleep(a); break;
         default: return "bad";
       }

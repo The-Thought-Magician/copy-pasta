@@ -46,7 +46,11 @@ export type Desktop = {
 }
 
 // The Windows desktop, with its three layers, can always click with keys held.
-export type WindowsDesktop = Desktop & { click: NonNullable<Desktop['click']> }
+// `front` says whether the foreground window is a Linux program drawn by WSLg; only the worker can tell.
+export type WindowsDesktop = Desktop & {
+  click: NonNullable<Desktop['click']>
+  front?(): Promise<boolean>
+}
 
 export type DesktopCode =
   | 'desktop_locked'
